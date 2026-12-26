@@ -3,6 +3,18 @@ import type { Item } from "./types.ts";
 export class Transcript {
   /** Set when a sync changed the order of existing items; readers have to reload. */ moved = false;
   items: Item[] = [];
+  /** Shown from another conversation until the stored history of this one can be read; then that takes their place. */
+  protected lent = new Set<string>();
+  lend(list: Item[]) {
+    this.upsert(list);
+    for (const i of list) this.lent.add(i.id);
+  }
+  /** What belongs to this conversation itself. */
+  protected own(): Item[] {
+    const l = this.lent.size ? this.items.filter((x) => !this.lent.has(x.id)) : this.items;
+    this.lent.clear();
+    return l;
+  }
   private pos = new Map<string, number>();
   upsert(list: Item[]): Item[] {
     const changed: Item[] = [];

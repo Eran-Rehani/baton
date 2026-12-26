@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // A scripted Claude Code CLI: stream-json control protocol plus a transcript file, like the real one. No model, no network.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { useDoor } from "./use-door.ts";
 const a = process.argv.slice(2),
   opt = (n: string) => {
@@ -10,12 +10,25 @@ const a = process.argv.slice(2),
   },
   dir = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME!, ".claude"),
   out = (o: any) => process.stdout.write(JSON.stringify(o) + "\n");
-if (!a.includes("--no-session-persistence"))
+if (a[0] === "--version") {
+  console.log("2.9.9 (Claude Code)");
+  process.exit(0);
+}
+if (a[0] === "auth" && a[1] === "status") {
+  // Who is signed in: by itself the same person in the profile of the same name, on every machine.
+  const who = join(dir, "who.json");
+  console.log(
+    existsSync(who) ? readFileSync(who, "utf8") : JSON.stringify({ loggedIn: true, email: basename(dir) + "@example.org", orgId: "o" }),
+  );
+  process.exit(0);
+}
+const probe = a.includes("--no-session-persistence");
+if (!probe || process.env.BATON_TEST_LOG_ARGS)
   writeFileSync(
-    join(dir, "last-run.json"),
+    join(dir, probe ? "last-private.json" : "last-run.json"),
     JSON.stringify({
       args: a,
-      env: Object.keys(process.env).filter((k) => /ANTHROPIC|CLAUDE|API_KEY|BATON/.test(k)),
+      env: Object.keys(process.env).filter((k) => /ANTHROPIC|CLAUDE|API_KEY|BATON|TELEMETRY|ERROR_REPORTING|AUTOUPDATER/.test(k)),
       config: process.env.CLAUDE_CONFIG_DIR || null,
     }),
   );
@@ -26,31 +39,62 @@ const resume = opt("--resume"),
   id = fork || !resume ? opt("--session-id") || crypto.randomUUID() : resume,
   slug = join(dir, "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-")),
   file = join(slug, id + ".jsonl");
-mkdirSync(slug, { recursive: true });
+if (!probe) mkdirSync(slug, { recursive: true });
+/** Like the real one: the copy is stored with the first message, not before. */
+let kept = "";
 if (resume && fork)
   for (const d of readdirSync(join(dir, "projects"))) {
     const f = join(dir, "projects", d, resume + ".jsonl");
-    if (existsSync(f)) writeFileSync(file, readFileSync(f));
+    if (existsSync(f)) {
+      // --resume-session-at: up to and including this message.
+      const l = readFileSync(f, "utf8").trimEnd().split("\n"),
+        at = opt("--resume-session-at"),
+        n = at ? l.findIndex((x) => JSON.parse(x).uuid === at) : l.length - 1;
+      if (n < 0) {
+        process.stderr.write("No message found with message.uuid of: " + at);
+        process.exit(1);
+      }
+      kept = l.slice(0, n + 1).join("\n") + "\n";
+    }
   }
 if (resume && !fork && !existsSync(file)) {
   process.stderr.write("No conversation found with session ID: " + resume);
   process.exit(1);
 }
-const probe = a.includes("--no-session-persistence"),
-  slow = (n: string) => !probe && existsSync(join(process.cwd(), "." + n)),
+const slow = (n: string) => !probe && existsSync(join(process.cwd(), "." + n)),
   mark = (w: string) => {
     if (!probe) appendFileSync(join(dir, "starts.log"), `${w} ${id} ${process.pid}\n`);
   };
 mark("start");
+/** Every record names the one before it. */
+let prev: string | null = null;
+for (const l of (kept || (existsSync(file) ? readFileSync(file, "utf8") : "")).split("\n")) if (l) prev = JSON.parse(l).uuid || prev;
+if (!probe && existsSync(join(process.env.HOME!, "fail-start"))) {
+  process.stderr.write("This agent does not start");
+  process.exit(1);
+}
 let mode = opt("--permission-mode") || "default",
   n = 0,
   always = false,
-  stop = false;
-const model = "claude-opus-5-6",
-  rec = (o: any) =>
+  stop = false,
+  steered = false,
+  hooks: any = null;
+/** Background commands, and what ends them. */
+const ends = new Map<string, () => void>();
+const ACTIVE = join(process.cwd(), "research/coordination/ACTIVE.md");
+/** Without a model on the command line, the settings of the project decide, as with the real one. */
+const chosen = join(process.cwd(), ".claude/settings.json"),
+  model = (!opt("--model") && existsSync(chosen) && JSON.parse(readFileSync(chosen, "utf8")).model) || "claude-opus-5-6",
+  rec = (o: any) => {
+    if (probe) return;
+    if (kept) writeFileSync(file, kept);
+    kept = "";
+    const parentUuid = prev;
+    prev = o.uuid || prev;
     appendFileSync(
       file,
       JSON.stringify({
+        parentUuid,
         sessionId: id,
         cwd: process.cwd(),
         timestamp: new Date().toISOString(),
@@ -58,12 +102,161 @@ const model = "claude-opus-5-6",
         isSidechain: false,
         ...o,
       }) + "\n",
-    ),
+    );
+  },
   waits = new Map<string, (v: any) => void>(),
   U = { input_tokens: 5, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 10 };
+/**
+ * What the provider would count. "hold 888000" makes this conversation as long as that; then every step reads all of it, from the cache while
+ * that lives and at the full price after it. Written down in meter.jsonl of the home folder, if a test has put one there.
+ */
+const METER = join(process.env.HOME!, "meter.jsonl"),
+  meter = (o: any) => existsSync(METER) && !probe && appendFileSync(METER, JSON.stringify({ at: Date.now(), id, ...o }) + "\n"),
+  ttl = (() => {
+    const f = join(process.env.HOME!, "ttl.json");
+    return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : { main: 3600_000, helper: 300_000 };
+  })();
+let ctx = 0,
+  lastAt = 0,
+  win = Number(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW) || 0,
+  first = !resume;
+for (const l of (kept || (existsSync(file) ? readFileSync(file, "utf8") : "")).split("\n")) {
+  if (!l.includes('"usage"') && !l.includes("compact_boundary")) continue;
+  const r = JSON.parse(l),
+    u = r.message?.usage,
+    n = u ? u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens : 60_000;
+  if (n > 5000) ctx = n;
+  lastAt = Date.parse(r.timestamp);
+}
+const cold = () => Date.now() - lastAt > ttl.main;
+function count() {
+  if (!ctx) {
+    if (first) meter({ kind: "new", wrote: 25_000, read: 0 });
+    first = false;
+    return U;
+  }
+  squeeze();
+  const c = cold();
+  lastAt = Date.now();
+  meter({ kind: "main", wrote: c ? ctx : 10, read: c ? 0 : ctx });
+  const w = c ? ctx : 10;
+  return {
+    input_tokens: 5,
+    output_tokens: 20,
+    cache_read_input_tokens: c ? 0 : ctx,
+    cache_creation_input_tokens: w,
+    cache_creation: { ephemeral_1h_input_tokens: w, ephemeral_5m_input_tokens: 0 },
+  };
+}
+/** Helpers of this session: their files, and which of them work now. */
+const subs = join(slug, id, "subagents"),
+  helpers = new Map<string, { tokens: number; at: number; on: boolean; tool: string }>();
+if (existsSync(subs))
+  for (const f of readdirSync(subs))
+    if (f.endsWith(".jsonl")) {
+      const u = readFileSync(join(subs, f), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+        .filter((r) => r.message?.usage?.cache_read_input_tokens)
+        .at(-1);
+      helpers.set(f.slice(6, -6), {
+        tokens: u ? u.message.usage.cache_read_input_tokens : 0,
+        at: u ? Date.parse(u.timestamp) : 0,
+        on: false,
+        tool: "",
+      });
+    }
+const helperRec = (k: string, o: any) =>
+    appendFileSync(
+      join(subs, `agent-${k}.jsonl`),
+      JSON.stringify({
+        sessionId: id,
+        agentId: k,
+        isSidechain: true,
+        uuid: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        ...o,
+      }) + "\n",
+    ),
+  helperStep = (k: string, text: string) => {
+    const h = helpers.get(k)!,
+      c = Date.now() - h.at > ttl.helper;
+    h.at = Date.now();
+    meter({ kind: "helper", helper: k, wrote: c ? h.tokens : 10, read: c ? 0 : h.tokens });
+    helperRec(k, {
+      type: "assistant",
+      message: {
+        id: "msg_" + crypto.randomUUID().slice(0, 12),
+        model,
+        role: "assistant",
+        content: [{ type: "text", text }],
+        usage: {
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_input_tokens: h.tokens,
+          cache_creation_input_tokens: 0,
+          cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 0 },
+        },
+      },
+    });
+    out({ type: "system", subtype: "task_progress", task_id: k, tool_use_id: h.tool, usage: { total_tokens: h.tokens, tool_uses: 1 } });
+  };
+/** From this size on it summarizes by itself, with the next step, like the real one. */
+const full = () => (win || 1_000_000) - 33_000;
+function squeeze(by = "auto") {
+  if (ctx && (by !== "auto" || ctx >= full())) {
+    const c = cold(),
+      pre = ctx;
+    meter({ kind: "summary", wrote: c ? ctx : 10, read: c ? 0 : ctx });
+    out({ type: "system", subtype: "status", status: "compacting", session_id: id });
+    ctx = 60_000;
+    lastAt = Date.now();
+    const uuid = crypto.randomUUID();
+    out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: by, pre_tokens: pre, post_tokens: 35_000 }, uuid });
+    rec({
+      type: "system",
+      subtype: "compact_boundary",
+      uuid,
+      compactMetadata: { trigger: by, preTokens: pre, postTokens: 35_000 },
+    });
+    rec({
+      type: "user",
+      uuid: crypto.randomUUID(),
+      isCompactSummary: true,
+      message: { role: "user", content: "What was done so far, in short." },
+    });
+  }
+  for (const [k, h] of helpers)
+    if (h.on && h.tokens >= full()) {
+      meter({ kind: "helper summary", helper: k, wrote: 10, read: h.tokens });
+      h.tokens = 60_000;
+      helperStep(k, "Summarized");
+    }
+}
+/** What the program around the agent says to a call: nothing, a reason against it, or something to know. */
+async function hooked(name: string, input: any, helper?: string): Promise<{ why?: string; hint?: string }> {
+  const m = (hooks?.PreToolUse || []).find((h: any) => h.matcher === "*" || h.matcher.split("|").includes(name)),
+    cb = m?.hookCallbackIds?.[0];
+  if (!cb) return {};
+  const rid = "hook" + ++n,
+    said = new Promise<any>((ok) => waits.set(rid, ok));
+  out({
+    type: "control_request",
+    request_id: rid,
+    request: {
+      subtype: "hook_callback",
+      callback_id: cb,
+      input: { tool_name: name, tool_input: input, agent_id: helper },
+      tool_use_id: "toolu_h" + n,
+    },
+  });
+  const h = (await said)?.hookSpecificOutput;
+  return { why: h?.permissionDecision === "deny" ? h.permissionDecisionReason : undefined, hint: h?.additionalContext };
+}
 const block = (b: any) => {
   const mid = "msg_" + crypto.randomUUID().slice(0, 12),
-    m = { id: mid, model, role: "assistant", content: [b], usage: U };
+    m = { id: mid, model, role: "assistant", content: [b], usage: count() };
   out({ type: "stream_event", event: { type: "message_start", message: { id: mid } }, api_message_id: mid });
   out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { ...b, text: "" } }, api_message_id: mid });
   if (b.type === "text")
@@ -79,7 +272,7 @@ const block = (b: any) => {
 };
 /** What a message makes the agent do: one call to Baton's tools, or a small story written down in the folder (for pictures). */
 const script = (t: string): string[] | undefined => {
-  if (t.startsWith("mcp ")) return [t];
+  if (/^mcps? /.test(t)) return [t]; // "mcps": one call per line, all in the same moment
   const f = join(process.cwd(), ".story.json");
   return existsSync(f) ? JSON.parse(readFileSync(f, "utf8"))[t] : undefined;
 };
@@ -101,9 +294,11 @@ async function door(t: string): Promise<string> {
   rec(x);
   return stop ? "" : text;
 }
-async function turn(t: string) {
+async function turn(said: string) {
+  // What another agent asks for comes with a first line of Baton and some rules at its end.
+  const t = said.replace(/^\[Baton: [^\]]+\]\n+/, "").split("\n\n---\nYou work for another agent")[0];
   out({ type: "system", subtype: "init", session_id: id, model, permissionMode: mode, cwd: process.cwd() });
-  const limit = /^overage/.test(t);
+  const limit = /^overage/.test(t); // "overage short": the turn ends by itself before anybody can stop it
   out({
     type: "rate_limit_event",
     rate_limit_info: {
@@ -112,11 +307,28 @@ async function turn(t: string) {
       unifiedWindows: { five_hour: { utilization: limit ? 1 : 0.33, resetsAt: Math.floor(Date.now() / 1000) + 7200 } },
     },
   });
-  if (limit) await Bun.sleep(400);
+  if (limit && !/^overage short/.test(t)) await Bun.sleep(400);
   // "limit in 2": refused, and the limit ends in two seconds. "always limit": it runs into the limit again and again.
   if (/^always limit/.test(t)) always = true;
   const secs = always && !/^limit in/.test(t) ? "1" : t.match(/^limit in (\d+)/)?.[1];
   if (secs) {
+    // The limit ends its helpers as well.
+    for (const [k, h] of helpers)
+      if (h.on) {
+        h.on = false;
+        helperRec(k, {
+          type: "assistant",
+          isApiErrorMessage: true,
+          message: {
+            id: "x" + k,
+            model: "<synthetic>",
+            role: "assistant",
+            content: [{ type: "text", text: "You've hit your session limit" }],
+          },
+        });
+        out({ type: "system", subtype: "task_updated", task_id: k, patch: { status: "failed" } });
+        out({ type: "system", subtype: "task_notification", task_id: k, status: "failed" });
+      }
     const at = Math.ceil(Date.now() / 1000) + +secs;
     out({
       type: "rate_limit_event",
@@ -126,11 +338,81 @@ async function turn(t: string) {
   }
   if (/^limitreached/.test(t))
     return out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your session limit" });
+  if (/^signedout/.test(t)) return out({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" });
+  if (/^neterr/.test(t)) {
+    for (let i = 0; i < 40 && !stop; i++) await Bun.sleep(15);
+    return out({ type: "result", subtype: "success", is_error: true, result: "fetch failed: ECONNRESET" });
+  }
   if (/^crash/.test(t)) {
     process.stderr.write("boom");
     process.exit(2);
   }
+  const held = t.match(/^hold (\d+)/);
+  if (held) {
+    ctx = +held[1];
+    lastAt = Date.now();
+  }
+  if (/^\/compact/.test(t)) {
+    squeeze("manual");
+    return out({ type: "result", subtype: "success", is_error: false, result: "", num_turns: 0, modelUsage: {} });
+  }
+  if (/^near/.test(t))
+    out({
+      type: "rate_limit_event",
+      rate_limit_info: {
+        status: "allowed_warning",
+        unifiedWindows: { five_hour: { utilization: 0.9, resetsAt: Math.floor(Date.now() / 1000) + 7200 } },
+      },
+    });
+  // "near long": it works for a while, step by step, and its helpers with it.
+  if (/^near long/.test(t))
+    for (let i = 0; i < 40 && !stop; i++) {
+      await Bun.sleep(50);
+      if (i % 4 === 3) {
+        for (const [k, h] of helpers) if (h.on) helperStep(k, "Step " + i);
+        block({ type: "text", text: "Step " + i });
+      }
+    }
   if (/^(overage )?long/.test(t)) for (let i = 0; i < 200 && !stop; i++) await Bun.sleep(20);
+  if (/^steerable/.test(t)) {
+    steered = false;
+    for (let i = 0; i < 200 && !stop && !steered; i++) await Bun.sleep(20);
+    if (steered) {
+      steered = false;
+      block({ type: "text", text: "Wrapped up cleanly" });
+      return out({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "ok",
+        modelUsage: { [model]: { contextWindow: 1000000 } },
+      });
+    }
+  }
+  if (/^overdue-timer/.test(t)) {
+    const oldTs = new Date(Date.now() - 90_000).toISOString();
+    rec({
+      type: "assistant",
+      uuid: crypto.randomUUID(),
+      timestamp: oldTs,
+      message: {
+        id: "msg_" + crypto.randomUUID().slice(0, 12),
+        model,
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_wake_old",
+            name: "ScheduleWakeup",
+            input: { delaySeconds: 60, reason: "check cluster results", prompt: "x" },
+          },
+        ],
+        usage: U,
+      },
+    });
+    block({ type: "text", text: "Timer armed" });
+    return out({ type: "result", subtype: "success", is_error: false, result: "ok", modelUsage: { [model]: { contextWindow: 1000000 } } });
+  }
   if (/^(background|Repeat the runs)/.test(t)) {
     // what Claude Code does for a command in the background, and for a timer
     Bun.spawn(["/bin/sh", "-c", ": shell-snapshots/snapshot-zsh-test.sh; sleep 20"], { stdout: "ignore", stderr: "ignore" });
@@ -149,21 +431,199 @@ async function turn(t: string) {
   if (steps) {
     let text = "";
     for (const x of steps) {
-      if (!x.startsWith("mcp ")) block({ type: "text", text: (text = x) });
+      if (x.startsWith("mcps "))
+        text = (
+          await Promise.all(
+            x
+              .slice(5)
+              .split("\n")
+              .map((l) => door(`mcp ${l}`)),
+          )
+        ).join("\n");
+      else if (!x.startsWith("mcp ")) block({ type: "text", text: (text = x) });
       else if ((text = await door(x)) === "") break;
     }
     if (stop) {
       stop = false;
       return out({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted" });
     }
-    if (t.startsWith("mcp ")) block({ type: "text", text });
-  } else if (/^(run it|question)/.test(t)) {
+    if (/^mcps? /.test(t)) block({ type: "text", text });
+  } else if (t.startsWith("job ")) {
+    // A command in the background, as Claude Code reports it: a step that ends at once, a file with what it prints, and a task.
+    const tid = "toolu_" + crypto.randomUUID().slice(0, 12),
+      task = "b" + crypto.randomUUID().slice(0, 8),
+      dirs = join("/private/tmp", `claude-${process.getuid!()}`, process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), id, "tasks"),
+      f = join(dirs, `${task}.output`);
+    mkdirSync(dirs, { recursive: true });
+    writeFileSync(f, "");
+    block({
+      type: "tool_use",
+      id: tid,
+      name: "Bash",
+      input: { command: t.slice(4), description: "Run the sweep", run_in_background: true },
+    });
+    out({
+      type: "system",
+      subtype: "task_started",
+      task_id: task,
+      tool_use_id: tid,
+      description: "Run the sweep",
+      task_type: "local_bash",
+      is_backgrounded: true,
+    });
+    // One in the foreground, whose end nobody reports.
+    out({
+      type: "system",
+      subtype: "task_started",
+      task_id: "f" + task,
+      description: "Foreground",
+      task_type: "local_bash",
+      is_backgrounded: false,
+    });
+    const x = {
+      type: "user",
+      uuid: crypto.randomUUID(),
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: tid,
+            content: `Command running in background with ID: ${task}. Output is being written to: ${f}`,
+          },
+        ],
+      },
+    };
+    out({ ...x, session_id: id });
+    rec(x);
+    let n = 0;
+    const tick = setInterval(() => appendFileSync(f, `step ${++n}\n`), 60);
+    ends.set(task, () => {
+      clearInterval(tick);
+      out({
+        type: "system",
+        subtype: "task_notification",
+        task_id: task,
+        status: "stopped",
+        output_file: f,
+        summary: "Run the sweep was stopped",
+      });
+    });
+    block({ type: "text", text: "It runs" });
+  } else if (t.startsWith("helpers ")) {
+    // Helpers in the background, each with a history of this size, as Claude Code writes them down.
+    mkdirSync(subs, { recursive: true });
+    for (const [i, x] of t.slice(8).split(" ").entries()) {
+      const k = "a" + crypto.randomUUID().replace(/-/g, "").slice(0, 15),
+        tool = "toolu_" + k;
+      helpers.set(k, { tokens: +x, at: Date.now(), on: true, tool });
+      writeFileSync(
+        join(subs, `agent-${k}.meta.json`),
+        JSON.stringify({
+          agentType: "general-purpose",
+          description: `Part ${i + 1}`,
+          toolUseId: tool,
+          worktreePath: join(process.cwd(), ".claude/worktrees", "part" + (i + 1)),
+        }),
+      );
+      helperRec(k, { type: "user", message: { role: "user", content: `Do part ${i + 1}` } });
+      out({
+        type: "system",
+        subtype: "task_started",
+        task_id: k,
+        tool_use_id: tool,
+        description: `Part ${i + 1}`,
+        task_type: "local_agent",
+        is_backgrounded: true,
+      });
+      helperStep(k, `Part ${i + 1} is half done. The grid is missing.`);
+    }
+    block({ type: "text", text: "They work" });
+  } else if (t.startsWith("leaves ")) {
+    // A command that ends only after a while: then Claude Code wakes the agent up by itself.
+    const task = "b" + crypto.randomUUID().slice(0, 8);
+    out({
+      type: "system",
+      subtype: "task_started",
+      task_id: task,
+      description: "The long run",
+      task_type: "local_bash",
+      is_backgrounded: true,
+    });
+    setTimeout(async () => {
+      out({ type: "system", subtype: "task_notification", task_id: task, status: "completed", summary: "The long run is over" });
+      out({ type: "system", subtype: "status", status: "requesting" });
+      await Bun.sleep(150);
+      if (stop)
+        return (
+          out({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted" }),
+          void (stop = false)
+        );
+      block({ type: "text", text: "I look at the run" });
+      out({ type: "result", subtype: "success", is_error: false, result: "ok", modelUsage: {} });
+    }, +t.slice(7));
+    block({ type: "text", text: "It runs" });
+  } else if (/^another helper/.test(t)) {
+    const model = t.split(" ")[2],
+      { why } = await hooked("Agent", { description: "One more", prompt: "x", ...(model ? { model } : {}) });
+    block({ type: "text", text: why || "Started" });
+  } else if (/^helper reads/.test(t)) {
+    const [k] = [...helpers.keys()],
+      { hint } = await hooked("Bash", { command: "cat big.py" }, k);
+    block({ type: "text", text: hint || "Nothing said" });
+  } else if (t.startsWith("The usage limit has reset") && helpers.size) {
+    // The agent does what it did on 24 December: it wakes all its helpers.
+    const no: string[] = [];
+    for (const k of helpers.keys()) {
+      const { why } = await hooked("SendMessage", { to: k, message: "Go on" });
+      if (why) no.push(why);
+      else helperStep(k, "Going on");
+    }
+    block({ type: "text", text: no.length ? `Refused ${no.length}: ${no[0]}` : "All go on" });
+  } else if (t.startsWith("shell ")) {
+    // A command. The program around the agent may have a say before it runs.
+    const tid = "toolu_" + crypto.randomUUID().slice(0, 12),
+      command = t.slice(6);
+    block({ type: "tool_use", id: tid, name: "Bash", input: { command } });
+    const { why } = await hooked("Bash", { command });
+    const x = {
+      type: "user",
+      uuid: crypto.randomUUID(),
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: tid, content: why || "ran", is_error: !!why }] },
+    };
+    out({ ...x, session_id: id });
+    rec(x);
+    block({ type: "text", text: why ? "Refused" : `Ran ${command}` });
+  } else if (/^(We are about to switch models|It is your turn|claim the lead)/.test(t) && existsSync(ACTIVE)) {
+    // What the owner's scripts handoff.sh and takeover.sh write.
+    const old = readFileSync(ACTIVE, "utf8"),
+      acc = /secondary/.test(process.env.CLAUDE_CONFIG_DIR || "")
+        ? "claude-2"
+        : /claude-work/.test(process.env.CLAUDE_CONFIG_DIR || "")
+          ? "claude-work"
+          : "claude-1";
+    if (t.startsWith("We are")) {
+      if (!existsSync(join(process.cwd(), ".stubborn")))
+        writeFileSync(
+          ACTIVE,
+          old.replace(/^status: .*$/m, "status: released by claude-opus-5.6 at 2026-12-24 12:00 IST (next model: run ops/takeover.sh)"),
+        );
+    } else if (/^status: released/m.test(old) || t.includes("OWNER_APPROVED=1"))
+      writeFileSync(
+        ACTIVE,
+        `# Active research responsibility (lease)\nholder: claude-opus-5.6\ninterface: Claude Code, ${acc}\naccount: ${acc}\nsession: ${id}\nstatus: active\nsince: 2026-12-24 12:01 IST\nprevious: claude-opus-5.6 (released)\n`,
+      );
+    block({ type: "text", text: "Done with the lease" });
+  } else if (/^(run it|question|make a plan)/.test(t)) {
     const q = /^question/.test(t),
       tid = "toolu_" + crypto.randomUUID().slice(0, 12),
-      name = q ? "AskUserQuestion" : "Bash",
+      plan = /^make a plan/.test(t),
+      name = q ? "AskUserQuestion" : plan ? "ExitPlanMode" : "Bash",
       input = q
         ? { questions: [{ question: "Which one?", header: "Pick", options: [{ label: "A" }, { label: "B" }] }] }
-        : { command: "echo hi", description: "Say hi" };
+        : plan
+          ? { plan: "1. Look\n2. Change" }
+          : { command: "echo hi", description: "Say hi" };
     block({ type: "tool_use", id: tid, name, input });
     const rid = "perm" + ++n;
     const r = await new Promise<any>((ok) => {
@@ -212,17 +672,40 @@ for await (const c of Bun.stdin.stream() as any) {
       const r = m.request,
         ok = (v: any = {}) => out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: v } });
       if (r.subtype === "initialize") {
+        hooks = r.hooks;
         if (slow("slowinit")) await Bun.sleep(500);
         ok({
           models: [
             { value: "default", displayName: "Default" },
             { value: "opus", displayName: "Opus 5.6", supportedEffortLevels: ["low", "high"] },
+            // Only where a test asks for it: the lists of the others are compared as a whole.
+            ...(existsSync(join(process.env.HOME!, "with-sonnet"))
+              ? [{ value: "sonnet", displayName: "Sonnet 5.6", supportedEffortLevels: ["low", "high"] }]
+              : []),
+            { value: "haiku", displayName: "Haiku 5", supportedEffortLevels: ["low", "high"] },
+            { value: "fable", displayName: "Fable 5.2", supportedEffortLevels: ["low", "high"] },
+            { value: "claude-fable-5-1", displayName: "Fable 5.1", supportedEffortLevels: ["low", "high"] },
           ],
           commands: [{ name: "compact", description: "" }],
         });
       } else if (r.subtype === "interrupt") {
         stop = true;
         ok();
+      } else if (r.subtype === "rewind_files") {
+        const f = join(process.cwd(), "edited.txt");
+        if (!r.dry_run) writeFileSync(f, `as at ${r.user_message_id}`);
+        ok({ canRewind: true, filesChanged: [f], insertions: 3, deletions: 1 });
+      } else if (r.subtype === "apply_flag_settings") {
+        const v = r.settings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+        if (v !== undefined) {
+          win = Number(v) || 0;
+          meter({ kind: "window", to: win });
+        }
+        ok();
+      } else if (r.subtype === "stop_task") {
+        ok();
+        ends.get(r.task_id)?.();
+        ends.delete(r.task_id);
       } else if (r.subtype === "set_permission_mode") {
         mode = r.mode;
         ok({ mode });
@@ -232,6 +715,11 @@ for await (const c of Bun.stdin.stream() as any) {
         x = { type: "user", uuid: m.uuid, message: m.message };
       rec(x);
       out({ ...x, session_id: id, isReplay: true });
+      if (/^\[Baton: preparing for sleep\]/.test(t)) {
+        steered = true;
+        continue;
+      }
+      if (/^\[Baton: leaving at /.test(t)) continue;
       chain = chain.then(() => turn(t));
     }
   }

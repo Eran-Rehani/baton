@@ -2,8 +2,12 @@
 // nobody answers there within a minute is sent on.
 import { change, devices } from "./devices.ts";
 import * as hub from "./hub.ts";
+import { account, prefs } from "./config.ts";
+import type { Notice } from "./notices.ts";
 import { send, type PushMessage } from "./push.ts";
+import { whenSignedOut } from "./signin.ts";
 import { log, run } from "./util.ts";
+import { forPhone, type Telling } from "./wording.ts";
 
 const IDLE = 180; // seconds without mouse or keyboard after which the owner counts as away
 const WAIT = Number(process.env.BATON_AWAY_WAIT) || 60_000;
@@ -24,7 +28,7 @@ export const setWatching = (f: typeof watching) => {
   watching = f;
 };
 /** Rings the phones on which Baton is not open, and returns the others: a suspended phone looks open for a while. */
-async function ring(m: (details: boolean) => PushMessage, only?: string[]): Promise<string[]> {
+async function ring(m: (details: boolean) => PushMessage, only?: string[], count?: { n: number }): Promise<string[]> {
   const l = devices().filter((d) => d.push && (!only || only.includes(d.id))),
     skipped = l.filter((d) => watching(d.id)).map((d) => d.id);
   await Promise.all(
@@ -33,28 +37,60 @@ async function ring(m: (details: boolean) => PushMessage, only?: string[]): Prom
       .map(async (d) => {
         const r = await send(d.push!, m(d.details));
         if (r === "gone") change(d.id, { push: null });
+        if (r === "sent" && count) count.n++;
       }),
   );
   return skipped;
 }
+/** Tells the owner what a script or an agent has to say: on the phone always, on the Mac as well. Returns how many phones have it. */
+export async function deliver(n: Notice): Promise<number> {
+  const e: Telling & { t: string; id: string; uid?: string; told: true } = {
+      t: "notify",
+      kind: "note",
+      id: n.id,
+      title: n.title,
+      sub: n.who || undefined,
+      body: n.body,
+      uid: n.uid,
+      told: true, // the phone hears it from here, once
+    },
+    count = { n: 0 };
+  hub.emit(e);
+  const open = await ring(
+    (d) => ({ kind: "note", uid: n.uid, id: n.id, badge: hub.attention().length, ...forPhone(e, d) }),
+    undefined,
+    count,
+  );
+  return count.n + open.length;
+}
 const later = (f: () => Promise<unknown>) => setTimeout(() => f().catch((x) => log("away", x)), WAIT);
 /** Is this notice still worth a ring? A request until it is answered, anything else until the session was looked at. */
 const open = (e: { uid?: string; ask?: string }) => {
-  if (!e.uid) return true;
+  if (!e.uid || e.uid.startsWith("relay:")) return true; // about a job or a schedule, not about a session
   const s = hub.view(e.uid);
   return !!s && (e.ask ? s.pending.some((p) => p.id === e.ask) : s.unread || s.status === "error");
 };
 const ROUNDS = 60; // a question is followed for an hour
 export function beginAway() {
   hub.setSomeoneThere(atMac);
+  whenSignedOut((id) => {
+    const a = account(id)!;
+    hub.emit({
+      t: "notify",
+      kind: "needs",
+      title: `${a.label} is signed out`,
+      sub: a.label,
+      line: "is signed out",
+      body: "Sign in on the Mac: Baton › Now",
+    });
+  });
   hub.onEvent((e) => {
-    if (e.t !== "notify" || !devices().some((d) => d.push)) return;
+    if (e.t !== "notify" || e.told || !devices().some((d) => d.push)) return;
     const say = (details: boolean): PushMessage => ({
       kind: e.kind,
       uid: e.uid,
       badge: hub.attention().length,
-      title: e.kind === "job" ? `${e.sub}: job ${e.body}` : `${e.sub || "An agent"} ${e.kind === "needs" ? "needs you" : "is done"}`,
-      body: !details ? "" : (e.kind === "job" ? [e.title] : [e.title, e.body]).filter(Boolean).join("\n").slice(0, 400),
+      ...forPhone(e, details && (!prefs.privacy || e.kind === "job")),
     });
     const now_ = async () => {
       const skipped = await ring(say);
@@ -62,6 +98,8 @@ export function beginAway() {
     };
     const look = async (round: number): Promise<unknown> => {
       if (round && !open(e)) return; // answered or read meanwhile
+      // Always, unless the session is on the screen in front of the owner anyway.
+      if (!round && prefs.ring === "always" && !(e.uid && hub.viewing(e.uid))) return now_();
       if (!(await atMac()) || (round && !hub.viewing(e.uid))) return now_();
       if (e.kind === "needs" && round < ROUNDS) later(() => look(round + 1));
     };

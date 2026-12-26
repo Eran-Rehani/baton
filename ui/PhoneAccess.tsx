@@ -26,10 +26,27 @@ const DID: Record<string, string> = {
   configure: "Setting",
   handoff: "Hand-off",
   crosscheck: "Cross-check",
+  merge: "Merged sessions",
+  folderPut: "Folder of sessions",
   ensemble: "Comparison",
   trigger: "Scheduled",
+  fireTrigger: "Sent now",
+  pauseTrigger: "Paused or resumed",
+  cancelTrigger: "Cancelled",
+  promptSave: "Saved prompt",
   takeover: "Took over",
   branch: "Branch",
+  ideaPour: "Idea",
+  ideaSort: "Sorted an idea",
+  ideaAsIs: "Idea",
+  ideaTakeLeft: "Idea",
+  ideaSet: "Changed idea",
+  ideaNote: "Note",
+  ideaTalk: "Conversation",
+  ideaRewrite: "Idea rewritten",
+  ideaSetup: "Model suggested for an idea",
+  ideaSettle: "Changed idea",
+  ideaPush: "New project",
 };
 const web = (url: string) => (isNative ? native("openUrl", { url }) : window.open(url, "_blank", "noopener"));
 const Step = ({ n, done, title, sub, children }: { n: number; done: boolean; title: string; sub?: string; children?: any }) => (
@@ -136,7 +153,11 @@ export function PhoneAccess() {
       )}
       <Toggle
         label="Reach Baton from my phone"
-        sub={s.on && !s.ready ? s.why || "Starting" : undefined}
+        sub={
+          s.on && !s.ready
+            ? s.why || "Starting"
+            : "The phone access itself. While it is on, Baton also runs without its window, so that the phone can reach it"
+        }
         on={s.on}
         disabled={busy}
         set={turn}

@@ -15,7 +15,8 @@ no() { echo "Not ready: $1"; exit 1; }
 [ -x "$APP/Contents/MacOS/baton-core" ] || no "$APP is not built. Run scripts/build.sh."
 [ "$("$APP/Contents/MacOS/baton-core" --version)" = "$V" ] || no "$APP is not version $V. Run scripts/build.sh."
 codesign --verify --deep "$APP" 2>/dev/null || no "$APP is not complete. Run scripts/build.sh."
-NEWER=$(git ls-files core ui shell package.json bun.lock scripts/build.sh scripts/build-ui.sh scripts/sign.sh | while read -r f; do
+# The guide and the rights are texts inside the core.
+NEWER=$(git ls-files core ui shell docs/USER_GUIDE.md docs/SECURITY.md package.json bun.lock scripts/build.sh scripts/build-ui.sh scripts/sign.sh | while read -r f; do
   if [ "$f" -nt "$APP/Contents/Info.plist" ]; then echo "$f"; fi
 done | head -3 | tr '\n' ' ')
 [ -z "$NEWER" ] || no "changed after the build: $NEWER. Run scripts/build.sh and scripts/test.sh."

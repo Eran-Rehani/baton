@@ -1,13 +1,29 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { limits, telling, type Ranked } from "../core/advice.ts";
-import type { Access, Img } from "../core/types.ts";
-import { Badge, Btn, Menu, Seg, tip } from "./bits.tsx";
-import { Editor, ModelPick } from "./Composer.tsx";
-import { pctLeft, project, span, tilde, when } from "./format.ts";
+import { isSmall, limits, strongOf, telling, type Ranked } from "../core/advice.ts";
+import type { Access, DuplicateMatch, Img, Trigger } from "../core/types.ts";
+import { Badge, Btn, Menu, Seg, Toggle, tip, useOnce } from "./bits.tsx";
+import { Attach, Editor, ModelPick, modelIn } from "./Composer.tsx";
+import { ago, pctLeft, project, span, tilde, when } from "./format.ts";
+import { Help } from "./Help.tsx";
+import { MergeIdea } from "./Ideas.tsx";
 import { Icon } from "./icons.tsx";
+import { Choices, Large, Plain, paint, type PicDraft } from "./Pictures.tsx";
 import { Connect } from "./Connections.tsx";
+import { LeaseSheet } from "./Lease.tsx";
+import { SleepSheet } from "./Sleep.tsx";
+import { SuggestSheet } from "./History.tsx";
+import { BackTo } from "./Back.tsx";
+import { Login } from "./Login.tsx";
+import { CopySheet } from "./Copies.tsx";
 import { AddMachine } from "./Machines.tsx";
+import { MergeSheet } from "./Merge.tsx";
+import { DeleteSheet } from "./Bin.tsx";
+import { FolderSheet } from "./Select.tsx";
+import { wayOf, whole } from "./Cost.tsx";
+import { PromptSheet } from "./Prompts.tsx";
+import { AgentsSheet, FolderThere, Missing, Where } from "./Remote.tsx";
+import { WhenPick, asked, complete, dueOf, moment, planned, type Moment } from "./Schedules.tsx";
 import { Inspector } from "./Session.tsx";
 import { AgentTranscript } from "./Transcript.tsx";
 import {
@@ -16,14 +32,18 @@ import {
   act,
   asks,
   caps,
+  dismissSuggestion,
   drafts,
   go,
+  ideas,
   guarded,
   home,
   isNative,
+  isPhone,
   list,
   modal,
   nativeCall,
+  paints,
   prefs,
   quota,
   quotas,
@@ -112,10 +132,16 @@ const useRank = (cwd: string) => {
   }, [cwd, quotas.value]);
   return r;
 };
-const defs = (id: string) => prefs.value?.defaults[id] || {};
-const defModel = (id: string) => defs(id).model || caps.value[id]?.defaultModel || "";
+export const defs = (id: string) => prefs.value?.defaults[id] || {};
+export const defModel = (id: string) => defs(id).model || caps.value[id]?.defaultModel || "";
+/** For a project: the model that this account starts with, unless that is a small one. */
+const strong = (id: string) => {
+  const l = caps.value[id]?.models || [],
+    own = l.find((m) => m.id === defs(id).model);
+  return own && !isSmall(own) ? own.id : strongOf(l)?.id || defModel(id);
+};
 /** Agent choice with what matters for it: capacity left and whether the folder is allowed. */
-function Agents({
+export function Agents({
   rank,
   value,
   on,
@@ -138,7 +164,8 @@ function Agents({
         .map((a) => {
           const r = rank.find((x) => x.account === a.id),
             sel = value.includes(a.id),
-            no = r?.verdict === "deny",
+            out = !!a.signedOut,
+            no = r?.verdict === "deny" || out,
             q = quota(a.id),
             w = q && telling(limits(q, model(a.id))),
             left = w ? pctLeft(w.used) : null,
@@ -167,14 +194,18 @@ function Agents({
                   <i style={{ "--v": `${Math.max(2, left)}%` } as any} class={left <= 5 ? "bad" : left <= 20 ? "low" : ""} />
                 )}
                 <small>
-                  {no
-                    ? "Not for this folder"
-                    : r?.state === "kept"
-                      ? "Kept for you"
-                      : !w
-                        ? "No reading"
-                        : [left != null && `${left}%`, w.resetsAt && span(w.resetsAt - slow.value)].filter(Boolean).join(" · ") ||
-                          "Just reset"}
+                  {out
+                    ? "Signed out"
+                    : no
+                      ? "Not for this folder"
+                      : r?.state === "kept"
+                        ? "Kept for you"
+                        : !w
+                          ? a.provider === "local"
+                            ? "On your machines"
+                            : "No reading"
+                          : [left != null && `${left}%`, w.resetsAt && span(w.resetsAt - slow.value)].filter(Boolean).join(" · ") ||
+                            "Just reset"}
                 </small>
               </span>
             </button>
@@ -183,7 +214,8 @@ function Agents({
     </div>
   );
 }
-function Folder({ cwd, set }: { cwd: string; set: (p: string) => void }) {
+/** "fresh": a folder that does not exist yet and may be made. Then another new one can be typed as well. */
+function Folder({ cwd, set, fresh }: { cwd: string; set: (p: string) => void; fresh?: string }) {
   const known = useMemo(() => {
       const m = new Map<string, number>();
       for (const s of list.value) {
@@ -218,7 +250,7 @@ function Folder({ cwd, set }: { cwd: string; set: (p: string) => void }) {
           if (e.key === "Enter") {
             e.preventDefault();
             const r = await rpc("folder", { path: typed });
-            if (r.ok) {
+            if (r.ok || fresh) {
               set(r.path);
               setTyped(null);
             } else toast("That folder does not exist", "warn");
@@ -233,13 +265,16 @@ function Folder({ cwd, set }: { cwd: string; set: (p: string) => void }) {
       button={
         <button type="button" class="chip big" title={cwd ? tilde(cwd) : "Folder"}>
           <Icon n="folder" s={14} />
-          {cwd ? project(cwd) : "Folder"}
+          {cwd ? project(cwd) : "Choose a folder"}
         </button>
       }
       items={() => [
+        !!fresh && { label: `New folder: ${project(fresh)}`, sub: tilde(fresh), icon: "plus", on: fresh === cwd, run: () => set(fresh) },
+        !!fresh && "-",
         ...known.map((p) => ({ label: project(p), sub: tilde(p), on: p === cwd, run: () => set(p) })),
         "-",
         { label: isNative ? "Other…" : "Type a path…", icon: "folder", run: browse },
+        !!fresh && isNative && { label: "Another new folder…", icon: "edit", run: () => setTyped(tilde(fresh)) },
       ]}
     />
   );
@@ -249,33 +284,122 @@ export function NewSession({
   cwd: c0,
   account: a0,
   multi: m0,
+  idea,
+  place: p0,
+  fill,
+  later: l0,
+  edit,
+  folder: lies,
+  paint: p1,
+  priv: pr0,
+  extra: ex0,
+  suggestionId,
 }: {
   prompt?: string;
   cwd?: string;
   account?: string;
   multi?: boolean;
+  /** It begins as a project of this idea, perhaps in a new folder. */ idea?: {
+    id: string;
+    fresh?: string;
+    /** What it takes, in words. */ setup?: string;
+  };
+  place?: string;
+  /** The prompt is a saved one, perhaps with gaps. */ fill?: boolean;
+  /** Not now, but at a time that is chosen here. */ later?: boolean;
+  /** A schedule that is changed here instead of starting something. */ edit?: Trigger;
+  /** The folder of the list in which it is put. */ folder?: string;
+  /** It begins with a picture. */ paint?: boolean;
+  /** Ephemeral private session. */ priv?: boolean;
+  /** Extra private: local models only. */ extra?: boolean;
+  /** Suggestion card to dismiss once this session is created. */ suggestionId?: string;
 }) {
-  const last = list.value.find((s) => s.project !== "scratch" && s.origin !== "automated"),
-    [text, setText] = useState(prompt || drafts.get("new")?.text || ""),
-    [images, setImages] = useState<Img[]>(drafts.get("new")?.images || []),
-    [cwd, setCwd] = useState(c0 || last?.project || home.value + "/workspace"),
-    rank = useRank(cwd),
-    [pick, setPick] = useState<string[]>(a0 ? [a0] : []),
-    chosen = useRef(!!a0), // a ref, because an effect can run after the click it must not overrule
+  const old = edit?.do.type === "start" ? edit.do.spec : undefined,
+    last = list.value.find((s) => s.project !== "scratch" && !s.private && s.origin !== "automated"),
+    usual = last?.project || home.value + "/workspace",
+    machine = old ? old.place : p0,
+    folder = old ? old.cwd : c0,
+    key = idea ? "push:" + idea.id : "new",
+    [priv, setPriv] = useState(!!pr0 || !!ex0),
+    [extra, setExtra] = useState(!!ex0),
+    kept = edit || pr0 || ex0 ? undefined : drafts.get(key),
+    [text, setText] = useState(old?.prompt || (idea && kept?.of === prompt ? kept.text : prompt) || kept?.text || ""),
+    [images, setImages] = useState<Img[]>(kept?.images || []),
+    [cwd, setCwd] = useState(machine ? usual : (folder ?? usual)),
+    [exists, setExists] = useState(true),
+    // On another machine: a folder there, one agent, and only Claude.
+    [place, setPlace] = useState(machine || ""),
+    [there, setThere] = useState(machine ? folder || "~" : "~"),
+    rank = useRank(place ? `${place}:${there}` : cwd),
+    first = ex0 ? "local" : old?.account || a0,
+    [pick, setPick] = useState<string[]>(first ? [first] : []),
+    chosen = useRef(!!first), // a ref, because an effect can run after the click it must not overrule
     [multi, setMulti] = useState(!!m0),
-    [cfg, setCfg] = useState<Record<string, { model?: string; effort?: string; access?: Access }>>({}),
-    [wt, setWt] = useState(false),
-    [git, setGit] = useState(false),
-    [busy, setBusy] = useState(false);
-  // Closing the sheet, also by accident, keeps the text for the next time.
+    [cfg, setCfg] = useState<Record<string, { model?: string; effort?: string; access?: Access }>>(old ? { [old.account]: old } : {}),
+    [wt, setWt] = useState(!!old?.worktree),
+    [later, setLater] = useState<Moment | null>(edit || l0 ? moment(edit) : null),
+    [git, setGit] = useState(!!old?.worktree),
+    [busy, setBusy] = useState(false),
+    /** What a picture is to be like, when the session begins with one. */
+    [pic, setPic] = useState<Omit<PicDraft, "text"> | null>(p1 ? { from: null } : null),
+    [dups, setDups] = useState<DuplicateMatch[]>([]),
+    [dupDismissed, setDupDismissed] = useState(""),
+    [dupMore, setDupMore] = useState(false),
+    dupSeq = useRef(0),
+    dupPrevLen = useRef(0),
+    localReady = !!acc("local")?.enabled && !!acc("local")?.installed,
+    canPaint = paints.value && (!isPhone || !!prefs.value?.pictures.phone);
+  // Closing the sheet, also by accident, keeps the text for the next time — never in private mode.
   useEffect(() => {
-    if (text || images.length) drafts.set("new", { text, images });
-    else drafts.delete("new");
-  }, [text, images]);
+    if (edit || priv) return;
+    if (text || images.length) drafts.set(key, { text, images, of: prompt });
+    else drafts.delete(key);
+  }, [text, images, priv]);
+  // Lightweight local duplicate check against active and recently open sessions — never runs for private sessions.
   useEffect(() => {
+    const q = text.trim(),
+      jump = Math.abs(text.length - dupPrevLen.current);
+    dupPrevLen.current = text.length;
+    if (priv || pic || edit || q.length < 12) {
+      dupSeq.current++;
+      setDups([]);
+      return;
+    }
+    const seq = ++dupSeq.current,
+      targetCwd = place ? there.trim() : cwd,
+      wait = jump >= 40 ? 50 : 280;
+    const t = setTimeout(() => {
+      rpc<DuplicateMatch[]>("duplicateCheck", {
+        prompt: q,
+        cwd: targetCwd,
+        place: place || undefined,
+        ideaId: idea?.id,
+        limit: 2,
+      })
+        .then((l) => {
+          if (dupSeq.current !== seq) return;
+          setDups(Array.isArray(l) ? l : []);
+          setDupMore(false);
+        })
+        .catch(() => {
+          if (dupSeq.current === seq) setDups([]);
+        });
+    }, wait);
+    return () => clearTimeout(t);
+  }, [text, cwd, place, there, priv, !!pic, !!edit, idea?.id]);
+  useEffect(() => {
+    if (priv && extra) {
+      if (localReady) setPick(["local"]);
+      return;
+    }
     if (!chosen.current && rank.length) {
-      const ok = rank.filter((r) => r.verdict === "ok"),
-        l = ok.length ? ok : rank.filter((r) => r.verdict !== "deny");
+      const all = priv
+          ? rank.filter((r) => acc(r.account)?.group !== "institutional")
+          : place
+            ? rank.filter((r) => acc(r.account)?.provider === "claude")
+            : rank,
+        ok = all.filter((r) => r.verdict === "ok"),
+        l = ok.length ? ok : all.filter((r) => r.verdict !== "deny");
       if (multi) {
         const fam = new Set<string>(),
           out: string[] = [];
@@ -289,30 +413,104 @@ export function NewSession({
         setPick(out.slice(0, 3));
       } else if (l[0]) setPick([l[0].account]);
     }
-  }, [rank, multi]);
+  }, [rank, multi, place, priv, extra, localReady]);
   useEffect(() => {
+    if (!cwd || priv) return; // private sessions use their own self-cleaning temporary folder
     rpc("folder", { path: cwd }).then((r) => {
+      setExists(r.ok);
       setGit(r.git);
       if (!r.git) setWt(false);
     });
-  }, [cwd]);
+  }, [cwd, priv]);
   useEffect(() => {
     for (const p of pick) if (!caps.value[p]) rpc("caps", { account: p }).catch(() => {});
   }, [pick]);
   const of = (id: string) => ({
-    model: cfg[id]?.model ?? defModel(id),
+    model: cfg[id]?.model ?? (idea ? strong(id) : defModel(id)),
     effort: cfg[id]?.effort ?? defs(id).effort ?? "",
     access: cfg[id]?.access ?? defs(id).access ?? ("ask" as Access),
   });
+  const level = pick[0] && of(pick[0]).access,
+    privAccount = priv ? (extra ? "local" : pick[0]) : pick[0],
+    privNote = (() => {
+      const a = acc(privAccount || "");
+      if (!a || a.provider === "local")
+        return "Extra private: runs only on your Mac and Windows PC. Nothing leaves your machines, no web search, never shown in the sidebar, and wiped automatically when you leave this chat.";
+      if (a.provider === "claude")
+        return "Disappearing chat: never shown in the sidebar, no local transcript, search index, or backups, and wiped as soon as you leave. Anthropic keeps cloud chats 30 days if model improvement is off (5 years if on — check claude.ai privacy settings).";
+      if (a.provider === "codex")
+        return "Disappearing chat: never shown in the sidebar, ephemeral thread with no local transcript or Baton history, wiped as soon as you leave. OpenAI follows your ChatGPT data controls.";
+      return `Disappearing chat: not in the sidebar or Baton history. ${a.label} keeps a temporary local copy while open and deletes it automatically when you leave (or on next launch).`;
+    })(),
+    open = pick.length > 0 && (!multi || pick.length > 1) && (!!text.trim() || (images.length > 0 && !later)),
+    may = pic
+      ? !!text.trim() && (priv || !!cwd)
+      : priv
+        ? !!privAccount && (!extra || localReady)
+        : open && !!(place ? there.trim() : cwd) && !(later && (images.length || !complete(later)));
   const start = async () => {
-    if (!pick.length || busy || (!text.trim() && !images.length)) return;
+    if (!may || busy) return;
     setBusy(true);
     try {
+      if (pic) {
+        const p = prefs.value!.pictures,
+          uid = await rpc<string>("pictureStart", {
+            cwd: priv ? "" : cwd,
+            text: text.trim(),
+            model: pic.model ?? p.make,
+            shape: pic.shape ?? p.shape,
+            style: pic.style ?? p.style,
+            private: priv || undefined,
+          });
+        if (!priv) drafts.delete(key);
+        dismissSuggestion(suggestionId);
+        modal.value = null;
+        if (lies && !priv) act(rpc("folderPut", { uids: [uid], folder: lies }));
+        go({ v: "session", uid });
+        paint(uid, 1);
+        return;
+      }
       const spec = (id: string) => {
         const o = of(id);
-        return { account: id, model: o.model || undefined, effort: o.effort || undefined, access: o.access };
+        return { account: id, model: o.model || undefined, effort: o.effort || undefined, access: priv ? "ask" : o.access };
       };
-      if (multi) {
+      if (priv) {
+        const uid = await guarded((confirm) =>
+          rpc("start", {
+            ...spec(privAccount!),
+            cwd: "",
+            prompt: text.trim(),
+            images: images.length ? images : undefined,
+            private: true,
+            confirm,
+          }),
+        );
+        if (uid) {
+          dismissSuggestion(suggestionId);
+          modal.value = null;
+          go({ v: "session", uid });
+        }
+      } else if (later) {
+        const prompt = text.trim(),
+          t = await guarded((confirm) =>
+            rpc("trigger", {
+              id: edit?.id,
+              ...asked(later),
+              do: {
+                type: "start",
+                spec: { ...spec(pick[0]), cwd: place ? there.trim() : cwd, place: place || undefined, prompt, worktree: wt && !place },
+              },
+              label: prompt.replace(/\s+/g, " ").slice(0, 90),
+              confirm,
+            }),
+          );
+        if (t) {
+          if (!edit) drafts.delete("new");
+          dismissSuggestion(suggestionId);
+          modal.value = null;
+          planned(t);
+        }
+      } else if (multi) {
         const r = await guarded((confirm) =>
           rpc("ensemble", {
             prompt: text.trim(),
@@ -326,16 +524,28 @@ export function NewSession({
         if (r) {
           r.errors.forEach((e: string) => toast(e, "error"));
           drafts.delete("new");
+          dismissSuggestion(suggestionId);
           modal.value = null;
           go({ v: "ensemble", id: r.id });
         }
       } else {
         const uid = await guarded((confirm) =>
-          rpc("start", { ...spec(pick[0]), cwd, prompt: text.trim(), images: images.length ? images : undefined, worktree: wt, confirm }),
+          rpc(idea ? "ideaPush" : "start", {
+            ...(idea ? { id: idea.id, make: !exists } : {}),
+            ...spec(pick[0]),
+            cwd: place ? there.trim() : cwd,
+            place: place || undefined,
+            prompt: text.trim(),
+            images: images.length ? images : undefined,
+            worktree: wt && !place,
+            confirm,
+          }),
         );
         if (uid) {
-          drafts.delete("new");
+          drafts.delete(key);
+          dismissSuggestion(suggestionId);
           modal.value = null;
+          if (lies) act(rpc("folderPut", { uids: [uid], folder: lies }));
           go({ v: "session", uid });
         }
       }
@@ -344,33 +554,96 @@ export function NewSession({
     }
     setBusy(false);
   };
+  const visibleDups = !priv && !pic && !edit ? dups.filter((m) => sessions.value.has(m.uid)) : [],
+    dupSig = visibleDups.map((m) => m.uid).join(","),
+    showDups = visibleDups.length > 0 && dupDismissed !== dupSig,
+    topDup = visibleDups[0],
+    dupLive = topDup && (topDup.status === "working" || topDup.status === "waiting" || topDup.status === "starting"),
+    openExisting = (uid: string) => {
+      drafts.delete(key);
+      modal.value = null;
+      go({ v: "session", uid });
+    },
+    handoffExisting = (uid: string) => {
+      const instr = text.trim();
+      drafts.delete(key);
+      modal.value = { m: "handoff", uid, instruction: instr || undefined, suggestionId };
+    };
   return (
     <Sheet
       wide
-      title={multi ? "Compare" : "New session"}
+      title={
+        edit
+          ? "Edit schedule"
+          : priv
+            ? pic
+              ? "Private picture"
+              : extra
+                ? "Extra-private session"
+                : "Private session"
+            : pic
+              ? "New session with a picture"
+              : idea
+                ? "Make it a project"
+                : multi
+                  ? "Compare"
+                  : later
+                    ? "New session, later"
+                    : "New session"
+      }
+      sub={
+        multi
+          ? "Several agents get the same request at the same time. You see their answers next to each other, can mark the best one, or let one agent combine them."
+          : priv
+            ? "Disappearing chat in a self-cleaning folder. Never shown in the sidebar, and wiped automatically as soon as you leave."
+            : undefined
+      }
       foot={
         <>
-          <Seg
-            value={multi ? "m" : "s"}
-            options={[
-              ["s", "One"],
-              ["m", "Compare"],
-            ]}
-            on={(v) => {
-              chosen.current = false;
-              setMulti(v === "m");
-            }}
-          />
+          {!edit && !later && !idea && !pr0 && !ex0 && (
+            <Seg
+              value={priv ? "pr" : pic ? "p" : multi ? "m" : "s"}
+              options={[["s", "One"], ["pr", "Private"], ["m", "Compare"], ...(canPaint ? [["p", "Picture"] as ["p", string]] : [])]}
+              on={(v) => {
+                chosen.current = false;
+                setPriv(v === "pr");
+                setPic(v === "p" ? { from: null } : null);
+                setMulti(v === "m");
+                if (v === "pr" && pick[0] && acc(pick[0])?.group === "institutional") setPick([]);
+                if (v !== "pr") setExtra(false);
+                if (v === "p" || v === "pr") {
+                  setPlace("");
+                  setLater(null);
+                  setWt(false);
+                }
+                if (images.length) setImages([]); // never mix normal and private upload staging folders
+              }}
+            />
+          )}
           <span class="sp" />
+          {!edit && !multi && !pic && !priv && !isPhone && !idea && (
+            <Btn
+              kind={later ? "on" : "quiet"}
+              icon="clock"
+              title={later ? "Start now instead" : "Start later or repeatedly"}
+              onClick={() => setLater(later ? null : moment())}
+            />
+          )}
           <Btn onClick={() => (modal.value = null)}>Cancel</Btn>
-          <Btn
-            kind="solid"
-            busy={busy}
-            disabled={!pick.length || (multi && pick.length < 2) || (!text.trim() && !images.length)}
-            onClick={start}
-            kbd="⏎"
-          >
-            {multi ? `Start ${pick.length}` : "Start"}
+          <Btn kind="solid" busy={busy} disabled={!may} onClick={start} kbd={idea ? "⌘⏎" : "⏎"}>
+            {edit
+              ? "Save"
+              : pic
+                ? "Make it"
+                : priv
+                  ? text.trim() || images.length
+                    ? "Start private"
+                    : "Open private"
+                  : later
+                    ? "Schedule"
+                    : multi
+                      ? `Start ${pick.length}`
+                      : "Start"}
           </Btn>
         </>
       }
@@ -380,62 +653,276 @@ export function NewSession({
         set={setText}
         images={images}
         setImages={setImages}
-        account={pick[0]}
-        cwd={cwd}
+        account={privAccount}
+        cwd={priv ? "" : place ? there : cwd}
+        place={priv ? undefined : place || undefined}
+        priv={priv}
         onSend={start}
-        placeholder="What should be done?"
+        placeholder={
+          pic ? "Describe a picture" : priv ? "Ask anything privately (or open empty to upload a photo)…" : "What should be done?"
+        }
         autoFocus
+        onKey={(e) => !!idea && e.key === "Enter" && !e.metaKey} // a brief has lines
         rows={4}
+        fill={fill}
       />
-      <div class="row wrap">
-        <Folder cwd={cwd} set={setCwd} />
-        {git && (
-          <label class="ck" title={multi ? "Each agent gets its own Git worktree" : "A new Git worktree and branch"}>
-            <input type="checkbox" checked={wt} onChange={(e) => setWt((e.target as any).checked)} />
-            {multi ? "Separate copies" : "Separate copy"}
-          </label>
-        )}
-      </div>
-      <Agents
-        rank={rank}
-        value={pick}
-        multi={multi}
-        model={(id) => of(id).model}
-        on={(id) => {
-          chosen.current = true;
-          setPick(multi ? (pick.includes(id) ? pick.filter((x) => x !== id) : [...pick, id]) : [id]);
-        }}
-      />
-      <div class="cfgs">
-        {pick.map((id) => {
-          const o = of(id);
-          return (
+      {showDups && topDup && (
+        <div class={`dup-box ${topDup.confidence === "high" ? "dup-high" : ""}`} role="status">
+          <div class="dup-head">
+            <Icon n="warn" s={14} />
+            <span>
+              {topDup.confidence === "high"
+                ? dupLive
+                  ? "Already running a very similar task"
+                  : "Very similar recent session"
+                : dupLive
+                  ? "Similar active session"
+                  : "Similar recent session"}
+            </span>
+            <Btn sm kind="quiet" icon="x" title="Dismiss" onClick={() => setDupDismissed(dupSig)} />
+          </div>
+          {(dupMore ? visibleDups : [topDup]).map((m, i) => {
+            const live = m.status === "working" || m.status === "waiting" || m.status === "starting",
+              stLabel =
+                m.status === "waiting"
+                  ? "Waiting on you"
+                  : live
+                    ? "Active now"
+                    : m.coldLarge
+                      ? `~${Math.round(m.ctxUsed / 1000)}k cold`
+                      : ago(m.updated) === "now"
+                        ? "just now"
+                        : `${ago(m.updated)} ago`;
+            return (
+              <div class="dup-item" key={m.uid}>
+                <div class="dup-row">
+                  <Badge a={m.account} />
+                  <b dir="auto" title={m.title}>
+                    {m.title}
+                  </b>
+                  <span class={`dup-st ${live ? "dup-live" : ""}`}>{stLabel}</span>
+                </div>
+                <p class="dup-why" dir="auto">
+                  {m.reason}
+                </p>
+                <div class="dup-acts">
+                  <Btn sm kind={m.recommendedAction === "open" ? "on" : ""} icon="ext" onClick={() => openExisting(m.uid)}>
+                    Open session
+                  </Btn>
+                  <Btn sm kind={m.recommendedAction === "handoff" ? "on" : ""} icon="handoff" onClick={() => handoffExisting(m.uid)}>
+                    Hand off
+                  </Btn>
+                  {i === 0 && (
+                    <Btn sm kind="quiet" disabled={busy} onClick={() => (may ? start() : setDupDismissed(dupSig))}>
+                      Start anyway
+                    </Btn>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {visibleDups.length > 1 && (
+            <button type="button" class="dup-more" onClick={() => setDupMore(!dupMore)}>
+              {dupMore ? "Hide second match" : `+ ${visibleDups.length - 1} more similar session`}
+            </button>
+          )}
+        </div>
+      )}
+      {priv ? (
+        <>
+          <div class="priv-box">
+            <Toggle
+              label="Extra private (Local only)"
+              sub={
+                localReady
+                  ? "Runs only on your Mac and Windows PC — nothing leaves your machines"
+                  : "Add a local model server in Settings › Local models to chat locally (PC Pictures still work)"
+              }
+              disabled={!localReady && !canPaint}
+              on={extra}
+              set={(v) => {
+                setExtra(v);
+                chosen.current = v;
+                if (v && localReady) setPick(["local"]);
+              }}
+            />
+          </div>
+          <div class="row wrap cfg">
+            <span class="chip" title="One self-cleaning temporary folder, wiped when you end the session">
+              <Icon n="folder" s={13} />
+              Temporary folder · cleans itself
+            </span>
+            {acc(privAccount || "")?.provider !== "local" && !pic && (
+              <span class="chip" title="Web search is available in this chatbot session">
+                <Icon n="web" s={13} />
+                Web search
+              </span>
+            )}
+            {canPaint && (
+              <Btn
+                sm
+                kind={pic ? "on" : "quiet"}
+                icon="picture"
+                title="Start this private session by making a picture on your PC"
+                onClick={() => setPic(pic ? null : { from: null })}
+              >
+                {pic ? "Picture mode" : "Start with a picture"}
+              </Btn>
+            )}
+            {!pic && <Attach add={(l) => setImages([...images, ...l])} priv />}
+          </div>
+          {pic ? (
             <div class="row wrap cfg">
-              {multi && <Badge a={id} />}
-              <ModelPick
-                up={false}
-                account={id}
-                model={o.model}
-                effort={o.effort}
-                access={o.access}
-                reads={multi && !wt}
-                set={(p) => setCfg({ ...cfg, [id]: { ...cfg[id], ...p } })}
-              />
+              <Choices up={false} d={{ ...pic, text }} set={(x) => setPic({ ...pic, ...x })} />
             </div>
-          );
-        })}
-      </div>
+          ) : (
+            <>
+              {!extra && (
+                <Agents
+                  rank={rank}
+                  value={pick}
+                  filter={(id) => acc(id)?.group !== "institutional"}
+                  model={(id) => of(id).model}
+                  on={(id) => {
+                    chosen.current = true;
+                    setPick([id]);
+                  }}
+                />
+              )}
+              {privAccount && (
+                <div class="cfgs">
+                  <div class="row wrap cfg">
+                    <ModelPick
+                      up={false}
+                      account={privAccount}
+                      model={of(privAccount).model}
+                      effort={of(privAccount).effort}
+                      access="ask"
+                      priv
+                      set={(p) => setCfg({ ...cfg, [privAccount]: { ...cfg[privAccount], ...p } })}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          <p class="hint">
+            <Icon n="lock" s={14} />
+            {pic
+              ? "Extra private: generated on your own PC, never in the sidebar, kept only in this chat's temporary folder, and wiped automatically when you leave unless you click Save."
+              : privNote}
+          </p>
+        </>
+      ) : pic ? (
+        <>
+          <div class="row wrap cfg">
+            <Choices up={false} d={{ ...pic, text }} set={(x) => setPic({ ...pic, ...x })} />
+            <Folder cwd={cwd} set={setCwd} />
+          </div>
+          <p class="quiet">
+            Goes to the picture models on your PC. The session is one with local models, so you can also write to a text model in it.
+          </p>
+        </>
+      ) : (
+        <>
+          <div class="row wrap">
+            {!multi && !isPhone && !idea && (
+              <Where
+                place={place}
+                set={(p) => {
+                  chosen.current = false;
+                  setPlace(p);
+                }}
+              />
+            )}
+            {place && !multi ? (
+              <FolderThere place={place} cwd={there} set={setThere} />
+            ) : (
+              <Folder cwd={cwd} set={setCwd} fresh={idea?.fresh} />
+            )}
+            {!exists && !place && <span class="quiet">New, made when you start: {tilde(cwd)}</span>}
+            <Attach add={(l) => setImages([...images, ...l])} />
+            {git && !place && (
+              <label class="ck" title={multi ? "Each agent gets its own Git worktree" : "A new Git worktree and branch"}>
+                <input type="checkbox" checked={wt} onChange={(e) => setWt((e.target as any).checked)} />
+                {multi ? "Separate copies" : "Separate copy"}
+              </label>
+            )}
+          </div>
+          {place && !multi && <Missing place={place} account={pick[0]} />}
+          {idea?.setup && (
+            <p class="id-hint" dir="auto">
+              <Icon n="ideas" s={14} />
+              <span>{idea.setup}</span>
+            </p>
+          )}
+          <Agents
+            rank={rank}
+            value={pick}
+            multi={multi}
+            filter={place && !multi ? (id) => acc(id)?.provider === "claude" : undefined}
+            model={(id) => of(id).model}
+            on={(id) => {
+              chosen.current = true;
+              setPick(multi ? (pick.includes(id) ? pick.filter((x) => x !== id) : [...pick, id]) : [id]);
+            }}
+          />
+          <div class="cfgs">
+            {pick.map((id) => {
+              const o = of(id);
+              return (
+                <div class="row wrap cfg">
+                  {multi && <Badge a={id} />}
+                  <ModelPick
+                    up={false}
+                    account={id}
+                    model={o.model}
+                    effort={o.effort}
+                    access={o.access}
+                    reads={multi && !wt}
+                    set={(p) => setCfg({ ...cfg, [id]: { ...cfg[id], ...p } })}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {later && (
+        <>
+          <WhenPick m={later} set={setLater} />
+          {images.length > 0 ? (
+            <p class="hint">
+              <Icon n="info" s={14} />
+              Pictures cannot be scheduled. Remove them, or name the files with @.
+            </p>
+          ) : level === "full" ? (
+            <p class="hint">
+              <Icon n="info" s={14} />
+              Full access is not possible for what starts by itself. Choose a lower level.
+            </p>
+          ) : level === "ask" || level === "edits" ? (
+            <p class="quiet">At this permission level the agent waits for you whenever it asks. “Auto” asks only when it is risky.</p>
+          ) : null}
+        </>
+      )}
     </Sheet>
   );
 }
-export function Handoff({ uid }: { uid: string }) {
+export function Handoff({ uid, instruction, suggestionId }: { uid: string; instruction?: string; suggestionId?: string }) {
   const s = sessions.value.get(uid)!,
     from = acc(s.account)!,
-    rank = useRank(s.cwd),
+    rank = useRank(s.place ? `${s.place}:${s.cwd}` : s.cwd),
+    /** On another machine only Claude can go on. */ can = (id: string) => !s.place || acc(id)?.provider === "claude",
     movable = (id: string) => {
       const a = acc(id)!;
       return (
-        a.id !== from.id && a.provider === "claude" && from.provider === "claude" && a.group === "personal" && from.group === "personal"
+        !s.copy?.gone && // the conversation itself is bound to its folder
+        a.id !== from.id &&
+        a.provider === "claude" &&
+        from.provider === "claude" &&
+        a.group === "personal" &&
+        from.group === "personal"
       );
     },
     [to, setTo] = useState(""),
@@ -444,12 +931,20 @@ export function Handoff({ uid }: { uid: string }) {
     edited = useRef(false),
     chosen = useRef(false),
     secret = !!to && acc(to)?.group === "institutional" && from.group !== "institutional",
-    [task, setTask] = useState(""),
+    [task, setTask] = useState(instruction || ""),
     [cfg, setCfg] = useState<any>({}),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    // The same subscription goes on as the session is now, another one with its own usual settings.
+    own = to === s.account,
+    same = own && caps.value[to]?.access.includes(s.access as Access) ? s.access : "",
+    model = cfg.model || (own && modelIn(to, s.model)?.id) || defModel(to),
+    effort = cfg.effort || (own && s.effort) || defs(to).effort || "",
+    access = cfg.access || same || defs(to).access || s.access || "ask";
   useEffect(() => {
     if (!chosen.current && !to && rank.length) {
-      const l = rank.filter((x) => x.account !== s.account && x.verdict === "ok"),
+      // Mostly another one is wanted, because this one is at its limit.
+      const all = rank.filter((x) => x.verdict === "ok" && can(x.account)),
+        l = [...all.filter((x) => x.account !== s.account), ...all.filter((x) => x.account === s.account)],
         r = l.find((x) => x.state === "ok" || x.state === "unknown") || l[0];
       if (r) {
         setTo(r.account);
@@ -471,13 +966,14 @@ export function Handoff({ uid }: { uid: string }) {
           text: mode === "brief" ? brief?.text : undefined,
           file: brief?.file,
           instruction: task,
-          model: cfg.model || defModel(to) || undefined,
-          effort: cfg.effort || defs(to).effort,
-          access: cfg.access || defs(to).access || s.access || "ask",
+          model: model || undefined,
+          effort: effort || undefined,
+          access,
           confirm,
         }),
       );
       if (n) {
+        dismissSuggestion(suggestionId);
         modal.value = null;
         go({ v: "session", uid: n as string });
       }
@@ -504,7 +1000,7 @@ export function Handoff({ uid }: { uid: string }) {
       <Agents
         rank={rank}
         value={[to]}
-        filter={(id) => id !== s.account}
+        filter={can}
         on={(id) => {
           chosen.current = true;
           setTo(id);
@@ -514,14 +1010,7 @@ export function Handoff({ uid }: { uid: string }) {
       />
       {to && (
         <div class="row wrap cfg">
-          <ModelPick
-            up={false}
-            account={to}
-            model={cfg.model || defModel(to)}
-            effort={cfg.effort || defs(to).effort || ""}
-            access={cfg.access || defs(to).access || s.access || "ask"}
-            set={(p) => setCfg({ ...cfg, ...p })}
-          />
+          <ModelPick up={false} account={to} model={model} effort={effort} access={access} set={(p) => setCfg({ ...cfg, ...p })} />
         </div>
       )}
       {to && movable(to) && (
@@ -541,6 +1030,7 @@ export function Handoff({ uid }: { uid: string }) {
       ) : (
         <>
           {secret && <p class="quiet">Only this brief is shared with the company account.</p>}
+          {own && <p class="quiet">A new session with the same subscription begins with this brief. This one stays as it is.</p>}
           {brief ? (
             <textarea
               class="field brief"
@@ -575,7 +1065,7 @@ export function CrossCheck({ uid }: { uid: string }) {
     if (!to && rank.length) {
       const ok = rank.filter((x) => x.verdict === "ok" && (x.state === "ok" || x.state === "unknown")),
         r =
-          ok.find((x) => acc(x.account)?.family !== from.family && acc(x.account)?.family !== "mixed") ||
+          ok.find((x) => ![from.family, "mixed", "local"].includes(acc(x.account)?.family || "")) || // a small model is chosen on purpose, not by itself
           ok.find((x) => x.account !== s.account) ||
           ok[0];
       if (r) setTo((t) => t || r.account);
@@ -608,7 +1098,14 @@ export function CrossCheck({ uid }: { uid: string }) {
     <Sheet
       wide
       title="Cross-check"
-      sub={<b dir="auto">{s.title}</b>}
+      sub={
+        <>
+          <b dir="auto">{s.title}</b>
+          <br />
+          Another agent checks the last result on its own. It gets your request and the answer, looks into the files itself, and cannot
+          change them. Then <i>Send back</i> gives its findings to the agent that did the work.
+        </>
+      }
       foot={
         <>
           <span class="sp" />
@@ -650,44 +1147,52 @@ export function CrossCheck({ uid }: { uid: string }) {
     </Sheet>
   );
 }
-const local = (t: number) => {
-  const d = new Date(t - new Date(t).getTimezoneOffset() * 60000);
-  return d.toISOString().slice(0, 16);
-};
-export function Schedule({ uid, text: t0 = "" }: { uid?: string; text?: string }) {
+export function Schedule({ uid, text: t0 = "", edit }: { uid?: string; text?: string; edit?: Trigger }) {
   const s = uid ? sessions.value.get(uid) : undefined,
     q = s && quota(s.account),
     wins = (q?.windows || []).filter((w) => w.resetsAt && !w.scope),
     others = list.value.filter((x) => x.uid !== uid && (x.status === "working" || x.status === "waiting")),
-    [text, setText] = useState(t0),
-    [kind, setKind] = useState<"quota" | "time" | "session">(wins.length && (q?.headroom ?? 100) < 20 ? "quota" : "time"),
-    [at, setAt] = useState(local(Date.now() + 3600e3)),
+    [text, setText] = useState(edit?.do.type === "send" ? edit.do.text : t0),
+    [kind, setKind] = useState<"quota" | "time" | "session">(!edit && wins.length && (q?.headroom ?? 100) < 20 ? "quota" : "time"),
+    [at, setAt] = useState(() => moment(edit)),
     [win, setWin] = useState(q?.binding && wins.some((w) => w.id === q.binding) ? q.binding : wins[0]?.id || ""),
-    [other, setOther] = useState(others[0]?.uid || "");
+    [other, setOther] = useState(others[0]?.uid || ""),
+    [way, setWay] = useState<"here" | "new" | undefined>(edit?.way);
   if (!s) return null;
+  // Long by then, and out of the cache: then it makes a difference where the message goes.
+  const then = kind === "time" ? dueOf(at) : kind === "quota" ? wins.find((w) => w.id === win)?.resetsAt : null,
+    goes = wayOf(s, then, way);
   const save = async () => {
     const w =
       kind === "time"
-        ? { type: "time", at: new Date(at).getTime() }
-        : kind === "quota"
-          ? { type: "quota", account: s.account, window: win }
-          : { type: "session", uid: other };
-    const r = await act(rpc("trigger", { when: w, do: { type: "send", uid: s.uid, text: text.trim() }, label: text.trim().slice(0, 90) }));
-    if (r) {
-      modal.value = null;
-      toast(r.dueAt ? `Scheduled for ${when(r.dueAt)}` : "Scheduled");
-    }
+        ? asked(at)
+        : { when: kind === "quota" ? { type: "quota", account: s.account, window: win } : { type: "session", uid: other } };
+    const r = await act(
+      guarded((confirm) =>
+        rpc("trigger", {
+          id: edit?.id,
+          ...w,
+          do: { type: "send", uid: s.uid, text: text.trim() },
+          label: text.trim().slice(0, 90),
+          way: goes ? way : undefined,
+          confirm,
+        }),
+      ),
+    );
+    if (!r) return;
+    modal.value = null;
+    kind === "session" ? toast("Scheduled") : planned(r);
   };
   return (
     <Sheet
-      title="Send later"
+      title={edit ? "Edit schedule" : "Send later"}
       sub={<b dir="auto">{s.title}</b>}
       foot={
         <>
           <span class="sp" />
           <Btn onClick={() => (modal.value = null)}>Cancel</Btn>
-          <Btn kind="solid" disabled={!text.trim() || (kind === "session" && !other)} onClick={save}>
-            Schedule
+          <Btn kind="solid" disabled={!text.trim() || (kind === "session" && !other) || (kind === "time" && !complete(at))} onClick={save}>
+            {edit ? "Save" : "Schedule"}
           </Btn>
         </>
       }
@@ -701,16 +1206,18 @@ export function Schedule({ uid, text: t0 = "" }: { uid?: string; text?: string }
         placeholder="Message"
         onInput={(e) => setText((e.target as any).value)}
       />
-      <Seg
-        value={kind}
-        options={[
-          ...(wins.length ? [["quota", "At reset"] as ["quota", string]] : []),
-          ["time", "At a time"],
-          ...(others.length ? [["session", "After a session"] as ["session", string]] : []),
-        ]}
-        on={setKind}
-      />
-      {kind === "time" && <input class="field" type="datetime-local" value={at} onInput={(e) => setAt((e.target as any).value)} />}
+      {!edit && (
+        <Seg
+          value={kind}
+          options={[
+            ...(wins.length ? [["quota", "At reset"] as ["quota", string]] : []),
+            ["time", "At a time"],
+            ...(others.length ? [["session", "After a session"] as ["session", string]] : []),
+          ]}
+          on={setKind}
+        />
+      )}
+      {kind === "time" && <WhenPick m={at} set={setAt} />}
       {kind === "quota" && (
         <div class="opts">
           {wins.map((w) => (
@@ -723,6 +1230,19 @@ export function Schedule({ uid, text: t0 = "" }: { uid?: string; text?: string }
             </button>
           ))}
         </div>
+      )}
+      {goes && (
+        <label class="ck">
+          <input type="checkbox" checked={goes === "new"} onChange={(e) => setWay((e.target as any).checked ? "new" : "here")} />
+          <span>
+            In a new session, with a hand-over
+            <small>
+              {goes === "new"
+                ? `This one stays as it is and is linked. Here, ${whole(s)} would be read again.`
+                : `This conversation is read again, ${whole(s)}.`}
+            </small>
+          </span>
+        </label>
       )}
       {kind === "session" && (
         <div class="opts">
@@ -811,33 +1331,57 @@ export function Synth({ id }: { id: string }) {
     </Sheet>
   );
 }
+/** A project out of an idea: the sheet for a new session, filled in. The brief is put together without a model. */
+function Push({ id, suggestionId }: { id: string; suggestionId?: string }) {
+  const [b, e] = useOnce(() => rpc("ideaBrief", { id }), [id]);
+  return b ? (
+    <NewSession
+      prompt={b.text}
+      cwd={b.near || b.fresh || ""}
+      idea={{ id, fresh: b.fresh, setup: ideas.value.get(id)?.setup }}
+      suggestionId={suggestionId}
+    />
+  ) : (
+    <Sheet title="Make it a project">{e ? <p>{e}</p> : <span class="spin" />}</Sheet>
+  );
+}
 export function Modals() {
   const m = modal.value,
     q = asks.value;
   return (
     <>
-      {m?.m === "new" && <NewSession {...m} />}
-      {m?.m === "handoff" && <Handoff uid={m.uid} />}
+      {m?.m === "new" && <NewSession key={m.edit?.id} {...m} />}
+      {m?.m === "push" && <Push id={m.id} suggestionId={m.suggestionId} />}
+      {m?.m === "merge" && <MergeIdea id={m.id} />}
+      {m?.m === "handoff" && <Handoff uid={m.uid} instruction={m.instruction} suggestionId={m.suggestionId} />}
+      {m?.m === "join" && <MergeSheet uids={m.uids} instruction={m.instruction} suggestionId={m.suggestionId} />}
+      {m?.m === "delete" && <DeleteSheet uids={m.uids} />}
+      {m?.m === "folder" && <FolderSheet key={m.id} uids={m.uids} id={m.id} />}
       {m?.m === "check" && <CrossCheck uid={m.uid} />}
       {m?.m === "details" && sessions.value.get(m.uid) && (
         <Sheet title={sessions.value.get(m.uid)!.title}>
-          <Inspector s={sessions.value.get(m.uid)!} />
+          <Inspector s={sessions.value.get(m.uid)!} sheet />
         </Sheet>
       )}
       {m?.m === "schedule" && <Schedule {...m} />}
       {m?.m === "synth" && <Synth id={m.id} />}
+      {m?.m === "copy" && <CopySheet key={m.name + m.act} {...m} />}
       {m?.m === "machine" && <AddMachine />}
+      {m?.m === "login" && <Login id={m.id} />}
+      {m?.m === "agents" && <AgentsSheet id={m.id} />}
+      {m?.m === "help" && <Help at={m.at} />}
+      {m?.m === "back" && <BackTo {...m} />}
+      {m?.m === "lease" && <LeaseSheet to={m.to} />}
+      {m?.m === "sleep" && <SleepSheet />}
+      {m?.m === "suggest" && <SuggestSheet key={m.tab || "suggest"} tab={m.tab} />}
       {m?.m === "connect" && <Connect {...m} />}
       {m?.m === "agent" && (
         <Sheet wide title={m.title || "Subagent"}>
           <AgentTranscript uid={m.uid} agent={m.agent} />
         </Sheet>
       )}
-      {m?.m === "image" && (
-        <div class="veil img" onClick={() => (modal.value = null)}>
-          <img src={m.src} />
-        </div>
-      )}
+      {m?.m === "image" && <Plain at={m.src} uid={m.uid} />}
+      {m?.m === "picture" && <Large uid={m.uid} n={m.n} />}
       {m?.m === "confirm" && (
         <Sheet
           title={m.title}
@@ -860,6 +1404,7 @@ export function Modals() {
           <p>{m.text}</p>
         </Sheet>
       )}
+      <PromptSheet />
       {q && (
         <Sheet
           title={q.items.length === 1 ? q.items[0].title : "Please confirm"}
@@ -879,13 +1424,13 @@ export function Modals() {
                 Cancel
               </Btn>
               <Btn
-                kind="solid"
+                kind={q.danger ? "danger" : "solid"}
                 onClick={() => {
                   asks.value = null;
                   q.done(true);
                 }}
               >
-                Continue
+                {q.ok || "Continue"}
               </Btn>
             </>
           }

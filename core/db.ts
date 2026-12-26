@@ -3,7 +3,7 @@ import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, ensureDir } from "./util.ts";
 
-const SCHEMA = 5;
+const SCHEMA = 6;
 export let db: Database;
 export function openDb(path = join(ensureDir(DATA), "baton.db")) {
   db = new Database(path, { create: true });
@@ -17,12 +17,18 @@ export function openDb(path = join(ensureDir(DATA), "baton.db")) {
   db.run("PRAGMA temp_store=MEMORY");
   const v = (db.query("PRAGMA user_version").get() as any).user_version as number;
   // The index is derived data: on a schema change it is rebuilt from the provider files. Baton's own tables are kept.
-  if (v && v !== SCHEMA) for (const t of ["sessions", "files", "usage", "fts", "ftsmap", "seen"]) db.run(`DROP TABLE IF EXISTS ${t}`);
+  // What deleted sessions have used is in no file any more (keepUse() in claude-index.ts), so it is taken along.
+  const past: [table: string, rows: any[]][] = [];
+  if (v && v !== SCHEMA)
+    for (const t of ["sessions", "files", "usage", "fts", "ftsmap", "seen", "spend"]) {
+      if (/^(usage|seen|spend)$/.test(t)) past.push([t, db.query(`SELECT * FROM ${t} WHERE src LIKE 'gone:%'`).all()]);
+      db.run(`DROP TABLE IF EXISTS ${t}`);
+    }
   db.run(`CREATE TABLE IF NOT EXISTS sessions(
     uid TEXT PRIMARY KEY, account TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT, title TEXT, titleRank INTEGER DEFAULT 0, preview TEXT, firstPrompt TEXT,
     model TEXT, effort TEXT, access TEXT, created INTEGER, updated INTEGER, turns INTEGER DEFAULT 0, tools INTEGER DEFAULT 0,
     tokIn INTEGER DEFAULT 0, tokOut INTEGER DEFAULT 0, tokCacheR INTEGER DEFAULT 0, tokCacheW INTEGER DEFAULT 0, cost REAL, ctxUsed INTEGER DEFAULT 0, ctxMax INTEGER DEFAULT 0,
-    origin TEXT, parent TEXT, path TEXT, branch TEXT, sig TEXT, timers TEXT)`);
+    origin TEXT, parent TEXT, path TEXT, branch TEXT, sig TEXT, timers TEXT, cachedAt INTEGER, ttl INTEGER)`);
   db.run("CREATE INDEX IF NOT EXISTS s_updated ON sessions(updated DESC)");
   db.run(
     "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, uid TEXT, sub INTEGER, size INTEGER, mtime INTEGER, offset INTEGER, state TEXT)",
@@ -31,9 +37,19 @@ export function openDb(path = join(ensureDir(DATA), "baton.db")) {
     "CREATE TABLE IF NOT EXISTS usage(src TEXT, uid TEXT, day TEXT, model TEXT, tin INTEGER, tout INTEGER, tcr INTEGER, tcw INTEGER, cost REAL, msgs INTEGER, PRIMARY KEY(src, day, model)) WITHOUT ROWID",
   );
   db.run("CREATE INDEX IF NOT EXISTS u_uid ON usage(uid)");
+  // What was used, in slots of five minutes and at list prices. cache.ts holds it against the readings to estimate what a window is worth.
+  db.run("CREATE TABLE IF NOT EXISTS spend(src TEXT, account TEXT, slot INTEGER, cost REAL, PRIMARY KEY(src, slot)) WITHOUT ROWID");
+  db.run("CREATE INDEX IF NOT EXISTS p_acc ON spend(account, slot)");
   // Which file an answer was counted for. Branched and moved conversations carry copies of the same answers.
   db.run("CREATE TABLE IF NOT EXISTS seen(mid TEXT PRIMARY KEY, src TEXT) WITHOUT ROWID");
   db.run("CREATE INDEX IF NOT EXISTS n_src ON seen(src)");
+  for (const [t, rows] of past)
+    for (const r of rows)
+      db.query(
+        `INSERT OR IGNORE INTO ${t}(${Object.keys(r).join(",")}) VALUES(${Object.keys(r)
+          .map(() => "?")
+          .join(",")})`,
+      ).run(...(Object.values(r) as any[]));
   db.run("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(text, tokenize='unicode61 remove_diacritics 2')");
   db.run("CREATE TABLE IF NOT EXISTS ftsmap(rowid INTEGER PRIMARY KEY, uid TEXT, item TEXT, role TEXT, ts INTEGER)");
   db.run("CREATE INDEX IF NOT EXISTS f_uid ON ftsmap(uid)");
@@ -45,6 +61,14 @@ export function openDb(path = join(ensureDir(DATA), "baton.db")) {
   db.run("CREATE TABLE IF NOT EXISTS ensembles(id TEXT PRIMARY KEY, at INTEGER, data TEXT)");
   db.run("CREATE TABLE IF NOT EXISTS triggers(id TEXT PRIMARY KEY, at INTEGER, state TEXT, data TEXT)");
   db.run("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)");
+  // The owner's ideas and the texts they came from; see ideas.ts. Here, so that a new database can take them from the daily copy.
+  db.run("CREATE TABLE IF NOT EXISTS pours(id TEXT PRIMARY KEY, at INTEGER, text TEXT, source TEXT, state TEXT, data TEXT)");
+  db.run("CREATE TABLE IF NOT EXISTS ideas(id TEXT PRIMARY KEY, at INTEGER, updated INTEGER, data TEXT)");
+  // Concise summaries of past sessions (history.ts). Stored in Baton's own tables so backups and schema rebuilds keep them.
+  db.run(
+    "CREATE TABLE IF NOT EXISTS history(uid TEXT PRIMARY KEY, updated INTEGER NOT NULL, summarizedAt INTEGER NOT NULL, itemsCount INTEGER DEFAULT 0, status TEXT NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL, data TEXT NOT NULL)",
+  );
+  db.run("CREATE INDEX IF NOT EXISTS h_updated ON history(updated DESC)");
   // What is connected (without any login), and what agents did there.
   db.run("CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, at INTEGER, data TEXT)");
   db.run(

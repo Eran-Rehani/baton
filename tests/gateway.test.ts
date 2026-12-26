@@ -167,6 +167,18 @@ test("a question about trust or money goes to the Mac, whatever the phone claims
   expect(r).toContain("Answer this on the Mac");
   expect((await call("boot")).prefs.policyOk[`claude-work|${s.cwd}`]).toBeUndefined();
 });
+test("the cheaper way to go on with a long conversation exists on the phone too, within its limits", async () => {
+  const u = await start("claude-1", "hold 300000");
+  await has(u, "You said hold 300000");
+  expect((await p.ask("open", { uid: u })).session).toMatchObject({ ctxUsed: expect.any(Number), warm: expect.any(Number) });
+  const n = await p.ask("carryOn", { uid: u, text: "Go on with the plots", access: "full", account: "claude-work" }, "k-carry");
+  await idle(n);
+  expect(S.get(n)).toMatchObject({ account: "claude-1", access: "ask", cwd: S.get(u).cwd });
+  await until(() => S.get(u).next === n);
+  const f = await start("claude-1", "hello", { access: "full" });
+  await idle(f);
+  for (const m of ["carryOn", "shrink"]) expect(await refused(p.ask(m, { uid: f, text: "x" }))).toContain("full access");
+});
 test("a phone starts, answers and follows; a call sent twice is done once", async () => {
   const u = await p.ask("start", { account: "claude-1", cwd: th, prompt: "run it please", addDirs: ["/"], access: "ask" }, "k1");
   expect(await p.ask("start", { account: "claude-1", cwd: th, prompt: "run it please" }, "k1")).toBe(u);
@@ -189,7 +201,7 @@ test("a phone starts, answers and follows; a call sent twice is done once", asyn
   expect((await items(u)).filter((i) => i.k === "user" && i.text === "once")).toHaveLength(1);
   expect((await call("phones")).activity.map((a: any) => a.action)).toEqual(expect.arrayContaining(["paired", "start", "answer", "send"]));
 });
-test("the phone rings when nobody is at the Mac, without the message unless allowed", async () => {
+test("the phone rings and says what it is about, unless its owner does not want that", async () => {
   const sub = { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: "BK", auth: "a" } };
   expect((await post("/push", { sub: { ...sub, endpoint: "https://evil.example/x" } }, { cookie: act.cookie })).status).toBe(400);
   expect((await post("/push", { sub: { ...sub, endpoint: "http://127.0.0.1/x" } }, { cookie: act.cookie })).status).toBe(400);
@@ -203,6 +215,7 @@ test("the phone rings when nobody is at the Mac, without the message unless allo
           .map((l) => JSON.parse(l))
       : [];
   await p.ask("presence", { uid: null, focused: false });
+  expect((await post("/push", { details: false }, { cookie: act.cookie })).status).toBe(200);
   const u = await start("claude-2", "question for me");
   await until(() => rang().length === 1);
   expect(rang()[0]).toMatchObject({ kind: "needs", uid: u, title: "Claude 2 needs you", body: "" });
@@ -217,7 +230,7 @@ test("the phone rings when nobody is at the Mac, without the message unless allo
   expect(rang()).toHaveLength(1);
   await p.ask("presence", { uid: null, focused: false });
   await until(() => rang().length === 2);
-  expect(rang()[1].body).toContain("question number two");
+  expect(rang()[1]).toMatchObject({ title: "Claude 2 has a question", body: "question number two\nWhich one?\nA / B" });
   await call("answer", { uid: v, id: S.get(v).pending[0].id, answer: { choice: "deny" } });
 });
 test("look only means look only, and changing the right ends open connections", async () => {

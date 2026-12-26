@@ -6,7 +6,9 @@ import { useState } from "preact/hooks";
 import { Btn, Notices, Toggle } from "./bits.tsx";
 import { Icon, Mark } from "./icons.tsx";
 import { Page } from "./Pages.tsx";
-import { Filter, Row, nearEnd, sections } from "./Sidebar.tsx";
+import { nearEnd, sections } from "./list.ts";
+import { SelectBar, picking, select } from "./Select.tsx";
+import { Filter, List } from "./Sidebar.tsx";
 import {
   act,
   armedCount,
@@ -14,6 +16,7 @@ import {
   commands,
   connect,
   go,
+  ideaNews,
   mayAct,
   modal,
   needs,
@@ -27,9 +30,9 @@ import {
   toast,
   unread,
   view,
+  type View,
   wake,
   whenRemoved,
-  type View,
 } from "./store.ts";
 
 interface Me {
@@ -137,11 +140,16 @@ export async function startPhone() {
     wanted = e.data?.open || null;
     openWanted();
   });
+  const maxH = { p: 0, l: 0 };
   const fit = () => {
     const v = visualViewport!,
-      r = document.documentElement;
-    r.style.setProperty("--vh", `${Math.round(v.height)}px`);
-    r.classList.toggle("keys", innerHeight - v.height > 120);
+      r = document.documentElement,
+      h = Math.round(v.height),
+      k = innerWidth > innerHeight ? "l" : "p";
+    if (h > maxH[k]) maxH[k] = h;
+    const base = Math.max(innerHeight, maxH[k]);
+    r.style.setProperty("--vh", `${h}px`);
+    r.classList.toggle("keys", base - h > 100);
     if (scrollY) scrollTo(0, 0); // the keyboard pushes the page up; the layout already made room for it
   };
   visualViewport?.addEventListener("resize", fit);
@@ -246,6 +254,7 @@ function Pair() {
 const TABS: [View["v"], string, string][] = [
   ["now", "now", "Now"],
   ["sessions", "sessions", "Sessions"],
+  ["ideas", "ideas", "Ideas"],
   ["relay", "relay", "Relay"],
   ["capacity", "capacity", "Capacity"],
   ["systems", "systems", "Machines"],
@@ -255,12 +264,19 @@ const Tabs = () => {
   return (
     <nav class="tabs">
       {TABS.map(([to, icon, label]) => {
-        const n = to === "now" ? needs.value.length || unread.value.length : to === "relay" ? armedCount.value : 0;
+        const n =
+          to === "now"
+            ? needs.value.length || unread.value.length
+            : to === "relay"
+              ? armedCount.value
+              : to === "ideas"
+                ? ideaNews.value
+                : 0;
         return (
           <button type="button" class={v === to ? "on" : ""} aria-current={v === to} onClick={() => go({ v: to } as View)}>
             <Icon n={icon} s={21} />
             {label}
-            {n > 0 && <span class={`cnt ${to === "now" ? (needs.value.length ? "need" : "live") : ""}`}>{n}</span>}
+            {n > 0 && <span class={`cnt ${to === "now" && needs.value.length ? "need" : to === "relay" ? "" : "live"}`}>{n}</span>}
           </button>
         );
       })}
@@ -273,19 +289,20 @@ export const Sessions = () => (
       <header class="ph">
         <h1>Sessions</h1>
         <div class="row">
+          {mayAct.value && !picking.value && (
+            <Btn kind="quiet" onClick={() => select()}>
+              Select
+            </Btn>
+          )}
           <Filter />
           <Btn kind="quiet" icon="search" title="Search" onClick={() => (palette.value = true)} />
+          {me.value?.scope === "act" && (
+            <Btn kind="quiet" icon="lock" title="New private session" onClick={() => (modal.value = { m: "new", priv: true })} />
+          )}
           {me.value?.scope === "act" && <Btn kind="quiet" icon="plus" title="New session" onClick={() => (modal.value = { m: "new" })} />}
         </div>
       </header>
-      {sections().map(([t, l]) => (
-        <section key={t}>
-          <h2>{t}</h2>
-          {l.map((s) => (
-            <Row key={s.uid} s={s} />
-          ))}
-        </section>
-      ))}
+      <List s={sections()} />
     </div>
   </main>
 );
@@ -349,11 +366,11 @@ export function PhoneFrame({ children }: { children: ComponentChildren }) {
     );
   if (me.value && !me.value.scope) return <Pair />;
   if (!ready.value) return <main class="hello">{online.value || !me.value ? <Mark s={56} /> : <span class="spin" />}</main>;
-  const deep = ["session", "ensemble", "machine"].includes(view.value.v);
+  const deep = ["session", "ensemble", "machine", "idea"].includes(view.value.v);
   return (
     <>
       {children}
-      {!deep && <Tabs />}
+      {!deep && (picking.value ? <SelectBar /> : <Tabs />)}
     </>
   );
 }

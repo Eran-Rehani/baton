@@ -16,7 +16,7 @@ export let id = "",
 export async function open(more: Record<string, string> = {}) {
   o.project(A, {
     ...more,
-    "main.tex": doc("Flows", LONG),
+    "main.tex": doc("Winds", LONG),
     "ch1.tex": "One.\nTwo.\n",
     "ch2.tex": "Alpha.\n",
     ".gitattributes": "*.tex -diff\n",
@@ -29,11 +29,11 @@ export async function open(more: Record<string, string> = {}) {
   u = await session();
 }
 export const root = join(home, "Overleaf"),
-  at = (p: string) => join(root, "Flows", p),
+  at = (p: string) => join(root, "Winds", p),
   here = (p: string) => readFileSync(at(p), "utf8"),
   write = (p: string, t: string) => (mkdirSync(dirname(at(p)), { recursive: true }), writeFileSync(at(p), t)),
-  push = (message = "m", project = "Flows") => use(u, "overleaf", "push_folder", { project, message }, 20000),
-  change = (changes: any[], project = "Flows") => use(u, "overleaf", "change_files", { project, message: "m", changes }, 20000),
+  push = (message = "m", project = "Winds") => use(u, "overleaf", "push_folder", { project, message }, 20000),
+  change = (changes: any[], project = "Winds") => use(u, "overleaf", "change_files", { project, message: "m", changes }, 20000),
   /** Answers the card, and gives back what was on it and what the agent got. */
   decide = async (r: Promise<string>, choice: string, meanwhile = () => {}) => {
     const p = await card(u);

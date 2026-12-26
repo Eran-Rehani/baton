@@ -8,7 +8,10 @@ pkill -f "^$HOME/Applications/Baton.app/Contents/MacOS/" || true
 sleep 2
 rm -rf "$HOME/Applications/Baton.app"
 echo "Removed the app."
-if [ "${1:-}" = "--data" ]; then
-  rm -rf "$HOME/Library/Application Support/Baton"
+D="$HOME/Library/Application Support/Baton"
+if [ "${1:-}" = "--data" ] && [ -d "$D" ]; then
+  # Conversations with local models exist nowhere else, so they stay.
+  find "$D" -mindepth 1 -maxdepth 1 ! -name local -exec rm -rf {} +
   echo "Removed Baton's index, pins, notes, schedules and paired phones."
+  if [ -d "$D/local" ]; then echo "Your conversations with local models are still in $D/local"; else rmdir "$D"; fi
 fi

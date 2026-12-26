@@ -1,5 +1,5 @@
 // Paired phones: a short code shown on the Mac is exchanged once for a long secret. Only a hash of the secret is stored.
-import { db } from "./db.ts";
+import { db, kv } from "./db.ts";
 import type { Subscription } from "./push.ts";
 import { now, rid } from "./util.ts";
 
@@ -22,6 +22,11 @@ export function beginDevices() {
   db.run(
     "CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT, hash TEXT, scope TEXT, createdAt INTEGER, lastSeen INTEGER, push TEXT, details INTEGER DEFAULT 0)",
   );
+  // The owner asked on 24 Dec 2026 for notices that say what they are about. Phones paired before that had it switched off.
+  if (!kv.get("details")) {
+    db.run("UPDATE devices SET details=1");
+    kv.set("details", true);
+  }
   db.run("CREATE TABLE IF NOT EXISTS audit(at INTEGER, device TEXT, action TEXT, target TEXT)");
   db.query("DELETE FROM audit WHERE at<?").run(now() - 60 * 86400_000);
 }
@@ -64,7 +69,7 @@ export function redeem(code: string, name: string): { cookie: string; device: De
       .replace(/[^\p{L}\p{N} .,'’()-]/gu, "")
       .trim()
       .slice(0, 40) || "iPhone";
-  db.query("INSERT INTO devices VALUES(?,?,?,?,?,?,NULL,0)").run(id, label, digest(secret), offer.scope, now(), now());
+  db.query("INSERT INTO devices VALUES(?,?,?,?,?,?,NULL,1)").run(id, label, digest(secret), offer.scope, now(), now());
   offer = null;
   return { cookie: `${id}.${secret}`, device: device(id)! };
 }
@@ -88,6 +93,10 @@ export const whenRevoked = (f: (id: string) => void) => onRevoke.add(f);
 export function revoke(id: string) {
   db.query("DELETE FROM devices WHERE id=?").run(id);
   for (const f of onRevoke) f(id);
+}
+/** A phone that is lost never comes back to be told so. */
+export function expire() {
+  for (const d of devices()) if (now() - d.lastSeen > IDLE_MS) revoke(d.id);
 }
 export function change(id: string, p: { name?: string; scope?: Scope; details?: boolean; push?: Subscription | null }) {
   const d = device(id);

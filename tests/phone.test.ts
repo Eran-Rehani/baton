@@ -98,7 +98,7 @@ it("every page fits the screen and offers nothing that only works on the Mac", a
     $$(".tabs button")[1].click();
     (await U(() => $$(".hit-a").find((b) => b.title.startsWith("Stability")))).click();
     await U(() => $(".turn"));
-    $(".acts .btn").click();
+    $('.acts button[title="More"]').click();
     await U(() => $(".pop"));
     R.menu = $$(".pop button").map((b) => b.textContent.trim());
     B("Details", $(".pop")).click();
@@ -108,17 +108,28 @@ it("every page fits the screen and offers nothing that only works on the Mac", a
     $(".sheet > header .btn").click();
     await U(() => !$(".sheet"));`);
   expect(r.errors).toEqual([]);
-  expect(r.pages).toEqual([expect.any(String), "Sessions", "Relay", "Capacity", "Machines"]);
+  expect(r.pages).toEqual([expect.any(String), "Sessions", "Ideas", "Relay", "Capacity", "Machines"]);
   expect(r.wide).toEqual([]);
   expect(r.sheet).toBe(true);
-  expect(r.menu).toEqual(["Details", "Cross-check", "Hand off", "Rename", "Pin", "Branch into a copy", "Mark as unread", "Archive"]);
+  expect(r.menu).toEqual([
+    "Details",
+    "Cross-check",
+    "Hand off",
+    "Find in this conversation",
+    "Rename",
+    "Pin",
+    "Move to a folder…",
+    "Branch into a copy",
+    "Mark as unread",
+    "Archive",
+  ]);
 }, 25000);
 it("removed on the Mac: back to the code at once", async () => {
   const slow = ui(`
     await U(() => $(".tabs"));
-    fetch("/push", { method: "POST", headers: { "content-type": "application/json" }, body: '{"details":true}' }); // tells the test it is here
+    fetch("/push", { method: "POST", headers: { "content-type": "application/json" }, body: '{"details":false}' }); // tells the test it is here
     R.asks = !!(await U(() => $(".code"), 9000));`);
-  for (let i = 0; i < 300 && !(await call("phones")).devices[0]?.details; i++) await Bun.sleep(30);
+  for (let i = 0; i < 300 && (await call("phones")).devices[0]?.details !== false; i++) await Bun.sleep(30);
   for (const d of (await call("phones")).devices) await call("phoneRemove", { id: d.id });
   expect(await slow).toEqual({ errors: [], asks: true });
 }, 25000);

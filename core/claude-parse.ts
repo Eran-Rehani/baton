@@ -1,4 +1,5 @@
 // Claude Code records (transcript JSONL and stream-json events share these shapes) → Items.
+import { summarizes } from "./wording.ts";
 import type { Img, Item, Todo } from "./types.ts";
 import { cutOut, describeTool, imgOf, makeDiff, patchDiff } from "./tools.ts";
 import { clip, oneLine } from "./util.ts";
@@ -33,6 +34,7 @@ export function cleanPrompt(raw: string): { text: string; notes: { text: string;
     s = `${cmd[1].startsWith("/") ? "" : "/"}${cmd[1]}${args ? " " + args : ""}`;
   }
   s = s.replace(/<pasted_content[^>]*>\n?|\n?<\/pasted_content[^>]*>/g, "").replace(/<\/?(?:user_query|user-prompt)>/g, "");
+  if (summarizes(s.trim())) return { text: "", notes: [] }; // Baton itself has asked for a summary
   return { text: s.trim(), notes };
 }
 const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
@@ -244,18 +246,19 @@ export class ClaudeParser {
     const at = ts(r),
       id = r.uuid || `sys-${at}`;
     switch (r.subtype) {
-      case "compact_boundary":
+      case "compact_boundary": {
+        // The stream and the transcript write the same thing in two ways.
+        const before = r.compactMetadata?.preTokens ?? r.compact_metadata?.pre_tokens;
         return [
           {
             k: "note",
             id,
             ts: at,
             level: "info",
-            text:
-              "Context compacted" +
-              (r.compactMetadata?.preTokens ? ` · ${Math.round(r.compactMetadata.preTokens / 1000)}k tokens before` : ""),
+            text: "Context compacted" + (before ? ` · ${Math.round(before / 1000)}k tokens before` : ""),
           },
         ];
+      }
       case "api_error":
         return [
           {

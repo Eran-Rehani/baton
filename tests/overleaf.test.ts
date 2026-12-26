@@ -9,7 +9,7 @@ const KEY = "olp_" + "k".repeat(36),
   A = "0123456789abcdef01234567",
   B = "89abcdef0123456789abcdef",
   o = startOverleaf(KEY),
-  MAIN = "\\documentclass{article}\n\\title{On \\emph{shear} flows}\n\\begin{document}\nThe flow is slow.\n\\input{ch1}\n\\end{document}\n";
+  MAIN = "\\documentclass{article}\n\\title{On \\emph{ion} winds}\n\\begin{document}\nThe wind is slow.\n\\input{ch1}\n\\end{document}\n";
 let id = "",
   u = "";
 beforeAll(async () => {
@@ -22,7 +22,7 @@ afterAll(async () => {
   await down();
   o.stop();
 });
-const folder = join(home, "Overleaf/On shear flows"),
+const folder = join(home, "Overleaf/On ion winds"),
   local = (p: string) => readFileSync(join(folder, p), "utf8"),
   conn = () =>
     events
@@ -59,7 +59,7 @@ describe("overleaf", () => {
   });
   test("a project becomes a folder named after its title, without the key in it", async () => {
     ({ id } = await call("connectionAdd", { service: "overleaf", token: KEY, project: `https://www.overleaf.com/project/${A}#x` }));
-    expect(conn()).toMatchObject({ state: "ok", projects: [{ id: A, name: "On shear flows", folder: "~/Overleaf/On shear flows" }] });
+    expect(conn()).toMatchObject({ state: "ok", projects: [{ id: A, name: "On ion winds", folder: "~/Overleaf/On ion winds" }] });
     expect(local("main.tex")).toBe(MAIN);
     // Plain files, and nothing of Git: no settings that somebody could change.
     expect(readdirSync(folder).sort()).toEqual(["ch1.tex", "fig", "main.tex", "פרק.tex"]);
@@ -76,41 +76,41 @@ describe("overleaf", () => {
   test("agents read what is at Overleaf now", async () => {
     o.edit(A, { "ch1.tex": "One.\nTwo.\nTwo.\nThree!\n" });
     await Bun.sleep(50);
-    expect(await use("list_projects")).toContain("On shear flows: ~/Overleaf/On shear flows");
+    expect(await use("list_projects")).toContain("On ion winds: ~/Overleaf/On ion winds");
     await call("connectionSet", { id, set: { name: "Overleaf" } });
     const l = await use("list_files");
     expect(l).toContain("4 files");
     expect(l).toContain("פרק.tex (9 bytes)");
-    expect(await use("read_file", { path: "main.tex" })).toContain("The flow is slow.");
-    expect(await use("read_file", { path: "main.tex", from_line: 4, lines: 1 })).toContain("Lines 4 to 4 of 7\nThe flow is slow.");
+    expect(await use("read_file", { path: "main.tex" })).toContain("The wind is slow.");
+    expect(await use("read_file", { path: "main.tex", from_line: 4, lines: 1 })).toContain("Lines 4 to 4 of 7\nThe wind is slow.");
     expect(await use("read_file", { path: "fig/a.png" })).toContain("is not a text");
-    expect(await use("search", { text: "FLOW" })).toContain("main.tex:4:The flow is slow.");
+    expect(await use("search", { text: "WIND" })).toContain("main.tex:4:The wind is slow.");
     for (const path of ["../../secrets.json", "/etc/hosts", ".git/config", "fig/../../x", "a//b", ""])
       expect(await use("read_file", { path })).toContain("ERROR");
   });
   test("a change is shown as a difference, sent after the yes, and the folder follows", async () => {
     const go = use("change_files", {
-        message: "Faster flow",
+        message: "Faster wind",
         changes: [
           { path: "main.tex", edits: [{ old: "slow", new: "fast $&" }] },
           { path: "new/ch2.tex", content: "Two\n" },
         ],
       }),
       p = await card();
-    expect(p).toMatchObject({ tool: "Overleaf", title: "On shear flows: Faster flow" });
+    expect(p).toMatchObject({ tool: "Overleaf", title: "On ion winds: Faster wind" });
     expect(p.fields).toBeUndefined();
     expect(p.files.map((f: any) => [f.path, f.add, f.del])).toEqual([
       ["main.tex", 1, 1],
       ["new/ch2.tex", 1, 0],
     ]);
-    expect(p.files[0].diff).toContain("+The flow is fast $&.");
+    expect(p.files[0].diff).toContain("+The wind is fast $&.");
     expect(o.read(A, "main.tex")).toBe(MAIN);
     await say(p, "ok");
     expect(await go).toContain("Changed at Overleaf: main.tex, new/ch2.tex");
-    expect(o.read(A, "main.tex")).toContain("The flow is fast $&.");
+    expect(o.read(A, "main.tex")).toContain("The wind is fast $&.");
     expect(o.read(A, "new/ch2.tex")).toBe("Two\n");
     expect(local("main.tex")).toContain("fast $&");
-    expect(o.log(A)[0]).toBe("Baton|Faster flow");
+    expect(o.log(A)[0]).toBe("Baton|Faster wind");
   });
   test("files are taken away, and a folder can take the place of one", async () => {
     o.edit(A, { "old.tex": "old\n", part: "a file\n" });

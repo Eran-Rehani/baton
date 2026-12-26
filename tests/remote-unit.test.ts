@@ -110,7 +110,7 @@ describe("push", () => {
     const claims = JSON.parse(Buffer.from(c, "base64url").toString());
     expect(claims.aud).toBe("https://web.push.apple.com");
     expect(claims.exp - Date.now() / 1000).toBeLessThan(86400);
-    expect(JSON.stringify(claims)).not.toMatch(/@|someone|\.ts\.net/);
+    expect(JSON.stringify(claims)).not.toMatch(/@|somebody|\.ts\.net/);
     expect(statSync(join(process.env.BATON_DATA!, "push-key.json")).mode & 0o77).toBe(0);
   });
   test("an expired subscription is recognised, and nothing is sent anywhere else", async () => {

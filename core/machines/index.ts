@@ -1,14 +1,15 @@
 // The owner's machines: which there are, how they are, and what can be opened on them. Nothing is installed anywhere, and a machine is
 // asked only while somebody looks, or while a watched job runs.
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { kv } from "../db.ts";
 import { emit } from "../hub.ts";
 import { blobs } from "../tools.ts";
 import { DATA, clip, ensureDir, log, now, readJson, run, writeJson } from "../util.ts";
 import { CANCEL, ENDED, FILE, JOB, JOBID, LIST, LOG, PEEK, STATUS, file, isClosed, job, list, outcome, read } from "./probe.ts";
-import { address, alias, ask, interactive, scp } from "./ssh.ts";
+import * as agents from "./agents.ts";
+import { address, ask, b64, behind, interactive, open, scp } from "./ssh.ts";
 import type { Job, Kind, Machine, Place } from "./types.ts";
 
 const FILE_ = join(DATA, "machines.json");
@@ -34,6 +35,7 @@ const KNOWN: Place[] = [
     wsl: ["Ubuntu"],
     screen: { kind: "moonlight", app: "Desktop" },
     home: "",
+    ai: "D:\\AI\\scripts",
   },
   { id: "handheld", name: "Handheld", kind: "linux", ssh: ["handheld"], screen: { kind: "rdp" } },
 ];
@@ -64,11 +66,18 @@ export function loadPlaces() {
     ...own.filter((p) => p.id && p.name && p.ssh?.length),
   ].map((p) => ({ ...p, closed: [...new Set([...CLOSED, ...(p.closed || [])])] }));
 }
+/** For the parts that start agents on a machine. */
+export const placeOf = (id: unknown): Place => place(id);
 const place = (id: unknown): Place => {
   const p = places.find((x) => x.id === id);
   if (!p) throw new Error("Unknown machine");
   return p;
 };
+
+/** The machines that programs of the owner can be reached on: all but the cluster, which belongs to many. */
+export const homes = (): Place[] => places.filter((p) => p.kind !== "slurm" && !p.socket);
+/** Nobody answered there a moment ago. */
+export const isOff = (id: string) => seen.get(id)?.state === "off" && now() - seen.get(id)!.at < 120_000;
 
 // ---------------------------------------------------------------- how they are
 const seen = new Map<string, Machine>(),
@@ -98,6 +107,7 @@ const blank = (p: Place): Machine => ({
     files: !!p.ssh,
     cancel: p.kind === "slurm" || undefined,
     login: (!!p.login && !!p.socket) || undefined,
+    agents: agents.takes(p) || undefined,
     builtin: p.builtin,
   },
 });
@@ -165,11 +175,17 @@ const OVER: Record<string, string> = { done: "finished", failed: "failed", cance
  * Tells the owner when a watched job is over. Says how it ended, never what came out. A job that is missing from the list is not over:
  * the list may be incomplete, so the accounting is asked, and without a clear answer the job stays watched.
  */
+/** How long a watched job had run when it was last seen; the machine forgets that when it is over. */
+const ran = new Map<string, number>();
 async function watchJobs(p: Place, m: Machine) {
   for (const w of watches().filter((x) => x.machine === p.id)) {
     const group = /^(\d+)_\[/.exec(w.id)?.[1], // a waiting array of jobs; its parts get numbers of their own
       l = (m.jobs || []).filter((x) => (group ? x.id === group || x.id.startsWith(group + "_") : x.id === w.id));
-    if (l.some((j) => j.state === "running" || j.state === "waiting")) continue;
+    if (l.some((j) => j.state === "running" || j.state === "waiting")) {
+      const t = Math.max(0, ...l.map((j) => (j.state === "running" && j.elapsed) || 0));
+      if (t) ran.set(`${p.id} ${w.id}`, t);
+      continue;
+    }
     let end: string | null = l.length && !group ? l[0].state : null;
     if (!end && p.kind === "slurm") {
       const id = group || w.id;
@@ -183,7 +199,18 @@ async function watchJobs(p: Place, m: Machine) {
       continue;
     }
     watch({ id: p.id, job: w.id, on: false });
-    emit({ t: "notify", kind: "job", title: w.name, sub: p.name, body: OVER[end], machine: p.id });
+    const secs = ran.get(`${p.id} ${w.id}`),
+      took = secs && (secs < 5400 ? `${Math.max(1, Math.round(secs / 60))} min` : `${(secs / 3600).toFixed(1)} h`);
+    ran.delete(`${p.id} ${w.id}`);
+    emit({
+      t: "notify",
+      kind: "job",
+      title: w.name,
+      sub: p.name,
+      line: `job ${w.id}${took ? `, ran for about ${took}` : ""}`,
+      body: OVER[end],
+      machine: p.id,
+    });
   }
 }
 /** Watched jobs are followed also when nobody looks, every three minutes. */
@@ -320,13 +347,32 @@ export function shell(id: unknown, which: unknown): string[] {
           : "",
   );
 }
+/** A shell in one folder, or a step of the setup for agents, in a terminal. */
+export function shellAt(id: unknown, cwd: string): string[] {
+  const p = place(id);
+  return interactive(p, onThere(p, `cd -- "$(echo ${b64(cwd)} | base64 -d)" && exec "\${SHELL:-bash}" -l`));
+}
+export function setupThere(id: unknown, what: unknown): string[] {
+  const p = place(id);
+  if (!agents.takes(p)) throw new Error("Agents cannot work on this machine");
+  return interactive(p, onThere(p, agents.setup(p, String(what))));
+}
+/** For a terminal: the script as an argument, because the input belongs to the owner. */
+const onThere = (p: Place, script: string) => {
+  const s = `exec bash <(echo ${b64(script)} | base64 -d)`;
+  return p.kind === "windows" ? `wsl.exe -d ${p.wsl![0]} -e bash -lc "${s}"` : `bash -lc '${s}'`;
+};
+/** Is Claude Code there, and who is signed in? */
+export const agentsThere = (id: unknown) => {
+  const p = place(id);
+  return agents.takes(p) ? agents.look(p) : Promise.resolve({ installed: false, why: "Agents cannot work on this machine", accounts: {} });
+};
 const MOONLIGHT = "/Applications/Moonlight.app/Contents/MacOS/Moonlight";
 export async function screen(id: unknown): Promise<string | undefined> {
   const p = place(id);
   if (!p.screen || !p.ssh) throw new Error("No screen on this machine");
-  const a = alias(p),
-    // Other programs do not know SSH aliases, so they get the address behind it.
-    host = await address(p);
+  // Other programs do not know SSH aliases, so they get the address behind it.
+  const host = await address(p);
   if (p.screen.kind === "moonlight") {
     if (!existsSync(MOONLIGHT)) throw new Error("Moonlight is not installed");
     Bun.spawn([MOONLIGHT, "stream", host, p.screen.app || "Desktop"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
@@ -335,26 +381,44 @@ export async function screen(id: unknown): Promise<string | undefined> {
   if (p.screen.kind === "vnc") return void (await run(["/usr/bin/open", `vnc://${host}`]));
   // The machine shows its screen to itself only; a tunnel brings it here while the connection is open.
   const port = 13389,
-    t = await run([...interactive(p, "").filter((x) => x !== "-t" && x !== a), "-f", "-N", "-L", `127.0.0.1:${port}:127.0.0.1:3389`, a], {
-      timeout: 12_000,
-    });
+    t = await run(behind(p, `127.0.0.1:${port}:127.0.0.1:3389`), { timeout: 12_000 });
   if (t.code && !/address already in use|forwarding failed/i.test(t.err)) throw new Error(`${p.name} is not reachable`);
   const o = await run(["/usr/bin/open", `rdp://full%20address=s:127.0.0.1:${port}`]);
   if (o.code) throw new Error("Windows App is needed to show this screen");
 }
-/** The login is typed in Terminal, outside of Baton. */
-export async function login(id: unknown) {
+/**
+ * The owner's own command for a connection with a one-time password. It runs in a terminal inside Baton; what is typed there goes to ssh and
+ * nowhere else. When the connection stands, ssh goes into the background and the terminal ends by itself.
+ *
+ * `set -m` makes ssh a job of its own, as in Terminal. The way to the cluster leads over a gateway, and for that ssh starts a second ssh, which
+ * does not go into the background. As part of the terminal it got macOS's hang-up signal when the terminal ended, and took the connection
+ * along that had just been made: every right code looked like a wrong one. A job can be stopped with Ctrl-Z, and here nobody could wake it again,
+ * so that key is switched off.
+ */
+export function loginCommand(id: unknown): string[] {
   const p = place(id);
   if (!p.login) throw new Error("This machine needs no login");
-  const f = join(ensureDir(join(DATA, "run")), `login-${p.id}.command`);
-  writeFileSync(
-    f,
-    `#!/bin/zsh -l\nclear\necho "Login to ${p.name.replace(/[^\w ]/g, "")}"\n${p.login} && echo "Open. You can close this window."\n`,
-    { mode: 0o700 },
-  );
-  const r = await run(["/usr/bin/open", "-a", "Terminal", f]);
-  if (r.code) throw new Error("Terminal could not be opened");
+  return ["/bin/sh", "-c", `set -m; /bin/stty susp undef dsusp undef; ${process.env.BATON_LOGIN || p.login}`];
 }
+/** Is the owner's connection open? If so, the machine is asked at once how it is. */
+export async function connected(id: unknown): Promise<boolean> {
+  const p = place(id),
+    ok = await open(p),
+    m = seen.get(p.id);
+  if (ok) {
+    if (m) m.at = 0; // it has just said that it is locked; that is no reason to wait
+    refresh(true, p.id);
+  }
+  return ok;
+}
+/** The same question for a monitor, which must not fail where the machine is not set up. */
+export const isOpen = async (id: string) => {
+  const p = places.find((x) => x.id === id),
+    s = p?.socket?.split("%r");
+  // Without the file there is no connection, and ssh need not be asked. "%r" is the owner's name on that machine.
+  if (!p || !s || !readdirSync(dirname(s[0])).some((f) => f.startsWith(basename(s[0])) && f.endsWith(s[1] || ""))) return false;
+  return open(p);
+};
 
 // ---------------------------------------------------------------- the owner's own additions
 export async function add(p: { name: unknown; ssh: unknown; kind: unknown }) {

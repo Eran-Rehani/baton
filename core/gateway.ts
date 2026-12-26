@@ -143,7 +143,7 @@ export function beginGateway() {
   dev.whenRevoked((id) => {
     const gone = !dev.device(id);
     for (const p of phones) if (p.device.id === id) p.end(gone ? 4001 : 4000, "changed");
-    if (gone) forget(id);
+    if (gone || dev.device(id)?.scope === "view") forget(id);
   });
   setGate(on);
   keepWhile(on); // a phone can only reach a core that runs
@@ -157,6 +157,7 @@ export function beginGateway() {
     }
   });
   const check = () => {
+    dev.expire();
     const todo = !wanted() ? takeBack : srv ? async () => void know(await tailnet()) : openGate;
     inTurn(todo).catch((e) => log("gateway", e));
   };
@@ -220,7 +221,7 @@ function listen() {
     hostname: "127.0.0.1",
     port: PORT,
     idleTimeout: 60,
-    maxRequestBodySize: 16 << 20,
+    maxRequestBodySize: 62e6,
     ...PLAIN,
     async fetch(req, s) {
       const u = new URL(req.url),
@@ -252,7 +253,7 @@ function listen() {
           { headers: { "set-cookie": `${COOKIE}=${r.cookie}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=31536000` } },
         );
       }
-      if (get && !["/ws", "/file", "/app.html", "/index.html"].includes(u.pathname) && !u.pathname.startsWith("/blob/"))
+      if (get && !["/ws", "/file", "/app.html", "/index.html"].includes(u.pathname) && !/^\/(blob|picture|private-file)\//.test(u.pathname))
         return shell(u.pathname === "/" ? "/phone.html" : u.pathname, req);
 
       // From here on only paired phones.
@@ -274,8 +275,8 @@ function listen() {
         return d.scope !== "act"
           ? Response.json({ error: "This phone may only look" }, { status: 403 })
           : mayUpload(d.id)
-            ? upload(req, 15 << 20)
-            : Response.json({ error: "Too many images. Wait a moment." }, { status: 429 });
+            ? upload(req, 60e6)
+            : Response.json({ error: "Too many files. Wait a moment." }, { status: 429 });
       if (u.pathname === "/push" && req.method === "POST") {
         const b = (await small(req)) || {},
           sub: Subscription | null | undefined = b.sub;

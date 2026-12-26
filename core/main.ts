@@ -4,11 +4,32 @@ import { openDb } from "./db.ts";
 import * as hub from "./hub.ts";
 import { beginQuota, live } from "./quota.ts";
 import { beginRelay } from "./relay.ts";
-import { VERSION, stop } from "./api.ts";
+import { beginRecap } from "./recap.ts";
+import { beginHistory } from "./history.ts";
+import { beginSuggest } from "./suggest.ts";
+import { beginDuplicate } from "./duplicate.ts";
+import { beginRepeat } from "./repeat.ts";
+import { VERSION, beforeEnd, clients, rpc, stop } from "./api.ts";
+import { beginDevices } from "./devices.ts";
 import { beginGateway } from "./gateway.ts";
 import { beginConnections, credential } from "./connections/connect.ts";
+import { beginIdeas, calls as ideaCalls } from "./ideas.ts";
+import { beginLocal, closeAll } from "./local/servers.ts";
 import { beginMachines } from "./machines/index.ts";
-import { serve } from "./server.ts";
+import { beginCard, endCard } from "./pictures/card.ts";
+import { beginPictures } from "./pictures/index.ts";
+import { beginGuard } from "./pictures/tool.ts";
+import { keepWhile, serve } from "./server.ts";
+import { beginBackup, takeUp } from "./backup.ts";
+import { beginBin } from "./bin.ts";
+import { beginLease } from "./lease.ts";
+import { beginAnew } from "./anew.ts";
+import { beginSleep, keepCoreAlive, setShellConnected, setSleepQuit } from "./sleep.ts";
+import { beginSpare } from "./spare.ts";
+import { beginTeam } from "./team.ts";
+import { sweep as sweepPrivate } from "./private.ts";
+import { notifyFrom } from "./notify-cli.ts";
+import { beginNotices } from "./notices.ts";
 import { refreshSystems } from "./systems.ts";
 import { DATA, alive, ensureDir, loadLoginPath, log, readJson } from "./util.ts";
 
@@ -23,6 +44,11 @@ if (cred > 0) {
   process.exit(0);
 }
 ensureDir(DATA);
+if (process.argv.includes("notify")) {
+  loadPrefs();
+  loadAccounts();
+  process.exit(await notifyFrom(process.argv.slice(process.argv.indexOf("notify") + 1)));
+}
 const cur = readJson(join(DATA, "core.json"));
 if (!process.argv.includes("index") && cur?.pid && cur.pid !== process.pid && alive(cur.pid)) {
   try {
@@ -44,19 +70,50 @@ await loadLoginPath();
 loadPrefs();
 loadAccounts();
 openDb();
+await sweepPrivate();
+beginNotices();
 hub.setLimitSink((a, l) => live(a, l));
 if (!process.argv.includes("index")) beginQuota();
 if (process.argv.includes("index")) {
   await hub.indexOnce();
   process.exit(0);
 }
+beginDevices();
+takeUp();
 beginConnections();
+Object.assign(rpc, ideaCalls);
+beforeEnd(beginIdeas());
 const s = serve();
 log("core", VERSION, "port", s.port, "pid", process.pid);
 console.log(`ready ${s.port}`);
 hub.begin().catch((e) => log("start", e));
 beginMachines();
+beginLocal();
+beginPictures();
+beginGuard();
+beginCard();
+beforeEnd(async () => {
+  await endCard(); // over the same connections
+  await closeAll();
+  await sweepPrivate();
+});
 beginRelay();
+beginRecap();
+const stopHistory = beginHistory();
+beforeEnd(async () => stopHistory());
+beginSuggest();
+beginDuplicate();
+beginRepeat();
+beginBackup();
+beginBin();
+beginTeam();
+beginLease();
+beginSpare();
+beginAnew();
+setSleepQuit(stop);
+setShellConnected(() => [...clients].some((c) => c.kind === "shell"));
+keepWhile(keepCoreAlive);
+beginSleep();
 beginGateway();
 refreshSystems().catch(() => {});
 setInterval(() => refreshSystems(50_000).catch(() => {}), 60_000);

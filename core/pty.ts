@@ -9,14 +9,18 @@ interface T {
   on: (d: string) => void;
 }
 const terms = new Map<string, T>();
-/** `cmd`: something else than the login shell, for example a connection to another machine. */
+/** The bit of a terminal's settings that shows what is typed. */
+const ECHO = 0x8;
+/** `cmd`: something else than the login shell, for example a connection to another machine. The end comes as `null`, with the exit code.
+ * `hidden`: nothing that is typed is ever shown, also not what comes before the first question, which a terminal otherwise writes out. */
 export function openTerm(
   cwd: string,
   acc: string | undefined,
   cols: number,
   rows: number,
-  on: (id: string, d: string | null) => void,
+  on: (id: string, d: string | null, code?: number) => void,
   cmd: string[] = ["/bin/zsh", "-il"],
+  hidden = false,
 ): string {
   const id = rid(),
     a = acc ? account(acc) : undefined,
@@ -33,10 +37,11 @@ export function openTerm(
       },
     },
   });
+  if (hidden) p.terminal.localFlags &= ~ECHO;
   terms.set(id, { p, term: p.terminal, buf: "", on: () => {} });
-  p.exited.then(() => {
+  p.exited.then((code: number) => {
     terms.delete(id);
-    on(id, null);
+    on(id, null, code);
   });
   return id;
 }

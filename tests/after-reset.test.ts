@@ -1,6 +1,8 @@
 // A turn that a limit has ended goes on by itself after the reset: visibly, not for ever, and never against the owner.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { S, call, down, events, extra, has, idle, items, start, until, up } from "./harness.ts";
+import { appendFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { S, call, down, events, extra, has, home, idle, items, start, th, until, up } from "./harness.ts";
 import { it, ui } from "./webkit.ts";
 beforeAll(async () => {
   Object.assign(extra, { BATON_GRACE: "400" });
@@ -41,7 +43,9 @@ test("it says when, and then goes on", async () => {
     t = await planned(u);
   await until(() => S.get(u)?.statusText === "Usage limit reached");
   expect(t.dueAt - Date.now()).toBeLessThan(3500);
-  expect((await items(u)).some((i) => i.k === "note" && /^Goes on by itself after the reset, (\w+day )?at \d\d:\d\d$/.test(i.text))).toBe(true);
+  expect((await items(u)).some((i) => i.k === "note" && /^Goes on by itself after the reset, (\w+day )?at \d\d:\d\d$/.test(i.text))).toBe(
+    true,
+  );
   expect(events.some((e) => e.t === "notify" && e.uid === u && /Goes on by itself (\w+day )?at /.test(e.body))).toBe(true);
   await has(u, "You said " + AGAIN, 9000);
   expect(await asked(u)).toBe(1);
@@ -110,6 +114,47 @@ test("before paid usage it waits as well, and says so once", async () => {
     t = await planned(u);
   expect((await items(u)).filter((i) => i.k === "note" && /paid usage/.test(i.text))).toHaveLength(1);
   await call("cancelTrigger", { id: t.id });
+}, 20000);
+test("what waits behind a turn that ends just when paid usage begins is not sent, so that it costs nothing", async () => {
+  const u = await start("claude-1", "slowly");
+  await has(u, "You said slowly");
+  const before = events.length;
+  await Promise.all([call("send", { uid: u, text: "overage short" }), call("send", { uid: u, text: "this would be paid", mode: "queue" })]);
+  await until(() =>
+    events.slice(before).some((e) => e.t === "triggers" && e.list.some((t: any) => t.do.uid === u && t.do.text === "this would be paid")),
+  );
+  await idle(u);
+  await Bun.sleep(200);
+  expect((await items(u)).filter((i) => i.k === "user").map((i) => i.text)).toEqual(["slowly", "overage short"]);
+  expect((await items(u)).some((i) => i.k === "note" && /sent after the reset/.test(i.text))).toBe(true);
+  for (const t of list().filter((t: any) => t.do.uid === u && t.state === "armed")) await call("cancelTrigger", { id: t.id });
+}, 20000);
+test("what has gone on in a terminal meanwhile does not go on here as well", async () => {
+  const u = await start("claude-2", "limit in 3");
+  const t = await planned(u);
+  // The owner resumes it in a terminal, writes, and closes that again before the time has come.
+  const name = `${u.split(":")[1]}.jsonl`,
+    root = join(home, ".claude-secondary/projects"),
+    file = join(
+      root,
+      (readdirSync(root, { recursive: true }) as string[]).find((f) => f.endsWith(name))!,
+    );
+  await Bun.sleep(1700);
+  appendFileSync(
+    file,
+    JSON.stringify({
+      type: "user",
+      uuid: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      sessionId: u.split(":")[1],
+      cwd: th,
+      message: { role: "user", content: "I went on in the terminal" },
+      origin: { kind: "human" },
+    }) + "\n",
+  );
+  await until(() => !plan(u), 6000);
+  expect(plan(u, "cancelled")?.id).toBe(t.id);
+  expect(await asked(u)).toBe(0);
 }, 20000);
 test("the company's seat reports a stop before paid usage, and then waits for the owner", async () => {
   const u = await start("claude-work", "overage long"),

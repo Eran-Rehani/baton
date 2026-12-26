@@ -34,7 +34,9 @@ test("nothing is asked before somebody looks", async () => {
     ["windows", "new"],
     ["handheld", "new"],
   ]);
-  expect(existsSync(join(home, "ssh.log"))).toBe(false);
+  // Whether the owner's connection is open is a question to this Mac, not to the machine.
+  const asked = existsSync(join(home, "ssh.log")) ? readFileSync(join(home, "ssh.log"), "utf8").trim().split("\n") : [];
+  expect(asked.filter((l) => !l.includes("|check=1|"))).toEqual([]);
 });
 test("each machine answers in its own way", async () => {
   await list();
@@ -91,7 +93,7 @@ test("the cluster is asked rarely, and only through the open connection", async 
 test("files: odd names, languages, links, pictures, binaries", async () => {
   const r = await call("machineFiles", { id: "cluster", path: "~" });
   expect(r.path.endsWith("/remote")).toBe(true);
-  expect(r.entries.filter((e: any) => e.dir).map((e: any) => e.name)).toEqual([
+  expect(r.entries.filter((e: any) => e.dir && !e.name.startsWith(".")).map((e: any) => e.name)).toEqual([
     "empty",
     "innocent",
     "it's a $(folder); x",
@@ -101,7 +103,9 @@ test("files: odd names, languages, links, pictures, binaries", async () => {
   expect((await call("machineFiles", { id: "cluster", path: "~/it's a $(folder); x" })).entries).toEqual([]);
   expect((await call("machineFiles", { id: "cluster", path: "~/runs" })).entries.map((e: any) => e.name)).toContain("עברית קובץ.txt");
   expect((await call("machinePreview", { id: "cluster", path: "~/runs/עברית קובץ.txt" })).text).toBe("שלום\n");
-  expect((await call("machinePreview", { id: "cluster", path: "~/runs/scan-01/slurm-101.out" })).text).toBe("step 1\nprogress 100%\ndone\n");
+  expect((await call("machinePreview", { id: "cluster", path: "~/runs/scan-01/slurm-101.out" })).text).toBe(
+    "step 1\nprogress 100%\ndone\n",
+  );
   expect(await call("machinePreview", { id: "cluster", path: "~/runs/fields.bin" })).toEqual({ size: 6 });
   expect((await call("machinePreview", { id: "cluster", path: "~/runs/scan-01/plot.png" })).image).toMatch(/^\/blob\//);
   expect(await why(call("machineFiles", { id: "cluster", path: "/no/such'; echo @list; echo 'd|0|0|x" }))).toBe(
@@ -149,8 +153,9 @@ test("a watched job tells when it is over", async () => {
   writeFileSync(join(home, "more-jobs"), "200|long one|RUNNING|gpu-two|0:10|1:00:00|1|1G|gpu:a100:1|gpu-two-01|/x\n");
   const look = async () => {
     await Bun.sleep(3100); // the shortest time between two forced questions
+    const { at } = await one("cluster");
     await call("machines", { force: true, id: "cluster" });
-    await Bun.sleep(300);
+    for (let i = 0, m; i < 400 && ((m = await one("cluster")).at === at || m.busy); i++) await Bun.sleep(25);
   };
   await look();
   await call("machineWatch", { id: "cluster", job: "200", on: true });

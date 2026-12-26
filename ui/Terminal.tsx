@@ -1,24 +1,58 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { signal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Btn } from "./bits.tsx";
 import { onLost, rpc, termSink, toast } from "./store.ts";
 
-/** Where a terminal runs: a session's folder with its account, or a shell on a machine. */
-export type TermSpec = { cwd: string; account: string } | { machine: string; shell?: string };
+/** Where a terminal runs: a session's folder with its account, a shell on a machine, or the login to one. */
+export type TermSpec =
+  | { cwd: string; account: string; place?: string }
+  | { machine: string; shell?: string }
+  | { machine: string; setup: string }
+  | { login: string };
 interface Open {
   t: Terminal;
   fit: FitAddon;
   el: HTMLDivElement;
   id: string;
 }
+/** How a terminal ended: what stood there last, and the exit code. */
+export interface Ended {
+  said: string;
+  code?: number;
+}
+/** The last lines that are not empty, as they were read, without the breaks that only the width of the terminal has made. */
+function lastLines(t: Terminal, n = 5): string {
+  const b = t.buffer.active,
+    all: string[] = [];
+  for (let i = 0; i < b.length; i++) {
+    const l = b.getLine(i)!,
+      s = l.translateToString(!b.getLine(i + 1)?.isWrapped); // a space at the break belongs to the line
+    if (l.isWrapped && all.length) all[all.length - 1] += s;
+    else all.push(s);
+  }
+  return all
+    .filter((l) => l.trim())
+    .slice(-n)
+    .join("\n");
+}
 /** Terminals outlive the view that shows them: changing the session must not end a build that runs in one. */
 const open = new Map<string, Open>();
 export const running = signal<ReadonlySet<string>>(new Set());
 const changed = () => (running.value = new Set(open.keys()));
 
-function start(key: string, spec: TermSpec, gone: () => void): Open {
+/** After the next frame, or a moment later where frames stand still because the window is hidden. */
+const soon = (f: () => void) => {
+  let done = false;
+  const once = () => {
+    if (!done) f();
+    done = true;
+  };
+  requestAnimationFrame(once);
+  setTimeout(once, 150);
+};
+function start(key: string, spec: TermSpec, gone: (e?: Ended) => void): Open {
   const css = getComputedStyle(document.documentElement);
   const v = (n: string) => css.getPropertyValue(n).trim();
   const t = new Terminal({
@@ -36,16 +70,21 @@ function start(key: string, spec: TermSpec, gone: () => void): Open {
   open.set(key, o);
   changed();
   t.onData((d) => o.id && rpc("termIn", { id: o.id, d }).catch(() => {}));
-  requestAnimationFrame(() => {
+  soon(() => {
     o.fit.fit();
     rpc("term", { ...spec, cols: t.cols, rows: t.rows }).then(
       (id: string) => {
         if (!open.has(key)) return void rpc("termEnd", { id });
         o.id = id;
-        termSink.set(id, (d) => {
+        termSink.set(id, (d, code) => {
           if (d !== null) return t.write(d);
-          end(key);
-          gone();
+          // What came last is not on the screen yet: the terminal takes it in after a moment.
+          t.write("", () => {
+            if (open.get(key) !== o) return;
+            const said = lastLines(t);
+            end(key);
+            gone({ said, code });
+          });
         });
       },
       (e) => {
@@ -76,10 +115,28 @@ onLost(() => {
 });
 
 /** full: fills its page instead of sitting below a conversation. */
-export function Term({ id, spec, title, hide, full }: { id: string; spec: TermSpec; title: string; hide: () => void; full?: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
+export function Term({
+  id,
+  spec,
+  title,
+  hide,
+  full,
+  move,
+  quote,
+}: {
+  id: string;
+  spec: TermSpec;
+  title: string;
+  /** Also called when the terminal has ended, and then with how. */ hide: (e?: Ended) => void;
+  full?: boolean;
+  /** Puts it beside or below the conversation. */ move?: () => void;
+  /** Takes what is selected into the message. */ quote?: (text: string) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null),
+    [sel, setSel] = useState("");
   useEffect(() => {
-    const o = open.get(id) || start(id, spec, hide);
+    const o = open.get(id) || start(id, spec, hide),
+      marked = o.t.onSelectionChange(() => setSel(o.t.getSelection().trim()));
     box.current!.append(o.el);
     let frame = 0;
     const size = () => {
@@ -95,6 +152,7 @@ export function Term({ id, spec, title, hide, full }: { id: string; spec: TermSp
     size();
     o.t.focus();
     return () => {
+      marked.dispose();
       watch.disconnect();
       cancelAnimationFrame(frame);
       o.el.remove();
@@ -105,7 +163,30 @@ export function Term({ id, spec, title, hide, full }: { id: string; spec: TermSp
       <header>
         <span>{title}</span>
         <span class="sp" />
-        {!full && <Btn sm kind="quiet" icon="down" title="Hide (⌃`)" onClick={hide} />}
+        {quote && sel && (
+          <Btn
+            sm
+            kind="quiet"
+            icon="quote"
+            title="Quote the selection in the message"
+            onClick={() => {
+              quote(sel);
+              open.get(id)?.t.clearSelection();
+            }}
+          >
+            Quote
+          </Btn>
+        )}
+        {move && (
+          <Btn
+            sm
+            kind="quiet"
+            icon={full ? "below" : "side"}
+            title={full ? "Show it below the conversation" : "Show it at the side"}
+            onClick={move}
+          />
+        )}
+        {!full && <Btn sm kind="quiet" icon="down" title="Hide (⌃`)" onClick={() => hide()} />}
         <Btn
           sm
           kind="quiet"

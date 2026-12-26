@@ -1,5 +1,6 @@
 // Shared between the core and the UI. No runtime imports here.
-export type Provider = "claude" | "codex" | "acp";
+import type { PicPrefs } from "./pictures/kinds.ts";
+export type Provider = "claude" | "codex" | "acp" | "local";
 export type Status = "working" | "waiting" | "idle" | "starting" | "error" | "ended";
 /** Permission levels, provider-neutral. Each driver maps them to its own modes. */
 export type Access = "plan" | "ask" | "edits" | "auto" | "full";
@@ -25,10 +26,13 @@ export interface Account {
   args?: string[];
   /** Key of this account's reading in AI Quota Bar. */ quotaKey?: string;
   /** Where history comes from for ACP agents. */ history?: "acp" | "opencode-db";
+  /** What its own program is called with to delete a conversation; the id follows. For agents that cannot do it over their protocol. */
+  clean?: string[];
   policy?: PolicyRule;
   /** Model id prefixes billed per token instead of by subscription. */ metered?: string[];
   terminal: string; // command that opens the same account in a terminal
   installed?: boolean;
+  /** Its own program says that it is signed out (signin.ts). */ signedOut?: { since: number; why: string };
 }
 export interface ModelInfo {
   id: string;
@@ -47,6 +51,8 @@ export interface AccountCaps {
   at: number;
   defaultModel?: string;
   error?: string;
+  /** What the agent's own program says about its login; undefined when it says nothing. */ signedIn?: boolean;
+  /** Version of the agent's program. */ version?: string;
 }
 
 export interface Session {
@@ -89,10 +95,33 @@ export interface Session {
   pending: Pending[];
   queue: Queued[];
   branch?: string;
+  /** Works in a separate copy (copies.ts): where it was brought in last, and why it cannot go on when the copy is gone. */
+  copy?: { name: string; in?: string; gone?: string };
   /** Cross-checks and comparisons. */ readOnly?: boolean;
+  /** Until when the provider probably keeps this conversation ready; after that the next step reads all of it again. */ warm?: number;
+  /** Estimated share of a 5-hour window for that, in percent. */ reread?: number;
+  /** Its work went on in this session. */ next?: string;
+  /** The machine on which it works, when that is not this Mac. Its folder is a folder there. */ place?: string;
+  /** The session this one works for (team.ts), and its short name there: "a1". */ lead?: string;
+  nick?: string;
+  /** A conversation about this idea (ideas.ts). It is shown there and not in the lists. */ idea?: string;
+  /** The idea that this project began with. */ from?: string;
+  /** The folder of the list in which the owner keeps it (folders.ts). Not a folder on the disk. */ folder?: string;
   /** Shell commands that run now, also in the background. */ shells?: number;
+  /** Pictures that are being made for it on the owner's PC (pictures/). */ paints?: number;
+  /** What the agent has left running by itself: commands, watches, and agents inside it. */ jobs?: Job[];
   /** Timers the agent has set for itself. */ timers?: { at: number; text: string }[];
   /** How many lasting permissions in connected accounts this session has. */ grants?: number;
+  /** Ephemeral private session: kept in memory only, wiped when closed or on restart. */ private?: boolean;
+}
+/** Something that runs in a session while the agent goes on. */
+export interface Job {
+  id: string;
+  kind: "shell" | "agent";
+  text: string;
+  at: number;
+  /** What a helper holds; every step of it reads all of that. */ tokens?: number;
+  /** The step that started it. */ tool?: string;
 }
 export interface Queued {
   id: string;
@@ -203,7 +232,7 @@ export interface Quota {
 
 export interface Link {
   id: string;
-  kind: "handoff" | "check" | "branch" | "ensemble" | "synthesis" | "move";
+  kind: "handoff" | "check" | "branch" | "ensemble" | "synthesis" | "move" | "team" | "goOn" | "merge";
   from: string;
   to: string;
   at: number;
@@ -226,18 +255,37 @@ export type TriggerDo =
   | { type: "send"; uid: string; text: string }
   | { type: "start"; spec: StartSpec }
   | { type: "check"; uid: string; spec: Partial<StartSpec> & { account: string } };
+/** Days of the week (0 is Sunday) and a time on the wall clock, "08:30". */
+export interface Repeat {
+  days: number[];
+  time: string;
+}
+/** One run of a schedule: the session it works in, and how it ended. */
+export interface Run {
+  at: number;
+  uid?: string;
+  state: "running" | "done" | "stopped" | "failed";
+  text?: string;
+}
 export interface Trigger {
   id: string;
   when: TriggerWhen;
   do: TriggerDo;
-  state: "armed" | "fired" | "missed" | "failed" | "cancelled";
+  /** "paused": only schedules that repeat. */ state: "armed" | "fired" | "missed" | "failed" | "cancelled" | "paused";
   at: number;
   firedAt?: number;
   error?: string;
   label: string;
   dueAt?: number | null;
   /** A turn that a limit has ended goes on by itself. */ goOn?: true;
+  /** The owner's choice for a long conversation: read all of it again, or go on in a new session (anew.ts decides when this is empty). */
+  way?: "here" | "new";
   /** The phone that planned it. */ by?: string;
+  /** It comes again and again; `dueAt` is the next time. See repeat.ts. */ repeat?: Repeat;
+  last?: Run;
+  /** What has happened since the last run: times that were left out, and why it was paused. */ note?: { at: number; text: string };
+  /** Failures in a row. */ fails?: number;
+  /** The last time that has been dealt with. */ past?: number;
 }
 export interface StartSpec {
   account: string;
@@ -252,6 +300,11 @@ export interface StartSpec {
   confirm?: string[];
   addDirs?: string[];
   /** Edit tools are removed (cross-checks, comparisons). */ readOnly?: boolean;
+  /** Works on this machine, in a folder there. */ place?: string;
+  /** Works for this session, under this short name. */ lead?: string;
+  nick?: string;
+  /** Talks about this idea. */ idea?: string;
+  /** Ephemeral private session: chatbot + web search + one self-cleaning folder, never stored in Baton. */ private?: boolean;
 }
 export interface Verdict {
   ok: boolean;
@@ -279,14 +332,24 @@ export interface Prefs {
   hibernateMin: number;
   keepAwake: boolean;
   notify: { needs: boolean; done: boolean; external: boolean };
+  /** When the phone rings: always, or only when nobody is at the Mac. */ ring: "always" | "away";
   overageBreaker: boolean;
   /** Turns that a limit has ended go on by themselves after the reset. */ goOn: boolean;
+  /** What goes on by itself in a long conversation whose cache has expired does so in a new session, from a hand-over. */ anew: boolean;
+  /** Long conversations are summarized while that is cheap: shortly before a limit, and before their cache expires. */ shrink: boolean;
+  /** From how many tokens on Claude Code summarizes; 0: as the owner has set it there. */ compactAt: number;
+  /** Only the session that holds the research lease may start, stop or change cluster jobs (lease.ts). */ leaseGuard: boolean;
+  /** Agents may start other agents, so many at a time. */ team: { on: boolean; most: number };
+  /** The model that sorts ideas, when the owner has chosen one. */ ideas: { account?: string; model?: string };
+  /** Session History & Suggestions settings (history.ts, suggest.ts). */ history: HistoryPrefs;
+  /** Pictures that are made on the owner's PC (pictures/). */ pictures: PicPrefs;
   allowMetered: boolean;
   /** Per account: the share of each window (in %) that agents leave to the owner. */ reserve: Record<string, Reserve>;
   defaults: Record<string, { model?: string; effort?: string; access?: Access }>;
   policyOk: Record<string, boolean>;
   showAutomated: boolean;
   theme: "system" | "light" | "dark";
+  /** Folder that gets a second copy of Baton's own data; empty: none. */ backupTo: string;
   privacy: boolean;
   fontScale: number;
 }
@@ -299,4 +362,170 @@ export interface UsageRow {
   out: number;
   cost: number | null;
   msgs: number;
+}
+/** Short summary of everything since the owner's last prompt. Never enters the session's own context. */
+export interface Recap {
+  uid: string;
+  state: "busy" | "ok" | "err";
+  text?: string;
+  error?: string;
+  at: number;
+  by?: string;
+  account?: string;
+  /** User message id this summary starts after. */ after?: string;
+  /** True when taken while the session was still working or waiting. */ live?: boolean;
+}
+
+export type SleepPhase = "awake" | "countdown" | "preparing" | "ready" | "resuming" | "returned";
+export type SleepItemState =
+  | "watching"
+  | "wrapping"
+  | "compacting"
+  | "closing"
+  | "waiting"
+  | "ready"
+  | "handoff"
+  | "external"
+  | "resuming"
+  | "waiting_machine"
+  | "resumed"
+  | "error";
+export interface SleepItem {
+  uid: string;
+  title: string;
+  account: string;
+  state: SleepItemState;
+  wasWorking: boolean;
+  needsResume: boolean;
+  private?: boolean;
+  place?: string;
+  ctxUsed?: number;
+  preTokens?: number;
+  postTokens?: number;
+  compacted?: boolean;
+  since?: number;
+  wrapUntil?: number;
+  detail?: string;
+}
+export interface SleepState {
+  phase: SleepPhase;
+  leaveAt?: number;
+  startedAt?: number;
+  readyAt?: number;
+  sleptAt?: number;
+  wokeAt?: number;
+  checkedAt?: number;
+  quitAfter?: boolean;
+  online?: boolean;
+  items: SleepItem[];
+  overdueReminders?: number;
+  summary?: string;
+}
+
+export interface HistoryPrefs {
+  /** Automatically update a session's History entry after it stays quiet. */ auto: boolean;
+  /** Minutes of inactivity before an auto-update runs (default 60). */ quietMin: number;
+  /** Consistent Claude model used for History sweeps ("haiku" | "sonnet") on Claude 1 / Claude 2. */ sweepModel: "haiku" | "sonnet";
+  /** Consistent Claude model used for Suggestions ("sonnet" | "opus") on Claude 1 / Claude 2. */ suggestModel: "sonnet" | "opus";
+}
+
+export type HistoryStatus =
+  "done" | "open-next-steps" | "waiting-on-user" | "paused-or-interrupted" | "superseded" | "idea-started" | "idea-unstarted" | "one-off";
+
+export interface HistoryEntry {
+  uid: string;
+  title: string;
+  account: string;
+  model: string;
+  project: string;
+  cwd: string;
+  created: number;
+  updated: number;
+  summarizedAt: number;
+  itemsCount: number;
+  turns: number;
+  ctxUsed: number;
+  status: HistoryStatus;
+  pinned?: boolean;
+  archived?: boolean;
+  idea?: string;
+  flags?: string[];
+  links?: string[];
+  helpers?: string[];
+  commits?: string[];
+  resolves?: string[];
+  done: string;
+  open: string;
+  by: string;
+}
+
+export interface HistoryState {
+  running: boolean;
+  mode?: "auto" | "manual" | "catchup";
+  done: number;
+  total: number;
+  current?: string;
+  count: number;
+  stale: number;
+  lastAt?: number;
+  error?: string;
+  path?: string;
+}
+
+export type SuggestScope = "all" | "30d" | "7d";
+export type SuggestAction = "send" | "handoff" | "merge" | "idea";
+
+export interface ContinueSuggestion {
+  id: string;
+  title: string;
+  action: SuggestAction;
+  uids: string[];
+  ideaId?: string;
+  why: string;
+  verified?: string;
+  cwd: string;
+  prompt: string;
+}
+
+export interface FreshSuggestion {
+  id: string;
+  title: string;
+  kind: string;
+  why: string;
+  basedOn: string[];
+  cwd: string;
+  prompt: string;
+}
+
+export interface SuggestState {
+  state: "idle" | "catchup" | "thinking" | "verifying" | "ok" | "err";
+  scope: SuggestScope;
+  phaseText?: string;
+  at?: number;
+  by?: string;
+  account?: string;
+  historyCount?: number;
+  checksRun?: number;
+  continue: ContinueSuggestion[];
+  fresh: FreshSuggestion[];
+  error?: string;
+}
+
+/** Local duplicate-task match returned when starting a new non-private session (duplicate.ts). */
+export interface DuplicateMatch {
+  uid: string;
+  title: string;
+  account: string;
+  project: string;
+  status: Status;
+  historyStatus?: HistoryStatus;
+  updated: number;
+  ctxUsed: number;
+  coldLarge: boolean;
+  score: number;
+  confidence: "high" | "medium";
+  folderRel: "same" | "related" | "different";
+  reason: string;
+  sharedTerms: string[];
+  recommendedAction: "open" | "handoff";
 }

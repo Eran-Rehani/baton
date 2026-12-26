@@ -51,7 +51,7 @@ describe("nobody's work is lost", () => {
   });
   test("both change the same file in different places, also while the card is open", async () => {
     o.edit(A, { "ch1.tex": "One.\nTwo.\nThree.\nFour.\nFive.\nSix.\nSeven.\n" });
-    await use(u, "overleaf", "change_files", { project: "Flows", message: "m", changes: [{ path: "none", delete: true }] }); // fetches
+    await use(u, "overleaf", "change_files", { project: "Winds", message: "m", changes: [{ path: "none", delete: true }] }); // fetches
     write("ch1.tex", here("ch1.tex").replace("One.", "1."));
     o.edit(A, { "ch1.tex": "One.\nTwo.\nThree.\nFour.\nFive.\nSix.\n7.\n" });
     expect((await decide(push(), "ok")).text).toContain("Sent to Overleaf: ch1.tex");

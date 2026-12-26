@@ -4,15 +4,18 @@ import { localDay } from "./claude-index.ts";
 /** Usage by day, account, model and project from the local index. Cost is what the same tokens would cost at API list prices. */
 export function insights(days: number) {
   const from = days ? localDay(Date.now() - (days - 1) * 86400_000) : "0000",
-    rows = db.query("SELECT uid,day,model,tin,tout,tcr,tcw,cost,msgs FROM usage WHERE day>=?").all(from) as any[];
+    rows = db.query("SELECT src,uid,day,model,tin,tout,tcr,tcw,cost,msgs FROM usage WHERE day>=?").all(from) as any[];
   const add = (m: Map<string, any>, k: string, r: any, x: any = {}) => {
     let o = m.get(k);
-    if (!o) m.set(k, (o = { key: k, tokens: 0, out: 0, cached: 0, cost: 0, unpriced: 0, msgs: 0, sessions: new Set(), ...x }));
-    o.tokens += r.tin + r.tout + r.tcr + r.tcw;
+    if (!o) m.set(k, (o = { key: k, tokens: 0, out: 0, cached: 0, cost: 0, unpriced: 0, noPrice: 0, msgs: 0, sessions: new Set(), ...x }));
+    const n = r.tin + r.tout + r.tcr + r.tcw;
+    o.tokens += n;
     o.out += r.tout;
     o.cached += r.tcr;
-    if (r.cost == null) o.unpriced += r.msgs;
-    else o.cost += r.cost;
+    if (r.cost == null) {
+      o.unpriced += r.msgs;
+      o.noPrice += n; // the tokens behind it
+    } else o.cost += r.cost;
     o.msgs += r.msgs;
     o.sessions.add(r.uid);
   };
@@ -24,19 +27,22 @@ export function insights(days: number) {
     tot = new Map();
   for (const r of rows) {
     const s = rowOf(r.uid);
-    if (!s) continue;
-    add(day, r.day + "|" + s.account, r, { day: r.day, account: s.account });
-    add(acc, s.account, r);
+    // Codex leaves out of its list what is archived there. That was used all the same, and so was what the owner has deleted.
+    if (!s && !/^(codex|gone):/.test(r.src)) continue;
+    const a = s?.account ?? r.uid.slice(0, r.uid.indexOf(":"));
+    add(day, r.day + "|" + a, r, { day: r.day, account: a });
+    add(acc, a, r);
     add(mod, r.model.replace(/-\d{8}$/, ""), r);
-    add(prj, projectOf(s.cwd || "") || "unknown", r);
-    add(ses, r.uid, r, { title: s.title, account: s.account });
+    add(prj, s ? projectOf(s.cwd || "") || "unknown" : r.src.startsWith("gone:") ? "Deleted sessions" : "Other Codex sessions", r);
+    if (s) add(ses, r.uid, r, { title: s.title, account: a });
     add(tot, "all", r);
   }
-  const out = (m: Map<string, any>, n = 1000) =>
-    [...m.values()]
-      .map((o) => ({ ...o, sessions: o.sessions.size }))
-      .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens)
-      .slice(0, n);
+  /** The first n by price, and the first n by tokens: what has no price would never be among the former. */
+  const out = (m: Map<string, any>, n = 1000) => {
+    const l = [...m.values()].map((o) => ({ ...o, sessions: o.sessions.size })).sort((a, b) => b.cost - a.cost || b.tokens - a.tokens),
+      big = new Set(l.length > n ? [...l].sort((a, b) => b.tokens - a.tokens).slice(0, n) : l);
+    return l.filter((o, i) => i < n || big.has(o));
+  };
   return {
     from,
     days: out(day),

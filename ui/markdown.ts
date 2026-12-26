@@ -67,7 +67,8 @@ export function highlight(code: string, lang?: string): string {
     return esc(code);
   }
 }
-let math: string[] = [];
+let math: string[] = [],
+  /** What was written, for quoting. */ tex_: string[] = [];
 const put = (tex: string, display: boolean) => {
   let h: string;
   try {
@@ -83,6 +84,7 @@ const put = (tex: string, display: boolean) => {
   } catch {
     h = esc(tex);
   }
+  tex_.push(tex);
   math.push(h);
   return `<span data-math="${math.length - 1}"${display ? ' class="mb"' : ""}></span>`;
 };
@@ -145,6 +147,7 @@ export function markdown(src: string, live = false): string {
   const hit = cache.get(src);
   if (hit) return hit;
   math = [];
+  tex_ = [];
   let h: string;
   try {
     h = DOMPurify.sanitize(m.parse(src) as string, {
@@ -155,8 +158,12 @@ export function markdown(src: string, live = false): string {
   } catch {
     h = `<pre>${esc(src)}</pre>`;
   }
-  const parts = math;
-  h = h.replace(/<span data-math="(\d+)"([^>]*)><\/span>/g, (_, i, a) => `<span${a}>${parts[+i] ?? ""}</span>`); // KaTeX output is generated here, never taken from the text
+  const parts = math,
+    written = tex_;
+  h = h.replace(
+    /<span data-math="(\d+)"([^>]*)><\/span>/g,
+    (_, i, a) => `<span${a} data-tex="${esc(written[+i] ?? "")}">${parts[+i] ?? ""}</span>`,
+  ); // KaTeX output is generated here, never taken from the text
   if (!live) {
     cache.set(src, h);
     if (cache.size > 400) cache.delete(cache.keys().next().value!);

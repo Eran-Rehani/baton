@@ -1,32 +1,77 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { atReserve } from "../core/advice.ts";
+import { find } from "../core/prompt.ts";
 import type { Access, Img, Session } from "../core/types.ts";
 import { Btn, Menu } from "./bits.tsx";
+import { ColdHint, Way, wayOf, wayText } from "./Cost.tsx";
 import { ACCESS, EFFORT, model as nice, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { showTerminal } from "./Now.tsx";
-import { acc, act, caps, drafts, guarded, isNative, isPhone, modal, prefs, quota, rpc, toast, tr, triggers } from "./store.ts";
+import { PictureField, paint, painting } from "./Pictures.tsx";
+import { type Quote, quotes, setQuotes } from "./store.ts";
+import { begins, usePrompts } from "./Prompts.tsx";
+import {
+  acc,
+  act,
+  caps,
+  drafts,
+  go,
+  guarded,
+  handed,
+  isNative,
+  isPhone,
+  modal,
+  paints,
+  prefs,
+  prompts,
+  quota,
+  rpc,
+  sure,
+  toast,
+  trOf,
+  triggers,
+} from "./store.ts";
 
-export async function upload(files: Iterable<File>): Promise<Img[]> {
+export async function upload(files: Iterable<File>, priv = false): Promise<Img[]> {
   const out: Img[] = [];
   for (const f of files) {
-    if (!f.type.startsWith("image/")) {
-      toast("Only images can be attached; mention files with @", "warn");
-      continue;
+    try {
+      const r = await fetch("/upload", {
+          method: "POST",
+          headers: {
+            "content-type": f.type || "application/octet-stream",
+            "x-name": encodeURIComponent(f.name || "image"),
+            ...(priv ? { "x-private": "1" } : {}),
+          },
+          body: f,
+        }),
+        j = await r.json();
+      if (j.error) toast(`${f.name}: ${j.error}`, "error");
+      else out.push(j);
+    } catch {
+      toast(`${f.name} could not be attached. A folder has to be written into the message with its path`, "error");
     }
-    const r = await fetch("/upload", {
-      method: "POST",
-      headers: { "content-type": f.type, "x-name": encodeURIComponent(f.name || "image") },
-      body: f,
-    });
-    const j = await r.json();
-    if (j.error) toast(j.error, "error");
-    else out.push(j);
   }
   return out;
 }
+export const isImg = (i: Img) => /^image\/(png|jpeg|gif|webp)$/.test(i.mime);
 export const imgSrc = (i: Img) => "/file?path=" + encodeURIComponent(i.path || "");
-/** Text field shared by the session composer and the new-session sheet: grows, takes images, completes /commands and @files. */
+export const Attach = ({ add, priv }: { add: (l: Img[]) => void; priv?: boolean }) => (
+  <label class="btn quiet sm io" title="Attach files">
+    <Icon n="clip" s={14} />
+    <input
+      type="file"
+      multiple
+      hidden
+      onChange={async (e) => {
+        const i = e.target as HTMLInputElement;
+        add(await upload([...(i.files || [])], priv));
+        i.value = "";
+      }}
+    />
+  </label>
+);
+/** Text field shared by the session composer and the new-session sheet: grows, takes images, completes /commands, @files and //prompts. */
 export function Editor({
   value,
   set,
@@ -34,12 +79,15 @@ export function Editor({
   setImages,
   account,
   cwd,
+  place,
   onSend,
   placeholder,
   autoFocus,
   onKey,
   rows = 1,
   refer,
+  fill,
+  priv,
 }: {
   value: string;
   set: (v: string) => void;
@@ -47,33 +95,52 @@ export function Editor({
   setImages: (v: Img[]) => void;
   account?: string;
   cwd: string;
+  /** The machine to which that folder belongs. */ place?: string;
   onSend: (alt: boolean) => void;
   placeholder: string;
   autoFocus?: boolean;
   onKey?: (e: KeyboardEvent) => boolean | void;
   rows?: number;
   refer?: (e: HTMLTextAreaElement | null) => void;
+  /** The text is a saved prompt: its first gap is selected. */ fill?: boolean;
+  /** Ephemeral private session: uploads go to DATA/private and never DATA/attachments. */ priv?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null),
-    [hint, setHint] = useState<{ at: number; q: string; kind: "/" | "@"; list: { v: string; d?: string }[]; i: number } | null>(null),
+    hints = useRef<HTMLDivElement>(null),
+    [hint, setHint] = useState<{
+      at: number;
+      q: string;
+      kind: "/" | "@" | "//";
+      list: { v: string; d?: string; t?: string }[];
+      i: number;
+    } | null>(null),
     [over, setOver] = useState(false),
     seq = useRef(0);
   useLayoutEffect(() => {
     const e = ref.current;
     if (!e) return;
+    const top = e.scrollTop;
     e.style.height = "0";
     e.style.height = Math.min(320, e.scrollHeight) + "px";
+    if (top) e.scrollTop = top;
   }, [value]);
   useEffect(() => {
     refer?.(ref.current);
     if (autoFocus && !isPhone) ref.current?.focus({ preventScroll: true });
   }, [autoFocus]);
+  useEffect(() => void hints.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" }), [hint?.i]);
+  const saved = usePrompts(ref, value, set, fill);
   const scan = async () => {
     const e = ref.current!;
     const pre = e.value.slice(0, e.selectionStart),
       c = /^\/([\w:-]*)$/.exec(pre),
+      s = /^\/\/(.*)$/.exec(pre),
       f = /(?:^|\s)@([^\s@]*)$/.exec(pre),
       n = ++seq.current;
+    if (s) {
+      const l = find(prompts.value, s[1]).map((p) => ({ v: p.id, t: p.name, d: begins(p) }));
+      return setHint(l.length ? { at: 0, q: s[1], kind: "//", list: l, i: 0 } : null);
+    }
     if (c) {
       const q = c[1].toLowerCase(),
         l = (caps.value[account || ""]?.commands || [])
@@ -82,8 +149,8 @@ export function Editor({
           .slice(0, 8);
       return setHint(l.length ? { at: 0, q, kind: "/", list: l.map((x) => ({ v: x.name, d: x.desc })), i: 0 } : null);
     }
-    if (f && cwd) {
-      const l: string[] = await rpc("files", { cwd, q: f[1] }).catch(() => []);
+    if (f && cwd && !priv) {
+      const l: string[] = await rpc("files", { cwd, q: f[1], place }).catch(() => []);
       if (n === seq.current)
         setHint(l.length ? { at: pre.length - f[1].length - 1, q: f[1], kind: "@", list: l.map((v) => ({ v })), i: 0 } : null);
       return;
@@ -95,6 +162,10 @@ export function Editor({
       h = hint!,
       end = e.selectionStart,
       t = value.slice(0, h.at) + h.kind + v + " " + value.slice(end);
+    if (h.kind === "//") {
+      setHint(null);
+      return saved.put(prompts.value.find((p) => p.id === v)?.text ?? "", h.at, end);
+    }
     set(t);
     setHint(null);
     requestAnimationFrame(() => {
@@ -121,14 +192,14 @@ export function Editor({
         return setHint(null);
       }
     }
-    if (onKey?.(e)) return;
+    if (saved.key(e) || onKey?.(e)) return;
     if (e.key === "Enter" && !e.shiftKey && !isPhone) {
       e.preventDefault();
       onSend(e.altKey);
     }
   };
   const add = async (f: File[]) => {
-    const r = await upload(f);
+    const r = await upload(f, priv);
     if (r.length) setImages([...images, ...r]);
   };
   return (
@@ -148,8 +219,15 @@ export function Editor({
       {images.length > 0 && (
         <div class="imgs">
           {images.map((i) => (
-            <span>
-              <img src={imgSrc(i)} alt={i.name} />
+            <span class={isImg(i) ? "" : "fchip"} title={i.name}>
+              {isImg(i) ? (
+                <img src={imgSrc(i)} alt={i.name} />
+              ) : (
+                <>
+                  <Icon n="read" s={15} />
+                  <b dir="auto">{i.name}</b>
+                </>
+              )}
               <button type="button" title="Remove" onClick={() => setImages(images.filter((x) => x !== i))}>
                 <Icon n="x" s={11} />
               </button>
@@ -169,7 +247,7 @@ export function Editor({
           scan();
         }}
         onKeyDown={key}
-        onBlur={() => setTimeout(() => setHint(null), 150)}
+        onBlur={() => setTimeout(() => document.activeElement !== ref.current && setHint(null), 150)}
         onPaste={(e) => {
           const f = [...(e.clipboardData?.files || [])];
           if (f.length) {
@@ -178,8 +256,9 @@ export function Editor({
           }
         }}
       />
+      {saved.tools}
       {hint && (
-        <div class="hints" role="listbox">
+        <div class="hints" role="listbox" ref={hints}>
           {hint.list.map((x, n) => (
             <button
               type="button"
@@ -191,11 +270,8 @@ export function Editor({
                 pick(x.v);
               }}
             >
-              <b>
-                {hint.kind}
-                {x.v}
-              </b>
-              {x.d && <span>{x.d}</span>}
+              <b dir="auto">{x.t ?? hint.kind + x.v}</b>
+              {x.d && <span dir="auto">{x.d}</span>}
             </button>
           ))}
         </div>
@@ -208,11 +284,18 @@ export const readsNote = (id: string) => {
   const a = acc(id);
   return a?.provider === "claude"
     ? "Commands run in a sandbox that cannot write here"
-    : a?.provider === "codex"
-      ? "Codex's read-only sandbox"
-      : a?.history === "opencode-db"
-        ? "OpenCode's plan agent"
-        : "Has no read-only mode, so it asks before every change";
+    : a?.provider === "local"
+      ? "Commands run in a sandbox that cannot write"
+      : a?.provider === "codex"
+        ? "Codex's read-only sandbox"
+        : a?.history === "opencode-db"
+          ? "OpenCode's plan agent"
+          : "Has no read-only mode, so it asks before every change";
+};
+/** The entry of an account's list that a model's id or name stands for. */
+export const modelIn = (account: string, model: string) => {
+  const l = caps.value[account]?.models;
+  return l?.find((m) => m.id === model) || l?.find((m) => nice(m.name) === nice(model) || nice(m.id) === nice(model));
 };
 export function ModelPick({
   account,
@@ -222,6 +305,7 @@ export function ModelPick({
   set,
   up = true,
   reads,
+  priv,
 }: {
   account: string;
   model: string;
@@ -230,10 +314,11 @@ export function ModelPick({
   set: (p: { model?: string; effort?: string; access?: Access }) => void;
   up?: boolean;
   reads?: boolean;
+  priv?: boolean;
 }) {
   const c = caps.value[account],
     a = acc(account),
-    cur = c?.models.find((m) => m.id === model) || c?.models.find((m) => nice(m.name) === nice(model) || nice(m.id) === nice(model)),
+    cur = modelIn(account, model),
     ef = cur?.efforts || [],
     show = (c?.models || []).filter((m) => !m.metered || prefs.value?.allowMetered || m.id === model),
     groups = [...new Set(show.map((m) => m.group || ""))],
@@ -256,7 +341,7 @@ export function ModelPick({
               .filter((m) => (m.group || "") === g)
               .map((m) => ({
                 label: m.name,
-                sub: m.metered ? "Bills per token" : groups.length > 1 ? undefined : m.desc,
+                sub: m.metered ? "Bills per token" : groups.length > 1 && a?.provider !== "local" ? undefined : m.desc,
                 on: m === cur,
                 run: () => set({ model: m.id }),
               })),
@@ -278,7 +363,12 @@ export function ModelPick({
           items={() => ef.map((e) => ({ label: EFFORT[e] || e, on: e === effort, run: () => set({ effort: e }) }))}
         />
       )}
-      {reads ? (
+      {priv ? (
+        <span class="chip" title="Private session: asks before writing, confined to one temporary folder">
+          <Icon n="lock" s={12} />
+          Ask
+        </span>
+      ) : reads ? (
         <span class="chip" title={readsNote(account)}>
           <Icon n="eye" s={13} />
           {acc(account)?.provider === "acp" && acc(account)?.history === "acp" ? "Asks first" : "Read only"}
@@ -301,14 +391,12 @@ export function ModelPick({
               danger: k === "full",
               run: () =>
                 k === "full"
-                  ? (modal.value = {
-                      m: "confirm",
-                      title: "Give full access?",
-                      text: `${a?.label} will run any command and change any file without asking.`,
-                      ok: "Give access",
-                      danger: true,
-                      run: () => set({ access: k }),
-                    })
+                  ? sure(
+                      "Give full access?",
+                      `${a?.label} will run any command and change any file without asking.`,
+                      "Give access",
+                      true,
+                    ).then((yes) => yes && set({ access: k }))
                   : set({ access: k }),
             }))
           }
@@ -317,7 +405,20 @@ export function ModelPick({
     </>
   );
 }
-export function Composer({ s }: { s: Session }) {
+/** As it goes to the agent: every line marked, as in a mail. */
+const asQuote = (q: Quote) =>
+  [...(q.from ? [`From “${q.from}”:`, ""] : []), ...q.text.split("\n")].map((l) => (l ? `> ${l}` : ">")).join("\n");
+/** Opens the field for pictures in place of the message field. */
+const Picture = ({ uid, sm = true }: { uid: string; sm?: boolean }) =>
+  paints.value && (!isPhone || prefs.value?.pictures.phone) ? (
+    <Btn sm={sm} kind="quiet" icon="picture" title={`Make a picture on your PC${isPhone ? "" : " (⌘P)"}`} onClick={() => paint(uid)} />
+  ) : null;
+/** What is written here goes to the agent, or to the picture models of the PC when the owner has switched to that. */
+export function Composer(p: { s: Session; quiet?: boolean }) {
+  return painting.value.has(p.s.uid) ? <PictureField {...p} /> : <Messages {...p} />;
+}
+/** "quiet": it stands next to the session in use and does not take the keyboard. */
+function Messages({ s, quiet }: { s: Session; quiet?: boolean }) {
   const d0 = drafts.get(s.uid),
     [text, setText] = useState(d0?.text || ""),
     [images, setImages] = useState<Img[]>(d0?.images || []),
@@ -325,19 +426,31 @@ export function Composer({ s }: { s: Session }) {
     busy = s.status === "working" || s.status === "waiting" || s.status === "starting",
     ext = s.owner === "external",
     q = quota(s.account),
-    [sending, setSending] = useState(false);
+    [sending, setSending] = useState(false),
+    [opts, setOpts] = useState(false);
   // The composer is made anew for every session (its key), so what was typed there before is already in the state above.
   useEffect(() => {
     if (text || images.length) drafts.set(s.uid, { text, images });
     else drafts.delete(s.uid);
   }, [text, images]);
+  const given = handed.value?.uid === s.uid ? handed.value : null;
+  useLayoutEffect(() => {
+    if (!given) return;
+    handed.value = null;
+    setImages((l) => [...l, ...given.images]);
+  }, [given]);
+  const said = quotes.value.get(s.uid) || [];
   const send = async (alt: boolean) => {
-    const t = text.trim();
+    const t = [...said.map(asQuote), text.trim()].filter(Boolean).join("\n\n"),
+      had = said,
+      own = text.trim();
     if ((!t && !images.length) || sending) return;
     setSending(true);
     const im = images;
     setText("");
     setImages([]);
+    setOpts(false);
+    setQuotes(s.uid, []);
     drafts.delete(s.uid);
     let sent: unknown;
     try {
@@ -350,12 +463,30 @@ export function Composer({ s }: { s: Session }) {
     // Refused, cancelled or failed: the words come back, also when another session is open by now, and before anything typed since.
     if (sent === undefined) {
       const later = drafts.get(s.uid);
-      const back = { text: later?.text ? `${t}\n${later.text}` : t, images: [...im, ...(later?.images || [])] };
+      setQuotes(s.uid, [...had, ...(quotes.value.get(s.uid) || [])]);
+      const back = { text: later?.text ? `${own}\n${later.text}` : own, images: [...im, ...(later?.images || [])] };
       drafts.set(s.uid, back);
       setText(back.text);
       setImages(back.images);
     }
     setSending(false);
+  };
+  /** The same words, but in a new session that starts from a hand-over. */
+  const anew = async () => {
+    const t = [...said.map(asQuote), text.trim()].filter(Boolean).join("\n\n");
+    setSending(true);
+    const n = await act(
+      guarded((confirm) =>
+        rpc("carryOn", { uid: s.uid, text: t || "Continue where you stopped.", images: images.length ? images : undefined, confirm }),
+      ),
+    );
+    setSending(false);
+    if (!n) return;
+    setText("");
+    setImages([]);
+    setQuotes(s.uid, []);
+    drafts.delete(s.uid);
+    go({ v: "session", uid: n });
   };
   const set = (p: any) => act(guarded((confirm) => rpc("configure", { uid: s.uid, set: { ...p, confirm } })));
   if (ext)
@@ -396,6 +527,7 @@ export function Composer({ s }: { s: Session }) {
             >
               Take over
             </Btn>
+            <Picture uid={s.uid} sm={false} />
           </div>
         </div>
       </div>
@@ -408,25 +540,36 @@ export function Composer({ s }: { s: Session }) {
     again = triggers.value.find(
       (t) => t.goOn && (t.state === "armed" || t.state === "missed") && t.do.type === "send" && t.do.uid === s.uid,
     );
-  const lastItem = tr.value?.uid === s.uid ? tr.value.items.at(-1) : undefined,
+  const lastItem = trOf(s.uid)?.items.at(-1),
     signedOut =
-      lastItem?.k === "note" &&
-      lastItem.level === "error" &&
-      /not logged in|\/login|log ?in again|authenticat|unauthorized|codex login/i.test(lastItem.text + (lastItem.body || ""));
+      !!a.signedOut ||
+      (lastItem?.k === "note" &&
+        lastItem.level === "error" &&
+        a.provider !== "local" &&
+        /not logged in|\/login|log ?in again|authenticat|unauthorized|codex login/i.test(lastItem.text + (lastItem.body || "")));
   return (
     <div class="comp-w">
+      {s.next && !busy && (
+        <div class="limit">
+          <Icon n="fwd" s={16} />
+          <span>This work went on in a new session</span>
+          <Btn sm onClick={() => go({ v: "session", uid: s.next! })}>
+            Open it
+          </Btn>
+        </div>
+      )}
       {signedOut && (
         <div class="limit">
           <Icon n="warn" s={16} />
           <span>{a.label} is signed out</span>
           {!isPhone && (
-            <Btn sm icon="term" title="Opens Terminal" onClick={() => act(rpc("terminal", { account: a.id, cwd: s.cwd }))}>
+            <Btn sm icon="term" title="Opens Terminal" onClick={() => act(rpc("signIn", { id: a.id, cwd: s.cwd }))}>
               Sign in
             </Btn>
           )}
         </div>
       )}
-      {keeps && !limited && !busy && (
+      {keeps && !limited && !busy && !s.private && (
         <div class="limit">
           <Icon n="capacity" s={16} />
           <span>
@@ -441,7 +584,11 @@ export function Composer({ s }: { s: Session }) {
       {again && !busy && (
         <div class="limit">
           <Icon n={again.state === "missed" ? "capacity" : "clock"} s={16} />
-          <span>{again.state === "missed" ? "The limit has reset" : `Limit reached, goes on by itself ${when(again.dueAt!)}`}</span>
+          <span>
+            {again.state === "missed" ? "The limit has reset" : `Limit reached, goes on by itself ${when(again.dueAt!)}`}
+            {again.state === "armed" && wayText(s, wayOf(s, again.dueAt, again.way))}
+          </span>
+          {again.state === "armed" && <Way s={s} t={again} />}
           <Btn sm icon="handoff" title="Continue with another agent" onClick={() => (modal.value = { m: "handoff", uid: s.uid })}>
             Hand off
           </Btn>
@@ -456,7 +603,7 @@ export function Composer({ s }: { s: Session }) {
           )}
         </div>
       )}
-      {limited && b && !again && (
+      {limited && b && !again && !s.private && (
         <div class="limit">
           <Icon n="capacity" s={16} />
           <span>
@@ -473,6 +620,7 @@ export function Composer({ s }: { s: Session }) {
           )}
         </div>
       )}
+      {!busy && !again && !limited && !s.private && <ColdHint s={s} anew={anew} />}
       {s.queue.length > 0 && (
         <div class="queue">
           {s.queue.map((x) => (
@@ -493,7 +641,29 @@ export function Composer({ s }: { s: Session }) {
           ))}
         </div>
       )}
-      <div class="comp">
+      <div class={`comp ${opts ? "comp-open" : ""}`}>
+        {said.length > 0 && (
+          <div class="quoted">
+            {said.map((x) => (
+              <blockquote key={x.id} title={x.text}>
+                {x.from && <small>From “{x.from}”</small>}
+                <span dir="auto">{x.text}</span>
+                <button
+                  type="button"
+                  title="Remove"
+                  onClick={() =>
+                    setQuotes(
+                      s.uid,
+                      said.filter((y) => y !== x),
+                    )
+                  }
+                >
+                  <Icon n="x" s={11} />
+                </button>
+              </blockquote>
+            ))}
+          </div>
+        )}
         <Editor
           value={text}
           set={setText}
@@ -501,8 +671,10 @@ export function Composer({ s }: { s: Session }) {
           setImages={setImages}
           account={s.account}
           cwd={s.cwd}
+          place={s.place}
+          priv={s.private}
           onSend={send}
-          autoFocus={!busy}
+          autoFocus={!busy && !quiet}
           placeholder={busy ? (a.provider === "acp" ? "Next message" : "Steer") : "Message"}
           onKey={(e) => {
             if (e.key === "Escape" && busy) {
@@ -513,29 +685,38 @@ export function Composer({ s }: { s: Session }) {
           }}
         />
         <div class="comp-f">
-          <ModelPick account={s.account} model={s.model} effort={s.effort} access={s.access} reads={s.readOnly} set={set} />
-          <span class="sp" />
-          <Btn sm kind="quiet" icon="clock" title="Send later" onClick={() => (modal.value = { m: "schedule", uid: s.uid, text })} />
-          <label class="btn quiet sm io" title="Attach images">
-            <Icon n="clip" s={14} />
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={async (e) => {
-                const i = e.target as HTMLInputElement;
-                setImages([...images, ...(await upload([...(i.files || [])]))]);
-                i.value = "";
-              }}
+          <div class="comp-c">
+            <ModelPick
+              account={s.account}
+              model={s.model}
+              effort={s.effort}
+              access={s.access}
+              reads={s.readOnly}
+              priv={s.private}
+              set={set}
             />
-          </label>
+          </div>
+          <span class="sp" />
+          {isPhone && (
+            <Btn
+              sm
+              kind={`quiet comp-tog ${opts ? "on" : ""}`}
+              icon="filter"
+              title={opts ? "Hide model and permissions" : "Model and permissions"}
+              onClick={() => setOpts((v) => !v)}
+            />
+          )}
+          {!s.private && (
+            <Btn sm kind="quiet" icon="clock" title="Send later" onClick={() => (modal.value = { m: "schedule", uid: s.uid, text })} />
+          )}
+          <Picture uid={s.uid} />
+          <Attach add={(l) => setImages([...images, ...l])} priv={s.private} />
           {busy && <Btn sm kind="stop" icon="stop" title="Stop (Esc)" onClick={() => act(rpc("interrupt", { uid: s.uid }))} />}
           <button
             type="button"
             class="go"
             title={busy ? "Send now (⏎) or after this turn (⌥⏎)" : "Send (⏎)"}
-            disabled={!text.trim() && !images.length}
+            disabled={!text.trim() && !images.length && !said.length}
             onClick={(e) => send(e.altKey)}
           >
             <Icon n="send" s={16} />

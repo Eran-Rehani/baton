@@ -1,23 +1,46 @@
 import { render } from "preact";
 import { effect } from "@preact/signals";
 import { ConnectionView, Connections } from "./Connections.tsx";
+import { IdeaView, Ideas, wantIdeas } from "./Ideas.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { Now } from "./Now.tsx";
+import { finding } from "./Find.tsx";
 import { SessionView } from "./Session.tsx";
 import { MachineView, Systems } from "./Machines.tsx";
 import { Capacity, EnsembleView, Insights, Relay, Settings } from "./Pages.tsx";
 import { Modals } from "./Dialogs.tsx";
 import { Palette } from "./Palette.tsx";
+import { QuoteButton, take } from "./Quote.tsx";
 import { Icon, Mark } from "./icons.tsx";
+import { shut } from "./list.ts";
 import { PhoneFrame, Sessions, ThisPhone, startPhone } from "./Phone.tsx";
-import { commands, connect, isNative, isPhone, modal, native, online, palette, prefs, ready, rpc, sideW, toasts, view } from "./store.ts";
+import {
+  active,
+  commands,
+  connect,
+  isNative,
+  isPhone,
+  modal,
+  native,
+  online,
+  palette,
+  prefs,
+  ready,
+  rpc,
+  sideW,
+  split,
+  toasts,
+  view,
+  panelW,
+  termAt,
+} from "./store.ts";
 const Body = () => {
   const v = view.value;
   switch (v.v) {
     case "now":
       return <Now />;
     case "session":
-      return <SessionView key={v.uid} uid={v.uid} />;
+      return <SessionView uid={v.uid} second={v.beside} />;
     case "capacity":
       return <Capacity />;
     case "relay":
@@ -32,6 +55,10 @@ const Body = () => {
       return <Connections />;
     case "connection":
       return <ConnectionView key={v.id} id={v.id} />;
+    case "ideas":
+      return <Ideas />;
+    case "idea":
+      return <IdeaView key={v.id} id={v.id} chat={v.chat} />;
     case "insights":
       return <Insights />;
     case "sessions":
@@ -43,6 +70,7 @@ const Body = () => {
 const Over = () => (
   <>
     <Modals />
+    <QuoteButton />
     {palette.value && <Palette />}
     {ready.value && !online.value && (
       <div class="lostbar">
@@ -113,6 +141,11 @@ function App() {
     </div>
   );
 }
+commands.quote = () => take();
+commands.find = () => {
+  if (!active.value) return void (palette.value = true);
+  finding.value = finding.value === active.value ? null : active.value;
+};
 document.documentElement.classList.toggle("native", isNative);
 effect(() => {
   const p = prefs.value;
@@ -143,12 +176,29 @@ document.addEventListener("keydown", (e) => {
       4: "insights",
       5: "systems",
       6: "connections",
+      7: "ideas",
       "[": "back",
       "]": "forward",
+      "\\": "split",
+      f: "find",
+      p: "picture",
+      "'": "quote",
     };
   if (e.shiftKey && k === "a") {
     e.preventDefault();
     return commands.attention();
+  }
+  if (e.shiftKey && k === "n") {
+    e.preventDefault();
+    return commands.newPrivate();
+  }
+  if (e.shiftKey && k === "l") {
+    e.preventDefault();
+    return commands.sleep();
+  }
+  if (e.shiftKey && k === "s") {
+    e.preventDefault();
+    return commands.suggest();
   }
   if (m[k] && !e.shiftKey && !e.altKey) {
     e.preventDefault();
@@ -171,9 +221,14 @@ render(<App />, document.getElementById("app")!);
 if (isPhone) startPhone();
 else {
   connect();
+  setTimeout(wantIdeas, 1500); // the number at the icon, and where a project came from
   rpc("ui")
     .then((u) => {
       if (u?.sideW) sideW.value = u.sideW;
+      if (u?.split) split.value = u.split;
+      if (u?.panelW) panelW.value = { ...panelW.value, ...u.panelW };
+      if (u?.termAt) termAt.value = u.termAt;
+      if (u?.shut) shut.value = new Set(u.shut);
     })
     .catch(() => {});
 }

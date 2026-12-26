@@ -13,6 +13,7 @@ export interface Place {
   /** Linux systems inside Windows that may be opened in a terminal. */ wsl?: string[];
   /** How to show the screen. */ screen?: { kind: "moonlight" | "rdp" | "vnc"; app?: string };
   /** Where browsing starts. */ home?: string;
+  /** The folder with the scripts that start ComfyUI and the text models there (pictures/card.ts). */ ai?: string;
   builtin?: boolean;
 }
 export interface Job {
@@ -52,7 +53,15 @@ export interface Machine {
     gpu?: string;
   }[];
   tmux?: { name: string; attached: boolean }[];
-  can: { shells: { id: string; label: string }[]; screen?: boolean; files: boolean; cancel?: boolean; login?: boolean; builtin?: boolean };
+  can: {
+    shells: { id: string; label: string }[];
+    screen?: boolean;
+    files: boolean;
+    cancel?: boolean;
+    login?: boolean;
+    builtin?: boolean;
+    /** Claude Code can work here. */ agents?: boolean;
+  };
 }
 export interface Entry {
   name: string;

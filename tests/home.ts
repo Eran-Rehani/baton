@@ -307,7 +307,7 @@ export function makeHome(home: string, bun: string, opts: { fakeClaude?: boolean
     `${iso(now - 700e3)} master=up jobs=[1:scan_a_x4:RUNNING:14:04 2:scan_b_x4:PENDING:0:00 ]\n`,
   );
   w(
-    "workspace/simulations/coordination/ACTIVE.md",
+    "workspace/simulations/research/coordination/ACTIVE.md",
     `# lease\nholder: claude-opus-5.6\naccount: claude-1\nstatus: active\nsince: 2026-12-23 13:53 IST\n`,
   );
   const data = join(home, "Library/Application Support/Baton");

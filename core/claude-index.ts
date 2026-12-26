@@ -7,7 +7,7 @@ import { ClaudeParser, cleanPrompt } from "./claude-parse.ts";
 import { db, fts } from "./db.ts";
 import { Transcript } from "./transcript.ts";
 import type { Account, Item } from "./types.ts";
-import { clip, expand, oneLine, log, readJson, shared, sleep } from "./util.ts";
+import { PRIVATE, clip, expand, oneLine, log, readJson, shared, sleep } from "./util.ts";
 
 const SKIP = new Set([
   "api-request",
@@ -86,6 +86,13 @@ export function loadPrices() {
   if (Date.now() - pricesAt < 600_000 && pricesAt) return;
   pricesAt = Date.now();
   const p: Record<string, any> = {
+    "claude-opus-5-6": {
+      inputTokens: 4,
+      outputTokens: 20,
+      promptCacheWriteTokens: 5,
+      promptCacheWrite1hTokens: 8,
+      promptCacheReadTokens: 0.2,
+    },
     "claude-opus-5-5": {
       inputTokens: 4,
       outputTokens: 20,
@@ -111,7 +118,7 @@ export function priceOf(model: string): any | null {
   // Same model with or without a date. A shorter name is another model: "opus-5" must not get the price of "opus-5-5".
   return prices[b] || prices[c] || Object.entries(prices).find(([k]) => k.replace(/-\d{8}$/, "") === c)?.[1] || null;
 }
-function costOf(u: any, model: string): number | null {
+export function costOf(u: any, model: string): number | null {
   let p = priceOf(model);
   if (!p) return null;
   if (u.speed === "fast" && p.fast) p = { ...p, ...p.fast };
@@ -131,6 +138,11 @@ function costOf(u: any, model: string): number | null {
     (u.server_tool_use?.web_search_requests || 0) * (p.webSearchRequests || 0)
   );
 }
+/** How long the cache lives that this step has written, in milliseconds; nothing when it wrote none. */
+export const lifeOf = (u: any): number | undefined =>
+  u?.cache_creation?.ephemeral_1h_input_tokens ? 3600_000 : u?.cache_creation?.ephemeral_5m_input_tokens ? 300_000 : undefined;
+/** What a conversation holds after it was summarized: the summary, and the instructions and tools that come with every step. */
+export const afterSummary = (m: any) => Math.round((m?.postTokens ?? m?.post_tokens ?? 10_000) + 25_000);
 export function contextMax(model: string) {
   return /(opus|sonnet|fable|haiku)-5|opus-4-[678]|sonnet-4-6|\[1m\]/.test(model) ? 1_000_000 : 200_000;
 }
@@ -157,6 +169,8 @@ interface St {
   cwd?: string;
   br?: string;
   /** Timers the agent has set for itself. */ tm?: Timer[];
+  /** Its last step, and how long the cache lives that it has written. */ ca?: number;
+  tt?: number;
   /** Recent message ids → contribution, because one message spans several records. */ r: [
     string,
     string,
@@ -166,6 +180,7 @@ interface St {
     number,
     number,
     number | null,
+    slot?: number,
   ][];
 }
 const fresh = (): St => ({ tr: 0, n: 0, tl: 0, cx: 0, r: [] });
@@ -193,7 +208,9 @@ export function listFiles(a: Account): FileRef[] {
   } catch {
     return out;
   }
+  const privSlug = PRIVATE.replace(/[^a-zA-Z0-9]/g, "-");
   for (const d of slugs) {
+    if (d === privSlug || d.startsWith(privSlug + "-")) continue;
     let names: string[];
     try {
       names = readdirSync(join(root, d));
@@ -221,6 +238,8 @@ export function stale(files: FileRef[]): FileRef[] {
 }
 /** Index new records of one file. Returns the session uid when something changed. */
 const inWork = new Map<string, Promise<string | null>>();
+/** A pass that is reading one of these files already ends before this does. */
+export const readOut = (paths: string[]) => Promise.allSettled(paths.map((p) => inWork.get(p)));
 /** One pass per file at a time: two passes from the same offset would count everything twice. */
 export function indexFile(f: FileRef): Promise<string | null> {
   const before = inWork.get(f.path) || Promise.resolve(null);
@@ -241,11 +260,14 @@ async function indexOne(f: FileRef): Promise<string | null> {
     from = 0;
     st = fresh();
     db.query("DELETE FROM usage WHERE src=?").run(f.path);
+    db.query("DELETE FROM spend WHERE src=?").run(f.path);
     db.query("DELETE FROM seen WHERE src=?").run(f.path);
     if (!f.sub) fts.clear(f.uid);
   }
   const counted = new Set<string>();
-  const delta = new Map<string, number[]>(),
+  const slots = new Map<number, number>(),
+    pay = (slot: number, cost: number) => slots.set(slot, (slots.get(slot) || 0) + cost),
+    delta = new Map<string, number[]>(),
     texts: [string, string, number, string][] = [];
   const bump = (day: string, model: string, v: (number | null)[], sign: number, msg: number) => {
     const k = day + "\n" + model,
@@ -301,6 +323,7 @@ async function indexOne(f: FileRef): Promise<string | null> {
         }
       }
     }
+    if (r.type === "system" && r.subtype === "compact_boundary" && !f.sub && !r.isSidechain) st.cx = afterSummary(r.compactMetadata);
     if (r.type !== "assistant" || !r.message) return;
     const m = r.message,
       u = m.usage,
@@ -327,19 +350,26 @@ async function indexOne(f: FileRef): Promise<string | null> {
       u.cache_creation_input_tokens || 0,
       costOf(u, m.model),
     ];
-    if (main) st.cx = v[0] + v[1] + v[2] + v[3];
+    if (main) {
+      st.cx = v[0] + v[1] + v[2] + v[3];
+      st.ca = at;
+      st.tt = lifeOf(u) || st.tt;
+    }
     const day = localDay(at),
       i = st.r.findIndex((x) => x[0] === m.id);
     if (i >= 0) {
       const o = st.r[i];
       bump(o[1], o[2], [o[3], o[4], o[5], o[6], o[7]], -1, -1);
+      pay(o[8] || 0, -(o[7] || 0));
       st.r.splice(i, 1);
     } else if (m.id) {
       if (counted.has(m.id) || db.query("SELECT 1 FROM seen WHERE mid=?").get(m.id)) return; // a copy: counted where it was written
       counted.add(m.id);
     }
     bump(day, m.model, v, 1, 1);
-    st.r.push([m.id, day, m.model, ...v]);
+    const slot = Math.floor(at / 300_000);
+    pay(slot, v[4] || 0);
+    st.r.push([m.id, day, m.model, ...v, slot]);
     if (st.r.length > 24) st.r.shift();
   });
   db.transaction(() => {
@@ -351,14 +381,22 @@ async function indexOne(f: FileRef): Promise<string | null> {
       const [day, model] = k.split("\n");
       q.run(f.path, f.uid, day, model, d[0], d[1], d[2], d[3], d[6] ? null : d[4], d[5]);
     }
+    for (const [slot, cost] of slots)
+      if (cost)
+        db.query("INSERT INTO spend VALUES(?,?,?,?) ON CONFLICT(src,slot) DO UPDATE SET cost=cost+excluded.cost").run(
+          f.path,
+          f.account.id,
+          slot,
+          cost,
+        );
     for (const [id, role, at, text] of texts) fts.add(f.uid, id, role, at, text);
     db.query(
       "INSERT INTO files VALUES(?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,offset=excluded.offset,state=excluded.state",
     ).run(f.path, f.uid, f.sub ? 1 : 0, f.size, f.mtime, end, JSON.stringify(st));
     if (!f.sub) {
       db.query(
-        `INSERT INTO sessions(uid,account,id,cwd,title,titleRank,preview,firstPrompt,model,effort,access,created,updated,turns,tools,ctxUsed,ctxMax,origin,path,branch,timers) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(uid) DO UPDATE SET cwd=excluded.cwd,title=excluded.title,titleRank=excluded.titleRank,preview=excluded.preview,firstPrompt=excluded.firstPrompt,model=excluded.model,effort=excluded.effort,access=excluded.access,created=excluded.created,updated=excluded.updated,turns=excluded.turns,tools=excluded.tools,ctxUsed=excluded.ctxUsed,ctxMax=excluded.ctxMax,origin=excluded.origin,path=excluded.path,branch=excluded.branch,timers=excluded.timers`,
+        `INSERT INTO sessions(uid,account,id,cwd,title,titleRank,preview,firstPrompt,model,effort,access,created,updated,turns,tools,ctxUsed,ctxMax,origin,path,branch,timers,cachedAt,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(uid) DO UPDATE SET cwd=excluded.cwd,title=excluded.title,titleRank=excluded.titleRank,preview=excluded.preview,firstPrompt=excluded.firstPrompt,model=excluded.model,effort=excluded.effort,access=excluded.access,created=excluded.created,updated=excluded.updated,turns=excluded.turns,tools=excluded.tools,ctxUsed=excluded.ctxUsed,ctxMax=excluded.ctxMax,origin=excluded.origin,path=excluded.path,branch=excluded.branch,timers=excluded.timers,cachedAt=excluded.cachedAt,ttl=excluded.ttl`,
       ).run(
         f.uid,
         f.account.id,
@@ -381,6 +419,8 @@ async function indexOne(f: FileRef): Promise<string | null> {
         f.path,
         st.br || "",
         st.tm?.length ? JSON.stringify(st.tm) : null,
+        st.ca || null,
+        st.tt || null,
       );
     }
     const s = db
@@ -397,6 +437,24 @@ async function indexOne(f: FileRef): Promise<string | null> {
   })();
   return f.uid;
 }
+/** What a session has used stays used when the owner deletes it. Its rows get a name that no file has, so that no scan takes them away. */
+export function keepUse(uid: string) {
+  const l = db
+    .query("SELECT path src FROM files WHERE uid=?1 UNION SELECT src FROM usage WHERE uid=?1 AND src NOT LIKE 'gone:%'")
+    .all(uid) as { src: string }[];
+  db.transaction(() => {
+    for (const { src } of l)
+      for (const t of ["usage", "seen", "spend"]) db.query(`UPDATE OR REPLACE ${t} SET src='gone:'||src WHERE src=?`).run(src);
+    db.query("DELETE FROM files WHERE uid=?").run(uid);
+  })();
+}
+/** It is back, and its files are read anew: nothing may count twice. */
+export function forgetUse(uid: string) {
+  const l = db.query("SELECT DISTINCT src FROM usage WHERE uid=? AND src LIKE 'gone:%'").all(uid) as { src: string }[];
+  db.transaction(() => {
+    for (const { src } of l) for (const t of ["usage", "seen", "spend"]) db.query(`DELETE FROM ${t} WHERE src=?`).run(src);
+  })();
+}
 /** Sessions whose transcript was deleted by its owner disappear from the index too. */
 export function pruneMissing(files: FileRef[], ids: string[]) {
   const have = new Set(files.map((f) => f.path)),
@@ -405,6 +463,7 @@ export function pruneMissing(files: FileRef[], ids: string[]) {
     if (have.has(r.path) || !ids.some((i) => r.uid.startsWith(i + ":")) || existsSync(r.path)) continue;
     db.query("DELETE FROM files WHERE path=?").run(r.path);
     db.query("DELETE FROM usage WHERE src=?").run(r.path);
+    db.query("DELETE FROM spend WHERE src=?").run(r.path);
     db.query("DELETE FROM seen WHERE src=?").run(r.path);
     if (!r.sub) {
       db.query("DELETE FROM sessions WHERE uid=?").run(r.uid);
@@ -443,7 +502,7 @@ export class ClaudeTranscript extends Transcript {
         this.offset = await readRecords(this.path, 0, (r) => t.upsert(p.push(r)));
         this.parser = p;
         const had = this.items.map((x) => x.id),
-          all = [...t.items, ...this.items.filter((x) => !t.get(x.id))];
+          all = [...t.items, ...this.own().filter((x) => !t.get(x.id))];
         this.replace(all);
         if (had.some((id, i) => all[i]?.id !== id)) this.moved = true;
         return this.items;

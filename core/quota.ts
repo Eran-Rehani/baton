@@ -43,15 +43,19 @@ const x = (id: string) => {
   return e;
 };
 
+/** Clocks differ a little. Anything further ahead is no reading: it would be the newest one until its date comes, and hide all others. */
+const AHEAD = 5 * 60_000;
 function put(acc: string, win: string, r: R): boolean {
+  if (!Number.isFinite(r.at) || r.at > now() + AHEAD) return false;
   let m = data.get(acc);
   if (!m) data.set(acc, (m = new Map()));
   const o = m.get(win);
-  if (o && o.at >= r.at) return false;
+  // Two readings can arrive in the same millisecond, and then the later one counts: it may be the one that says "used up".
+  if (o && (o.at > r.at || (o.at === r.at && o.used === r.used && o.resetsAt === r.resetsAt))) return false;
   // Rounded readings that are only a little older never overwrite a fresher precise one with the same meaning.
   m.set(win, r);
   if (!o || Math.abs(o.used - r.used) >= 0.5 || o.resetsAt !== r.resetsAt || r.at - o.at > 3600_000)
-    db.query("INSERT OR IGNORE INTO quota_samples VALUES(?,?,?,?,?)").run(acc, win, r.at, r.used, r.resetsAt);
+    db.query("INSERT OR REPLACE INTO quota_samples VALUES(?,?,?,?,?)").run(acc, win, r.at, r.used, r.resetsAt);
   return true;
 }
 const byKey = (k: string) => accounts.find((a) => a.quotaKey === k);
@@ -164,7 +168,7 @@ function importHistory(acc: string, path: string) {
               try {
                 const j = JSON.parse(l),
                   at = t(j.t)!;
-                if (first || at > last - 3600_000)
+                if ((first || at > last - 3600_000) && at < now() + AHEAD)
                   for (const w of j.windows || [])
                     if (W[w.id])
                       db.query("INSERT OR IGNORE INTO quota_samples VALUES(?,?,?,?,?)").run(acc, w.id, at, w.used_pct, t(w.resets_at));
@@ -247,7 +251,9 @@ export function quotas(): Quota[] {
           ? undefined
           : a.history === "opencode-db"
             ? "Uses the subscriptions and API keys configured in OpenCode"
-            : "No reading yet",
+            : a.provider === "local"
+              ? "Runs on your own machines, without a limit"
+              : "No reading yet",
       };
     });
 }
@@ -334,6 +340,7 @@ export const rank = (cwd: string): Ranked[] =>
         account: a.id,
         verdict: folderVerdict(a, cwd),
         ...outlook(q, prefs.defaults[a.id]?.model || usual(a.id), prefs.reserve[a.id]),
+        ...(a.signedOut ? { state: "out" as const } : {}),
       };
     })
     .sort(byExpiry);
@@ -342,7 +349,7 @@ export function beginQuota() {
   db.run(
     "CREATE TABLE IF NOT EXISTS quota_samples(account TEXT,window TEXT,at INTEGER,used REAL,resetsAt INTEGER,PRIMARY KEY(account,window,at)) WITHOUT ROWID",
   );
-  db.query("DELETE FROM quota_samples WHERE at<?").run(now() - 60 * 86400_000);
+  db.query("DELETE FROM quota_samples WHERE at<? OR at>?").run(now() - 60 * 86400_000, now() + AHEAD);
   readCaches();
   setInterval(() => readCaches() || publish(), 20_000);
   setTimeout(() => probe(), 1500);

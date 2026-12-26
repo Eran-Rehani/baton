@@ -1,6 +1,7 @@
 // Baton's native shell: one window around the local interface, plus what only a Mac app can do
 // (menus, Dock badge, notifications, global shortcut, folder panels, focusing a Terminal tab).
 import AppKit
+import Network
 import ServiceManagement
 import Carbon.HIToolbox
 import UserNotifications
@@ -176,15 +177,48 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     UNUserNotificationCenterDelegate, NSMenuItemValidation
 {
     var window: Window!, web: WKWebView!, link = Link(), core: CoreInfo?, queued: [(String, Any?)] = [], loaded = false, quitting = false,
-        hot: EventHotKeyRef?, hotStatus: OSStatus = -1, dragged = 0, restarts = 0
+        hot: EventHotKeyRef?, hotStatus: OSStatus = -1, dragged = 0, restarts = 0, net: NWPathMonitor?, netOnline: Bool?,
+        pendingWakeAt: Date?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
         buildWindow()
         UNUserNotificationCenter.current().delegate = self
         registerHotKey()
+        watchPowerAndNetwork()
         selfTest()
         Task { await connect() }
+    }
+    /// Reports macOS sleep/wake and network path changes directly to baton-core.
+    private func watchPowerAndNetwork() {
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.link.up else { return }
+            Task { _ = await self.link.call("systemEvent", ["kind": "sleep"]) }
+        }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if self.link.up {
+                self.pendingWakeAt = nil
+                Task { _ = await self.link.call("systemEvent", ["kind": "wake"]) }
+            } else {
+                self.pendingWakeAt = Date()
+            }
+        }
+        let m = NWPathMonitor()
+        m.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let prev = self.netOnline
+                self.netOnline = up
+                if prev != up, self.link.up {
+                    Task { _ = await self.link.call("systemEvent", ["kind": "network", "online": up]) }
+                }
+            }
+        }
+        m.start(queue: DispatchQueue(label: "io.github.muzzybear54.baton.net"))
+        net = m
     }
     private func buildWindow() {
         window = Window(
@@ -251,6 +285,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             DispatchQueue.main.asyncAfter(deadline: .now() + min(8, 0.4 * Double(self.restarts))) { Task { await self.connect() } }
         }
         link.open(c) { [weak self] e in self?.event(e) }
+        if let up = netOnline { Task { _ = await self.link.call("systemEvent", ["kind": "network", "online": up]) } }
+        if let w = pendingWakeAt, Date().timeIntervalSince(w) < 60 {
+            pendingWakeAt = nil
+            Task { _ = await self.link.call("systemEvent", ["kind": "wake"]) }
+        }
         web.load(URLRequest(url: URL(string: "http://127.0.0.1:\(c.port)/?t=\(c.token)")!))
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { self.restarts = 0 }
     }
@@ -267,11 +306,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         let c = UNMutableNotificationContent()
         c.title = e["title"] as? String ?? "Baton"
         let need = e["kind"] as? String == "needs"
-        let job = e["kind"] as? String == "job"
-        let body = e["body"] as? String ?? ""
-        c.subtitle = [e["sub"] as? String, need ? "needs you" : job ? body : "finished"].compactMap { $0 }.joined(separator: " ")
-        c.body = job ? "" : body
-        let uid = e["uid"] as? String ?? "job-" + c.title
+        // The core words every notice (core/wording.ts), so that the Mac and the phone say the same.
+        let said = e["mac"] as? [String: Any] ?? [:]
+        c.title = said["title"] as? String ?? c.title
+        c.subtitle = said["line"] as? String ?? ""
+        c.body = said["body"] as? String ?? ""
+        let uid = e["uid"] as? String ?? (e["id"] as? String).map { "note-" + $0 } ?? "job-" + c.title
         c.userInfo = ["uid": uid, "machine": e["machine"] as? String ?? ""]
         c.threadIdentifier = uid
         if need { c.sound = .default }
@@ -518,6 +558,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     func windowDidResize(_ n: Notification) { window.placeButtons() }
     func windowDidExitFullScreen(_ n: Notification) { window.placeButtons() }
     func windowDidBecomeKey(_ n: Notification) { window.placeButtons() }
+    func windowWillClose(_ n: Notification) { command("windowClosed") }
     func application(_ a: NSApplication, open urls: [URL]) {
         for u in urls {
             if u.isFileURL {
@@ -648,6 +689,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         sys(a, "Quit Baton", #selector(NSApplication.terminate(_:)), "q")
         let f = menu("File")
         add(f, "New Session…", "new", "n")
+        add(f, "New Private Session…", "newPrivate", "n", [.command, .shift])
         add(f, "Search…", "palette", "k")
         f.addItem(.separator())
         sys(f, "Close Window", #selector(NSWindow.performClose(_:)), "w")
@@ -659,8 +701,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         sys(e, "Copy", #selector(NSText.copy(_:)), "c")
         sys(e, "Paste", #selector(NSText.paste(_:)), "v")
         sys(e, "Select All", #selector(NSText.selectAll(_:)), "a")
+        e.addItem(.separator())
+        add(e, "Find in Conversation", "find", "f")
+        add(e, "Quote Selection", "quote", "'")
+        add(e, "Make a Picture", "picture", "p")
         let v = menu("View")
-        for (i, x) in [("Now", "now"), ("Relay", "relay"), ("Capacity", "capacity"), ("Insights", "insights"), ("Machines", "systems"), ("Connections", "connections")]
+        for (i, x) in [("Now", "now"), ("Relay", "relay"), ("Capacity", "capacity"), ("Insights", "insights"), ("Machines", "systems"), ("Connections", "connections"), ("Ideas", "ideas")]
             .enumerated()
         { add(v, x.0, x.1, String(i + 1)) }
         v.addItem(.separator())
@@ -668,6 +714,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         add(v, "Forward", "forward", "]")
         v.addItem(.separator())
         add(v, "Details", "inspector", "i")
+        add(v, "Side by Side", "split", "\\")
         add(v, "Terminal", "terminal", "`", .control)
         v.addItem(.separator())
         let r = NSMenuItem(title: "Reload", action: #selector(reload(_:)), keyEquivalent: "r")
@@ -681,9 +728,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         add(s, "Previous Session", "prev", String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option])
         s.addItem(.separator())
         add(s, "Stop Agent", "stop", ".")
+        add(s, "Suggestions & History…", "suggest", "s", [.command, .shift])
+        add(s, "Prepare for Sleep…", "sleep", "l", [.command, .shift])
         let w = menu("Window")
         sys(w, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
         sys(w, "Zoom", #selector(NSWindow.performZoom(_:)))
+        let h = menu("Help")
+        add(h, "Baton Guide", "help", "?")
+        NSApp.helpMenu = h
         NSApp.windowsMenu = w
         NSApp.mainMenu = bar
     }

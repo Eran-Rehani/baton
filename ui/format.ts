@@ -53,6 +53,7 @@ export const model = (m: string) => {
   if (!m) return "";
   const x = m
       .replace(/^.*\//, "")
+      .replace(/:latest$/, "")
       .replace(/\[.*$/, "")
       .replace(/-\d{8}$/, ""),
     c = x.match(/^claude-(\w+)-(\d+)(?:-(\d+))?$/);
@@ -61,6 +62,7 @@ export const model = (m: string) => {
   if (/^gpt-/.test(x)) return x.replace(/^gpt-/, "GPT-").replace(/-([a-z])/g, (_, a) => " " + a.toUpperCase());
   return x
     .replace(/^gemini-/, "Gemini ")
+    .replace(/^codex(?=-)/, "Codex")
     .replace(/-([a-z])/g, (_, a) => " " + a.toUpperCase())
     .replace(/-/g, " ");
 };

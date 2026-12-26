@@ -118,6 +118,9 @@ for (let yes = 0; yes < 2;) {
   }
   await Bun.sleep(60);
 }
+// The owner keeps two of them together.
+const titled = (await call("boot")).sessions.filter((s: any) => /^(Outline of the|Check the citations)/.test(s.title));
+await call("folderPut", { uids: titled.map((s: any) => s.uid), name: "Report" });
 await call("phonesOn", { on: true });
 const { code } = await call("pairStart", { scope: "act" }),
   phone = proxy(gate, NAME, WHO);

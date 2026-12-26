@@ -1,4 +1,5 @@
 // Read-only view of the automations the owner already runs. Every monitor reads a state file or a status command; none starts, stops or changes anything.
+import { isOpen } from "./machines/index.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { accounts, quotaBarApp } from "./config.ts";
@@ -64,13 +65,14 @@ const mac: M = async () => {
     },
   ];
 };
-const link: M = async () => {
+const cluster: M = async () => {
   const p = join(INF, "cluster/state/cluster_keepalive.log"),
     s = text(p, 8000);
   if (!s) return null;
   const l = s.trim().split("\n").at(-1)!,
     at = Date.parse(l.split(" ")[0]) || mt(p),
-    up = /master=up/.test(l),
+    live = await isOpen("cluster"),
+    up = live || /master=up/.test(l),
     jobs = [...(l.match(/jobs=\[(.*)\]/)?.[1] || "").matchAll(/(\S+?):(\S+?):([A-Z_]+):(\S+)/g)].map((m) => ({
       name: m[2],
       state: m[3],
@@ -78,7 +80,7 @@ const link: M = async () => {
     }));
   const r = jobs.filter((j) => j.state === "RUNNING"),
     w = jobs.filter((j) => j.state === "PENDING"),
-    old = mins(at) > 50;
+    old = !live && mins(at) > 50;
   return [
     {
       id: "cluster",
@@ -86,15 +88,10 @@ const link: M = async () => {
       label: "Cluster connection",
       state: old ? "warn" : up ? "ok" : "warn",
       value: old ? "No recent check" : up ? "Open" : "Closed",
-      detail: up ? "Checked every 30 minutes by your keepalive job." : "Only you can reopen it (one-time password).",
+      detail: up ? "Checked every 30 minutes by your keepalive job." : "Only you can open it, with your one-time password.",
       at,
       path: p,
-      action: up
-        ? undefined
-        : {
-            id: "copy:ssh -fNM -S /tmp/cluster-%r.sock -o ControlPersist=10h -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ForwardX11=no cluster",
-            label: "Copy login command",
-          },
+      action: up ? undefined : { id: "login-machine:cluster", label: "Log in" },
     },
     {
       id: "jobs",
@@ -151,7 +148,7 @@ const drive: M = async () => {
   };
 };
 const lease: M = async () => {
-  const p = join(WB, "simulations/coordination/ACTIVE.md"),
+  const p = join(WB, "simulations/research/coordination/ACTIVE.md"),
     s = text(p);
   if (!s) return null;
   const g = (k: string) => s.match(new RegExp(`^${k}: *(.+)$`, "m"))?.[1]?.trim();
@@ -159,12 +156,11 @@ const lease: M = async () => {
   return {
     id: "lease",
     group: "Coordination",
-    label: "Write lease",
+    label: "Research lease",
     state: g("status") === "active" ? "info" : "warn",
     value: a?.label || g("holder") || "Unknown",
     detail:
-      [g("holder"), g("since") && `since ${g("since")}`].filter(Boolean).join(" · ") +
-      "\nOnly the holder changes the shared repository.",
+      [g("holder"), g("since") && `since ${g("since")}`].filter(Boolean).join(" · ") + "\nOnly the holder changes the shared repository.",
     at: mt(p),
     path: p,
     link: g("session") && a ? `${a.id}:${g("session")}` : undefined,
@@ -186,7 +182,7 @@ const camp: M = async () => {
 };
 const JOBS: [string, string, string][] = [
   ["io.owner.cluster-keepalive", "Cluster keepalive", "Every 30 min"],
-  ["io.owner.keep-awake", "Keep-awake", "Holds the Mac awake for the cluster connection"],
+  ["io.owner.keep-awake", "Keep-awake", "Holds the Mac awake for the Cluster connection"],
   ["io.owner.agent-quota", "Antigravity quota poll", "Every 10 min"],
   ["io.github.muzzybear54.aiquotabar", "AI Quota Bar at login", "Menu-bar app"],
 ];
@@ -271,7 +267,7 @@ export function refreshSystems(max = 20_000): Promise<Monitor[]> {
   if (now() - lastAt < max && last.length) return Promise.resolve(last);
   return busy(async () => {
     const r = await Promise.all(
-      [mac, link, runs, lease, camp, drive, jobs, bar, logins, sync].map((f) =>
+      [mac, cluster, runs, lease, camp, drive, jobs, bar, logins, sync].map((f) =>
         f().catch((e) => {
           log("monitor", e);
           return null;

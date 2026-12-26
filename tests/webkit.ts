@@ -18,21 +18,25 @@ const B = (t, r = document) => $$("button", r).find((b) => b.textContent.trim().
 const txt = (q) => $(q)?.textContent || "";
 const R = {};
 `;
-export async function ui(js: string): Promise<any> {
-  const shot = join(home, `ui-${crypto.randomUUID().slice(0, 6)}.png`);
-  const p = Bun.spawn(
-    [
-      app,
-      "--snapshot",
-      `http://127.0.0.1:${portOf()}/?t=${TOKEN}`,
-      shot,
-      "1280x860",
-      "light",
-      LIB + js + "\nreturn JSON.stringify(R);",
-      "0.05",
-    ],
-    { stdout: "pipe", stderr: "ignore" },
-  );
+/**
+ * Runs a script in the Mac interface. With a name and BATON_SHOTS=<folder> the picture of the end is kept there. Instead of a name: another
+ * address and size, for example those of the phone behind its proxy.
+ */
+export async function ui(
+  js: string,
+  at: string | { url?: string; size?: string; name?: string } = {},
+  mode = process.env.BATON_SHOT_MODE || "light",
+  size = "1280x860",
+): Promise<any> {
+  const o = typeof at === "string" ? { name: at } : at,
+    keep = o.name && process.env.BATON_SHOTS,
+    shot = keep ? join(keep, `${o.name}.png`) : join(home, `ui-${crypto.randomUUID().slice(0, 6)}.png`),
+    url = (o as { url?: string }).url || `http://127.0.0.1:${portOf()}/?t=${TOKEN}`,
+    big = (o as { size?: string }).size || size;
+  const p = Bun.spawn([app, "--snapshot", url, shot, big, mode, LIB + js + "\nreturn JSON.stringify(R);", "0.05"], {
+    stdout: "pipe",
+    stderr: "ignore",
+  });
   const out = await new Response(p.stdout).text();
   const line = out.split("\n").find((x) => x.startsWith("{"));
   if (!line) throw new Error("UI: " + out.slice(0, 500));

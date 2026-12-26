@@ -1,21 +1,29 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { PIC_DEFAULTS } from "./pictures/kinds.ts";
 import type { Account, Prefs } from "./types.ts";
 import { DATA, HOME, expand, readJson, which, writeJson } from "./util.ts";
 
 const WB = "~/workspace";
 /** An example of a rule for a company seat: where it may work, where it never may, and what to ask elsewhere. */
-const WORK_FOLDERS = [
-  "research",
-  "simulations",
-  "report",
-  "studies",
-  "analysis",
-  "data",
-  "cluster-ops",
-  "automation",
-].map((d) => `${WB}/${d}`);
+const WORK_FOLDERS = ["research", "simulations", "report", "studies", "analysis", "data", "cluster-ops", "automation"].map(
+  (d) => `${WB}/${d}`,
+);
 const PERSONAL = ["home-server", "photos", "personal-site", "side-projects"].map((d) => `${WB}/${d}`);
+/**
+ * Models that only some of the owner's subscriptions include. The agents' own lists do not say so: they name every
+ * model for every account, and on the wrong one a session ends at once with "usage limit reached". `alias` is what the newest one is called,
+ * and `versions` how a list says which one that is.
+ */
+export const ONLY: { name: string; model: RegExp; alias: RegExp; versions: RegExp; accounts: string[] }[] = [
+  {
+    name: "Fable 5.2",
+    model: /fable[ -]?5[.-]2(?!\d)/i,
+    alias: /(^|\/)fable(\[|$)/i,
+    versions: /fable[ -]?\d/i,
+    accounts: ["claude-work"],
+  },
+];
 
 function defaults(): Account[] {
   const claude = (
@@ -81,6 +89,7 @@ function defaults(): Account[] {
       bin: "agy",
       args: ["acp"],
       history: "acp",
+      clean: ["conversations", "clean", "--yes"],
       quotaKey: "antigravity",
       terminal: "agy",
     },
@@ -99,6 +108,19 @@ function defaults(): Account[] {
       terminal: "opencode",
       metered: ["google/", "deepseek/", "inception/", "anthropic/", "openrouter/"],
     },
+    // Models on the owner's own machines. Baton is the agent around them, so there is no program and no terminal to open; see local/.
+    {
+      id: "local",
+      provider: "local",
+      label: "Local",
+      badge: "LO",
+      color: "gray",
+      family: "local",
+      group: "personal",
+      enabled: true,
+      bin: "",
+      terminal: "",
+    },
   ];
 }
 const ACCOUNTS = join(DATA, "accounts.json"),
@@ -107,7 +129,8 @@ export let accounts: Account[] = [];
 export const account = (id: string) => accounts.find((a) => a.id === id);
 
 export function loadAccounts() {
-  const saved = readJson<Account[]>(ACCOUNTS) || [];
+  const saved = readJson<Account[]>(ACCOUNTS) || [],
+    out = new Map(accounts.map((a) => [a.id, a.signedOut]));
   const base = defaults();
   // Saved edits win field by field; new defaults are adopted; extra ACP agents added by hand are kept.
   accounts = base.map((d) => {
@@ -125,14 +148,19 @@ export function loadAccounts() {
     if (!base.some((d) => d.id === s.id) && s.id && s.provider && s.bin) accounts.push({ ...s, terminal: s.terminal || s.bin });
   const order = new Map(saved.map((s, i) => [s.id, i]));
   accounts.sort((a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99));
-  for (const a of accounts) a.installed = !!which(a.bin) && (a.provider !== "claude" || existsSync(expand(a.accountFile!)));
+  for (const a of accounts) if (out.get(a.id)) a.signedOut = out.get(a.id);
+  for (const a of accounts)
+    a.installed =
+      a.provider === "local"
+        ? !!readJson(join(DATA, "models.json"))?.servers?.length
+        : !!which(a.bin) && (a.provider !== "claude" || existsSync(expand(a.accountFile!)));
 }
 /** Stores differences from the built-in accounts only, so later improvements to those reach everyone. */
 export function saveAccounts() {
   const base = new Map(defaults().map((d) => [d.id, d as unknown as Record<string, unknown>]));
   writeJson(
     ACCOUNTS,
-    accounts.map(({ installed, ...a }) => {
+    accounts.map(({ installed, signedOut, ...a }) => {
       const d = base.get(a.id);
       return d ? Object.fromEntries(Object.entries(a).filter(([k, v]) => k === "id" || JSON.stringify(v) !== JSON.stringify(d[k]))) : a;
     }),
@@ -147,8 +175,17 @@ const PREF_DEFAULTS: Prefs = {
   hibernateMin: 10,
   keepAwake: true,
   notify: { needs: true, done: true, external: true },
+  ring: "always",
   overageBreaker: true,
   goOn: true,
+  anew: true,
+  shrink: true,
+  compactAt: 0,
+  leaseGuard: true,
+  team: { on: true, most: 4 },
+  ideas: {},
+  history: { auto: true, quietMin: 60, sweepModel: "haiku", suggestModel: "sonnet" },
+  pictures: PIC_DEFAULTS,
   allowMetered: false,
   // An example: a part of this subscription stays for the chat app.
   reserve: { "openai-plus": { week: 20, five: 20 } },
@@ -156,13 +193,21 @@ const PREF_DEFAULTS: Prefs = {
   policyOk: {},
   showAutomated: false,
   theme: "system",
+  backupTo: "",
   privacy: false,
   fontScale: 1,
 };
 export let prefs: Prefs = structuredClone(PREF_DEFAULTS);
 export function loadPrefs() {
   const { floorPct, ...s } = readJson<Partial<Prefs> & { floorPct?: number }>(PREFS) || {}; // floorPct: one floor for all, until 1.0
-  prefs = { ...structuredClone(PREF_DEFAULTS), ...s, notify: { ...PREF_DEFAULTS.notify, ...(s.notify || {}) } };
+  prefs = {
+    ...structuredClone(PREF_DEFAULTS),
+    ...s,
+    notify: { ...PREF_DEFAULTS.notify, ...(s.notify || {}) },
+    team: { ...PREF_DEFAULTS.team, ...(s.team || {}) },
+    history: { ...PREF_DEFAULTS.history, ...(s.history || {}) },
+    pictures: { ...PREF_DEFAULTS.pictures, ...(s.pictures || {}) },
+  };
 }
 export function setPrefs(p: Partial<Prefs>) {
   prefs = { ...prefs, ...p };

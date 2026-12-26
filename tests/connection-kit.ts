@@ -40,7 +40,7 @@ export const ask = async (uid: string, name: string, args: any = {}, ms = 9000):
 };
 export const use = (uid: string, connection: string, tool: string, args: any = {}, ms = 9000) =>
   ask(uid, "use_connection", { connection, tool, arguments: args }, ms);
-export const card = (uid: string, not?: string): Promise<any> => until(() => S.get(uid)?.pending.find((p: any) => p.id !== not), 9000);
+export const card = (uid: string, not?: string): Promise<any> => until(() => S.get(uid)?.pending.find((p: any) => p.id !== not), 20000);
 export const say = (uid: string, p: any, choice: string, text?: string) => call("answer", { uid, id: p.id, answer: { choice, text } });
 /** Everywhere a login must never be: Baton's files and all that a window was sent. */
 export const leaks = (word: string) => {

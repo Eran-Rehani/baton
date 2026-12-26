@@ -29,12 +29,21 @@ class Blobs {
   get(id: string) {
     return this.m.get(id);
   }
+  drop(id: string) {
+    const v = this.m.get(id);
+    if (!v) return;
+    this.m.delete(id);
+    this.size -= v.data.length;
+  }
 }
 export const blobs = new Blobs();
 /** Image files that belong to a conversation. Nothing else on disk is served as a picture. */
 const shown = new Set<string>();
 export const fileUrl = (path: string) => (shown.add(path), "/file?path=" + encodeURIComponent(path));
-export const mayShow = (path: string) => shown.has(path) || within(path, join(DATA, "attachments"));
+export const unshow = (prefix: string) => {
+  for (const p of shown) if (within(p, prefix)) shown.delete(p);
+};
+export const mayShow = (path: string) => shown.has(path) || within(path, join(DATA, "attachments")) || within(path, join(DATA, "private"));
 export const imgOf = (mime: string, b64: string, name?: string): Img => ({ mime, path: "/blob/" + blobs.put(mime, b64), name });
 
 // ---------------------------------------------------------------- diffs
@@ -188,6 +197,46 @@ export function describeTool(name: string, i: any = {}): ToolView {
     return { kind: "ask", title: oneLine((i.questions || []).map((q: any) => q.question).join(" · ") || "Question", 200) };
   if (n === "skill") return { kind: "other", title: String(i.skill ?? i.name ?? "skill"), detail: i.args };
   // Baton's own tools: what counts is the account and what is done there.
+  const crew = n.match(/(?:^|_)baton_+(agents|start_agent|wait_for_agents|message_agent|stop_agent|tell_user|save_idea)$/)?.[1];
+  if (crew) {
+    const who = String(i.agent || "");
+    if (crew === "start_agent")
+      return {
+        kind: "agent",
+        title: oneLine(String(i.name || i.task || "Agent"), 120),
+        detail: [who, i.model, i.effort].filter(Boolean).join(", "),
+        input: i.task ? clip(String(i.task), 6000) : undefined,
+      };
+    if (crew === "tell_user")
+      return { kind: "mcp", title: `Message to you: ${oneLine(String(i.title || i.text || ""), 110)}`, input: i.text && String(i.text) };
+    if (crew === "save_idea")
+      return { kind: "mcp", title: `Kept for later: ${oneLine(String(i.text || ""), 110)}`, input: i.text && String(i.text) };
+    const l = Array.isArray(i.agents) ? i.agents.join(", ") : "";
+    return {
+      kind: "agent",
+      title:
+        crew === "agents"
+          ? "Looked who is available"
+          : crew === "wait_for_agents"
+            ? `Waited for ${l || "its agents"}`
+            : crew === "message_agent"
+              ? `To ${who}: ${oneLine(String(i.text || ""), 110)}`
+              : `Stopped ${who}`,
+      input: crew === "message_agent" && i.text ? clip(String(i.text), 6000) : undefined,
+    };
+  }
+  const pic = n.match(/(?:^|_)baton_+(make_picture|use_picture)$/)?.[1];
+  if (pic === "make_picture")
+    return {
+      kind: "mcp",
+      title: `${i.change ? `Change picture ${i.change}` : "Make a picture"}: ${oneLine(String(i.description || ""), 110)}`,
+      input: i.description && String(i.description),
+    };
+  if (pic)
+    return {
+      kind: "mcp",
+      title: i.as === "look" ? `Look at picture ${i.picture ?? ""}` : `Put picture ${i.picture ?? ""} into the project`,
+    };
   const own = n.match(/(?:^|_)baton_+(use_connection|connections)$/);
   if (own) {
     const name = String(i.connection || "").replace(/-/g, " "),

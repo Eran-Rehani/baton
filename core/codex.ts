@@ -13,6 +13,30 @@ const POLICY: Record<Access, { approvalPolicy: string; sandbox: string; approval
   auto: { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "auto_review" },
   full: { approvalPolicy: "never", sandbox: "danger-full-access", approvalsReviewer: "user" },
 };
+/** For a single question: a thread without tools and without the files that describe projects. */
+const BARE = {
+  ...Object.fromEntries(
+    ["shell_tool", "unified_exec", "view_image", "apps", "plugins", "image_generation", "goals", "multi_agent"].map((f) => [
+      `features.${f}`,
+      false,
+    ]),
+  ),
+  web_search: "disabled",
+  project_doc_max_bytes: 0,
+};
+/** For a private session: ephemeral, no shell or project files, web search kept on. */
+const PRIVATE_CODEX = {
+  ...Object.fromEntries(
+    ["shell_tool", "unified_exec", "apps", "plugins", "goals", "multi_agent", "memories", "shell_snapshot"].map((f) => [
+      `features.${f}`,
+      false,
+    ]),
+  ),
+  web_search: "live",
+  project_doc_max_bytes: 0,
+};
+const PRIVATE_NOTE =
+  "This is a private, ephemeral session. Act as a helpful chatbot with web search. Only read or write files inside your working folder when asked; everything in this folder is wiped when the session ends. Keep notes minimal.";
 const sandboxPolicy = (s: string) =>
   s === "read-only"
     ? { type: "readOnly", networkAccess: false }
@@ -152,10 +176,30 @@ export class CodexClient {
     }
     on((await c.call("thread/read", { threadId: id, includeTurns: true }, 45000)).thread.turns);
   }
+  /** The turn before the one that this message began; null when it began the first, undefined when it began none. */
+  async turnBefore(id: string, item: string): Promise<string | null | undefined> {
+    let before: string | null = null,
+      found: string | null | undefined;
+    await this.turns(id, (l) => {
+      for (const t of l) {
+        if (found === undefined && t.items.some((i: any) => i.type === "userMessage" && (i.clientId === item || i.id === item)))
+          found = before;
+        before = t.id;
+      }
+    });
+    return found;
+  }
+  /** Deletes a conversation for good, together with those that it has started inside Codex. Only bin.ts asks for it. */
+  async remove(id: string) {
+    await (await this.conn()).call("thread/delete", { threadId: id }, 30_000);
+  }
   async caps(): Promise<AccountCaps> {
-    const r = await (await this.conn()).call("model/list", { limit: 100 });
+    const c = await this.conn(),
+      r = await c.call("model/list", { limit: 100 }),
+      who = await c.call("account/read", { refreshToken: false }).catch(() => null);
     return {
       at: Date.now(),
+      signedIn: who ? !!who.account || !who.requiresOpenaiAuth : undefined,
       access: ["plan", "ask", "edits", "auto", "full"],
       commands: [
         { name: "compact", desc: "Summarize the conversation to free context" },
@@ -353,6 +397,12 @@ export class CodexTranscript extends Transcript {
       }
     });
     this.loaded = v || Date.now();
+    if (list.length && this.lent.size) {
+      const mine = this.own().filter((x) => !list.some((y) => y.id === x.id));
+      this.replace([...list, ...mine]);
+      this.moved = true;
+      return this.items;
+    }
     return this.upsert(list);
   }
 }
@@ -382,9 +432,10 @@ export class CodexDriver implements Driver {
   }
   async start() {
     this.rpc = await this.c.conn();
-    const pol = POLICY[this.o.access || "ask"];
+    const priv = !!this.o.private,
+      pol = POLICY[priv ? "ask" : this.o.access || "ask"];
     const common: any = { cwd: this.o.cwd, ...pol, ...(this.o.model ? { model: this.o.model } : {}) },
-      pass = this.o.pass;
+      pass = priv ? undefined : this.o.pass;
     // Only for this thread. "approve": Codex does not ask, because Baton does, by the rules of the connection.
     if (pass)
       common.config = {
@@ -395,24 +446,27 @@ export class CodexDriver implements Driver {
           tool_timeout_sec: 86_400,
         },
       };
-    const r = this.o.resume
-      ? await this.rpc.call(
-          this.o.fork ? "thread/fork" : "thread/resume",
-          { threadId: this.o.resume, ...common, excludeTurns: true },
-          60000,
-        )
-      : await this.rpc.call("thread/start", common, 60000);
+    if (this.o.once != null) Object.assign(common, { ephemeral: true, baseInstructions: this.o.once, config: BARE });
+    else if (priv) Object.assign(common, { ephemeral: true, baseInstructions: PRIVATE_NOTE, config: PRIVATE_CODEX });
+    const r =
+      this.o.resume && !priv
+        ? await this.rpc.call(
+            this.o.fork ? "thread/fork" : "thread/resume",
+            { threadId: this.o.resume, ...common, ...(this.o.fork && this.o.at ? { lastTurnId: this.o.at } : {}), excludeTurns: true },
+            60000,
+          )
+        : await this.rpc.call("thread/start", common, 60000);
     this.id = r.thread.id;
     this.c.attach(this.id, this);
     if (this.o.effort) this.over.effort = this.o.effort;
-    if (this.o.title && !this.o.resume)
+    if (this.o.title && !this.o.resume && !priv)
       this.rpc.call("thread/name/set", { threadId: this.id, name: clip(this.o.title, 80) }).catch(() => {});
     this.s.info({
       nativeId: this.id,
       model: r.model,
       effort: this.o.effort || r.reasoningEffort || undefined,
       cwd: r.cwd,
-      access: this.o.access || "ask",
+      access: priv ? "ask" : this.o.access || "ask",
     });
   }
   async send(t: string, images: Img[] | undefined, id: string) {
@@ -445,6 +499,10 @@ export class CodexDriver implements Driver {
     this.over = {};
     if (this.stopSoon) await this.interrupt();
   }
+  async compact(_keep: string) {
+    this.s.status("working", "Compacting context");
+    await this.rpc!.call("thread/compact/start", { threadId: this.id });
+  }
   async interrupt() {
     this.stopSoon = !this.turn;
     if (this.turn) await this.rpc!.call("turn/interrupt", { threadId: this.id, turnId: this.turn }, 10000).catch(() => {});
@@ -452,7 +510,7 @@ export class CodexDriver implements Driver {
   async configure(c: { model?: string; effort?: string; access?: Access }) {
     if (c.model) this.over.model = c.model;
     if (c.effort) this.over.effort = c.effort;
-    if (c.access) {
+    if (c.access && !this.o.private) {
       const p = POLICY[c.access];
       Object.assign(this.over, {
         approvalPolicy: p.approvalPolicy,
@@ -521,7 +579,7 @@ export class CodexDriver implements Driver {
       });
     } else if (m === "thread/tokenUsage/updated") {
       const u = p.tokenUsage;
-      this.s.info({ ctxUsed: u.last.totalTokens, ctxMax: u.modelContextWindow || undefined });
+      this.s.info({ ctxUsed: u.last.totalTokens, ctxMax: u.modelContextWindow || undefined, cachedAt: Date.now() });
     } else if (m === "thread/name/updated" && p.threadName) this.s.info({ title: p.threadName });
     else if (m === "error") {
       if (!p.willRetry) this.push({ k: "note", id: "e" + at, ts: at, level: "error", text: clip(p.error?.message || "Codex error", 500) });

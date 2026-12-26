@@ -1,9 +1,24 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { words } from "../core/calendar.ts";
 import type { QuotaWindow, Session } from "../core/types.ts";
 import { ago, pctLeft, plural, span, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
-import { acc, checkNotices, clock, isPhone, native, notices, openNoticeSettings, rpc, slow, toast, triggers } from "./store.ts";
+import {
+  acc,
+  checkNotices,
+  clock,
+  isBusy,
+  isPhone,
+  native,
+  notices,
+  openNoticeSettings,
+  rpc,
+  slow,
+  team,
+  toast,
+  triggers,
+} from "./store.ts";
 /** Which account: a small tile, with its name beside it where that is not clear from the place. */
 export const Badge = ({ a, name }: { a: string; name?: boolean }) => {
   const x = acc(a);
@@ -38,22 +53,37 @@ export function State({ s }: { s: Session }) {
 }
 /** Commands that run in a session, and what will happen in it by itself: messages scheduled here and timers the agent has set. */
 export const Marks = ({ s }: { s: Session }) => {
-  const l = [
-    ...triggers.value
-      .filter((t) => t.state === "armed" && t.do.type === "send" && t.do.uid === s.uid)
-      .map((t) =>
-        t.goOn
-          ? `Goes on by itself ${when(t.dueAt!)}`
-          : `Message ${t.dueAt ? when(t.dueAt) : t.when.type === "session" ? "after another session" : "at the next reset"}: ${t.label}`,
-      ),
-    ...(s.timers || []).map((t) => `Timer ${when(t.at)}${t.text ? `: ${t.text}` : ""}`),
-  ];
+  const at = team(s.uid).filter(isBusy).length,
+    l = [
+      ...triggers.value
+        .filter((t) => t.state === "armed" && t.do.type === "send" && t.do.uid === s.uid)
+        .map((t) =>
+          t.goOn
+            ? `Goes on by itself ${when(t.dueAt!)}`
+            : t.repeat
+              ? `${words(t.repeat)}, next ${when(t.dueAt!)}: ${t.label}`
+              : `Message ${t.dueAt ? when(t.dueAt) : t.when.type === "session" ? "after another session" : "at the next reset"}: ${t.label}`,
+        ),
+      ...(s.timers || []).map((t) => `Timer ${when(t.at)}${t.text ? `: ${t.text}` : ""}`),
+    ];
   return (
     <>
+      {at > 0 && (
+        <span class="mk" title={`${plural(at, "agent")} working for it`}>
+          <Icon n="agent" s={12} />
+          {at}
+        </span>
+      )}
       {s.shells ? (
         <span class="mk" title={`${plural(s.shells, "command")} running`}>
           <Icon n="shell" s={12} />
           {s.shells}
+        </span>
+      ) : null}
+      {s.paints ? (
+        <span class="mk" title={`${plural(s.paints, "picture")} being made on the PC`}>
+          <Icon n="picture" s={12} />
+          {s.paints > 1 ? s.paints : null}
         </span>
       ) : null}
       {l.length > 0 && (
@@ -209,8 +239,8 @@ export function Menu({
                 >
                   <span class="mi">{i.on ? <Icon n="check" s={14} /> : i.icon ? <Icon n={i.icon} s={15} /> : null}</span>
                   <span class="ml">
-                    <span>{i.label}</span>
-                    {i.sub && <small>{i.sub}</small>}
+                    <span dir="auto">{i.label}</span>
+                    {i.sub && <small dir="auto">{i.sub}</small>}
                   </span>
                 </button>
               ),

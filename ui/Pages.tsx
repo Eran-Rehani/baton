@@ -3,10 +3,19 @@ import type { Ensemble, Monitor, Quota, Reserve, Session } from "../core/types.t
 import { Badge, Beat, Btn, Empty, Info, Menu, Meter, Notices, Seg, State, Toggle, useOnce } from "./bits.tsx";
 import { Bars, Lines } from "./Charts.tsx";
 import { ago, model, num, plural, project, span, tilde, usd, when } from "./format.ts";
+import { IdeaModel } from "./Ideas.tsx";
+import { HistorySettings } from "./History.tsx";
+import { CopyActs, CopyList, useCopies } from "./Copies.tsx";
 import { Icon } from "./icons.tsx";
-import { due } from "./Now.tsx";
+import { archived, showAway } from "./list.ts";
 import { PendingCard } from "./Pending.tsx";
+import { Backup } from "./Backup.tsx";
+import { Deleted } from "./Bin.tsx";
+import { LocalModels } from "./Local.tsx";
+import { PictureSettings } from "./PictureSettings.tsx";
 import { PhoneAccess } from "./PhoneAccess.tsx";
+import { SavedPrompts } from "./Prompts.tsx";
+import { Once, Repeating } from "./Schedules.tsx";
 import { copy, Md } from "./Transcript.tsx";
 import { ModelPick } from "./Composer.tsx";
 import {
@@ -21,6 +30,7 @@ import {
   guarded,
   isPhone,
   kept,
+  lease,
   links,
   modal,
   openDiskSettings,
@@ -147,43 +157,48 @@ const Mini = ({ uid }: { uid: string }) => {
 };
 const WORD: Record<string, [string, string]> = {
   handoff: ["handoff", "Handed off to"],
+  goOn: ["fwd", "Went on in a new session"],
   check: ["shield", "Checked by"],
   branch: ["branch", "Branched into"],
   move: ["fwd", "Moved to"],
+  merge: ["merge", "Merged into"],
 };
 export function Relay() {
   const l = links.value
-      .filter((x) => WORD[x.kind])
+      .filter((x) => WORD[x.kind] && sessions.value.has(x.from) && sessions.value.has(x.to))
       .slice()
       .reverse()
       .slice(0, 30),
-    t = triggers.value,
+    t = triggers.value.filter((x) => !x.repeat),
+    again = triggers.value.length > t.length,
     live = t.filter((x) => x.state === "armed" || x.state === "missed"),
     done = t.filter((x) => !live.includes(x)).slice(0, 8),
-    e = ensembles.value;
+    e = ensembles.value,
+    copies = useCopies();
   return (
     <Page
       title="Relay"
-      info="Work that involves more than one agent: comparisons, hand-offs, cross-checks, and messages that wait for the right moment."
+      info="Work that involves more than one agent: comparisons, hand-offs and cross-checks. Work that waits for its time, once or again and again. And the separate copies that agents work in."
       acts={
-        <Btn icon="compare" onClick={() => (modal.value = { m: "new", multi: true })}>
-          Compare
-        </Btn>
+        <>
+          {!isPhone && (
+            <Btn icon="clock" title="Start a session later or repeatedly" onClick={() => (modal.value = { m: "new", later: true })}>
+              Schedule
+            </Btn>
+          )}
+          <Btn icon="compare" onClick={() => (modal.value = { m: "new", multi: true })}>
+            Compare
+          </Btn>
+        </>
       }
     >
+      <Repeating />
       {live.length + done.length > 0 && (
         <section>
           <h2>Scheduled</h2>
           {live.map((x) => (
-            <div class="ln">
-              <span class="ln-m">
-                <Icon n="clock" s={15} />
-                <span class="ln-t">
-                  <b dir="auto">{x.label}</b>
-                  <span dir="auto">{x.do.type === "send" ? sessions.value.get(x.do.uid)?.title : ""}</span>
-                </span>
-                <time>{due(x)}</time>
-              </span>
+            <div class="ln rep" key={x.id}>
+              <Once t={x} />
               <Btn sm icon="send" title="Send now" onClick={() => act(guarded((confirm) => rpc("fireTrigger", { id: x.id, confirm })))} />
               <Btn sm kind="quiet" icon="x" title="Cancel" onClick={() => act(rpc("cancelTrigger", { id: x.id }))} />
             </div>
@@ -198,6 +213,9 @@ export function Relay() {
                 </span>
                 <time>{x.state === "fired" ? when(x.firedAt!) : x.state === "failed" ? "Failed" : "Cancelled"}</time>
               </span>
+              {x.last?.uid && sessions.value.has(x.last.uid) && (
+                <Btn sm kind="quiet" icon="fwd" title="Open its session" onClick={() => go({ v: "session", uid: x.last!.uid! })} />
+              )}
               <Btn sm kind="quiet" icon="x" title="Remove" onClick={() => act(rpc("cancelTrigger", { id: x.id }))} />
             </div>
           ))}
@@ -246,7 +264,8 @@ export function Relay() {
           ))}
         </section>
       )}
-      {!live.length && !done.length && !e.length && !l.length && (
+      {copies.length > 0 && <CopyList rows={copies} />}
+      {!live.length && !done.length && !again && !e.length && !l.length && !copies.length && (
         <Empty icon="relay" title="Nothing yet">
           Compare agents, hand work over, or send a message later.
         </Empty>
@@ -290,6 +309,7 @@ function Member({ uid, e }: { uid: string; e: Ensemble }) {
           Best
         </Btn>
         <span class="sp" />
+        {e.isolated && <CopyActs uid={uid} />}
         <Btn sm kind="quiet" icon="copy" title="Copy" onClick={() => copy(text || "")} />
         <Btn sm kind="quiet" icon="fwd" title="Open" onClick={() => go({ v: "session", uid })} />
       </footer>
@@ -355,8 +375,11 @@ export function EnsembleView({ id }: { id: string }) {
 // ---------------------------------------------------------------- insights
 export function Insights() {
   const [days, set] = useState("30"),
-    [by, setBy] = useState<"cost" | "tokens">("cost"),
+    [pick, setBy] = useState<"cost" | "tokens" | null>(null),
     [d, e] = useOnce<any>(() => rpc("insights", { days: +days }), [days]),
+    // Without a single price every amount would be zero. Then the tokens are what there is to see.
+    bare = !!d?.total?.unpriced && !d.total.cost,
+    by = pick ?? (bare ? "tokens" : "cost"),
     order = accounts.value.map((a) => a.id),
     val = (x: any) => (by === "cost" ? x.cost : x.tokens),
     fmt = by === "cost" ? usd : num;
@@ -390,7 +413,7 @@ export function Insights() {
                 <tr title={`${num(r.tokens)} tokens, ${plural(r.msgs, "response")}`}>
                   <td>{name(r)}</td>
                   <td class="bar-c">{val(r) > 0 && <i style={{ width: `${(val(r) / mx) * 100}%` }} />}</td>
-                  <td class="n">{by === "cost" && !r.cost && r.unpriced ? "no price" : fmt(val(r))}</td>
+                  <td class="n">{by === "cost" && r.unpriced ? (r.cost ? `${fmt(r.cost)}*` : "no price") : fmt(val(r))}</td>
                 </tr>
               ))}
           </tbody>
@@ -401,7 +424,7 @@ export function Insights() {
   return (
     <Page
       title="Insights"
-      info="Every token your agents used on this Mac, subagents included. The price is what it would cost at API list prices; your plans are flat fees. OpenCode reports its own costs. Codex stores no token counts per day, so it is missing."
+      info="Every token your agents used on this Mac, subagents included. The price is what it would cost at API list prices; your plans are flat fees. OpenCode reports its own costs. For Codex there is no price list on this Mac, so it counts in the tokens only."
       acts={
         <>
           <Seg
@@ -438,10 +461,8 @@ export function Insights() {
         <>
           <div class="kpis">
             <div>
-              <b>{usd(d.total.cost)}</b>
-              <span title={d.total.unpriced ? `${plural(d.total.unpriced, "response")} without a known price not included` : undefined}>
-                at API prices{d.total.unpriced ? "*" : ""}
-              </span>
+              <b>{bare ? "–" : usd(d.total.cost)}</b>
+              <span>{bare ? "no price known" : `at API prices${d.total.unpriced ? "*" : ""}`}</span>
             </div>
             <div>
               <b>{num(d.total.tokens)}</b>
@@ -456,7 +477,9 @@ export function Insights() {
               <span>sessions</span>
             </div>
           </div>
-          <Bars data={bars!} keys={order.filter((k) => d.accounts.some((a: any) => a.key === k))} fmt={fmt} />
+          {d.accounts.some(val) && (
+            <Bars data={bars!} keys={order.filter((k) => d.accounts.some((a: any) => a.key === k && val(a) > 0))} fmt={fmt} />
+          )}
           <div class="cols2">
             <T title="Projects" rows={d.projects} name={(r) => <span title={r.key}>{project(r.key)}</span>} />
             <T title="Models" rows={d.models} name={(r) => model(r.key)} />
@@ -471,7 +494,15 @@ export function Insights() {
               </button>
             )}
           />
-          {d.total.unpriced > 0 && <p class="quiet">* {plural(d.total.unpriced, "response")} without a known price not included</p>}
+          {d.total.unpriced > 0 && (
+            <p class="quiet">
+              * Without a known price, so not included:{" "}
+              {d.accounts
+                .filter((a: any) => a.unpriced)
+                .map((a: any) => `${num(a.noPrice)} tokens of ${acc(a.key)?.label || a.key}`)
+                .join(", ")}
+            </p>
+          )}
         </>
       )}
     </Page>
@@ -484,7 +515,8 @@ export function Mon({ m }: { m: Monitor }) {
   const run = (id: string) => {
     if (id.startsWith("copy:")) copy(id.slice(5));
     else if (id === "quotabar") act(rpc("quotabar"));
-    else if (id.startsWith("login:")) act(rpc("terminal", { account: id.slice(6) }));
+    else if (id.startsWith("login:")) act(rpc("signIn", { id: id.slice(6) }));
+    else if (id.startsWith("login-machine:")) modal.value = { m: "login", id: id.slice(14) };
   };
   return (
     <>
@@ -531,7 +563,14 @@ export function Settings() {
       act(rpc("account", { id: ord[i], set: {}, order: o }));
     };
   return (
-    <Page title="Settings">
+    <Page
+      title="Settings"
+      acts={
+        <Btn icon="info" onClick={() => (modal.value = { m: "help" })}>
+          Guide
+        </Btn>
+      }
+    >
       <section>
         <h2>
           New sessions
@@ -546,7 +585,7 @@ export function Settings() {
               <Badge a={a.id} />
               <div class="acc-t" title={a.policy?.note || tilde(a.configDir || (a.provider === "claude" ? "~/.claude" : a.bin))}>
                 <b>{a.label}</b>
-                {!a.installed && <small class="quiet"> not installed</small>}
+                {!a.installed && <small class="quiet">{a.provider === "local" ? " no models yet" : " not installed"}</small>}
               </div>
               {a.installed && a.enabled && (
                 <div class="row">
@@ -567,15 +606,33 @@ export function Settings() {
           );
         })}
       </section>
+      <LocalModels />
+      <PictureSettings />
+      <IdeaModel />
+      <HistorySettings />
+      <SavedPrompts />
       <section>
         <h2>Safety</h2>
-        <Toggle label="Stop before paid overage" on={p.overageBreaker} set={(v) => set({ overageBreaker: v })} />
+        <Toggle
+          label="Stop before paid overage"
+          sub="When a plan is used up, the turn stops instead of costing money"
+          on={p.overageBreaker}
+          set={(v) => set({ overageBreaker: v })}
+        />
         <Toggle
           label="Show pay-per-token models"
           sub="Baton still asks before using one"
           on={p.allowMetered}
           set={(v) => set({ allowMetered: v })}
         />
+        {lease.value && (
+          <Toggle
+            label="Only the research lead submits cluster jobs"
+            sub="Other sessions in the programme are stopped before sbatch, scancel and the like. Claude is stopped for certain; for Codex and Antigravity the card says so when they ask"
+            on={p.leaseGuard}
+            set={(v) => set({ leaseGuard: v })}
+          />
+        )}
         {accounts.value
           .filter((a) => p.reserve[a.id])
           .map((a) => {
@@ -602,7 +659,7 @@ export function Settings() {
         <div class="toggle">
           <span>
             <b>Put idle agents to sleep</b>
-            <small>The next message wakes them</small>
+            <small>Frees 100 to 200 MB each. The conversation stays, and the next message wakes them</small>
           </span>
           <Seg
             value={String(p.hibernateMin)}
@@ -616,11 +673,70 @@ export function Settings() {
           />
         </div>
         <Toggle
+          label="Agents may start other agents"
+          sub="For separate parts of a task, on the accounts and models they choose. You see each of them, and none may do more than the one that started it"
+          on={p.team.on}
+          set={(v) => set({ team: { ...p.team, on: v } })}
+        />
+        {p.team.on && (
+          <div class="toggle">
+            <span>
+              <b>At the same time</b>
+              <small>For each session. An agent takes 100 to 200 MB of memory and uses quota</small>
+            </span>
+            <Seg
+              value={String(p.team.most)}
+              options={[
+                ["2", "2"],
+                ["4", "4"],
+                ["6", "6"],
+                ["8", "8"],
+              ]}
+              on={(v) => set({ team: { ...p.team, most: +v } })}
+            />
+          </div>
+        )}
+        <Toggle
           label="Go on after a limit resets"
           sub="By itself, up to three times in a row, when the reset is less than a day away"
           on={p.goOn}
           set={(v) => set({ goOn: v })}
         />
+        <Toggle
+          label="After a long pause, go on in a new session"
+          sub="When something goes on by itself in a conversation of more than 200k tokens that has left the cache. Otherwise all of it is read again, a good part of a 5-hour window"
+          on={p.anew}
+          set={(v) => set({ anew: v })}
+        />
+        <Toggle
+          label="Summarize long conversations while it is cheap"
+          sub="Shortly before a limit, and before an idle one leaves the cache. The agent writes the summary and goes on from it"
+          on={p.shrink}
+          set={(v) => set({ shrink: v })}
+        />
+        <div class="toggle">
+          <span>
+            <b>
+              Longest conversation{" "}
+              <Info>
+                From this size on Claude Code summarizes a conversation and those of its helpers. Every step reads the whole conversation,
+                so long ones use much quota also while they are in the cache. “Its own” is what you have set in Claude Code with
+                /autocompact.
+              </Info>
+            </b>
+            <small>Claude Code summarizes from here on. Counts for agents that start from now on</small>
+          </span>
+          <Seg
+            value={String(p.compactAt)}
+            options={[
+              ["0", "Its own"],
+              ["600000", "600k"],
+              ["400000", "400k"],
+              ["300000", "300k"],
+            ]}
+            on={(v) => set({ compactAt: +v })}
+          />
+        </div>
         {disk.value && (
           <div class="toggle">
             <span>
@@ -644,10 +760,39 @@ export function Settings() {
       <section>
         <h2>Notifications</h2>
         <Notices />
-        <Toggle label="Needs me" on={p.notify.needs} set={(v) => set({ notify: { ...p.notify, needs: v } })} />
-        <Toggle label="Finished" on={p.notify.done} set={(v) => set({ notify: { ...p.notify, done: v } })} />
+        <Toggle
+          label="Needs me"
+          sub="A question, a permission, or something that went wrong"
+          on={p.notify.needs}
+          set={(v) => set({ notify: { ...p.notify, needs: v } })}
+        />
+        <Toggle
+          label="Finished"
+          sub="With how long it took and the beginning of the answer"
+          on={p.notify.done}
+          set={(v) => set({ notify: { ...p.notify, done: v } })}
+        />
         <Toggle label="Also for sessions in terminals" on={p.notify.external} set={(v) => set({ notify: { ...p.notify, external: v } })} />
-        <Toggle label="Hide message text" on={p.privacy} set={(v) => set({ privacy: v })} />
+        <div class="toggle">
+          <span>
+            <b>Ring the phone</b>
+            <small>Never for a session that you have in front of you on the Mac</small>
+          </span>
+          <Seg
+            value={p.ring}
+            options={[
+              ["always", "Always"],
+              ["away", "When I am away"],
+            ]}
+            on={(v) => set({ ring: v })}
+          />
+        </div>
+        <Toggle
+          label="Hide message text"
+          sub="Notices then say who needs you, not what about"
+          on={p.privacy}
+          set={(v) => set({ privacy: v })}
+        />
       </section>
       <PhoneAccess />
       <section>
@@ -681,7 +826,9 @@ export function Settings() {
           />
         </div>
       </section>
-      <Archived />
+      <Backup />
+      <Archive />
+      <Deleted />
       <p class="quiet">
         Baton {version.value} ·{" "}
         <button type="button" class="tl" onClick={() => act(rpc("reveal", { path: "~/Library/Application Support/Baton" }))}>
@@ -698,29 +845,19 @@ const FLOORS: [string, string][] = [
   ["30", "30%"],
   ["50", "50%"],
 ];
-const Archived = () => {
-  const l = [...sessions.value.values()].filter((s: Session) => s.archived),
-    [open, set] = useState(false);
-  return l.length ? (
+/** The archive itself is the list at the side, where several can be selected at once. */
+const Archive = () =>
+  archived.value.length ? (
     <section>
-      <h2>
-        <button type="button" class="tl" aria-expanded={open} onClick={() => set(!open)}>
-          Archived ({l.length})
-        </button>
-      </h2>
-      {open &&
-        l.slice(0, 60).map((s) => (
-          <div class="ln">
-            <button type="button" class="ln-m" onClick={() => go({ v: "session", uid: s.uid })}>
-              <Badge a={s.account} />
-              <span class="ln-t">
-                <b dir="auto">{s.title}</b>
-              </span>
-              <time>{ago(s.updated)}</time>
-            </button>
-            <Btn sm kind="quiet" icon="back" title="Restore" onClick={() => act(rpc("archive", { uid: s.uid, v: false }))} />
-          </div>
-        ))}
+      <h2>Archive</h2>
+      <div class="toggle">
+        <span>
+          <b>{plural(archived.value.length, "session")}</b>
+          <small>Out of the list, but not deleted. There you can restore, merge or delete them</small>
+        </span>
+        <Btn sm onClick={() => showAway(true)}>
+          Show
+        </Btn>
+      </div>
     </section>
   ) : null;
-};

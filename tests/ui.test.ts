@@ -208,14 +208,80 @@ it.concurrent(
     R.asked = $$(".user").every((x) => /^\\d\\d:\\d\\d$/.test(x.querySelector(".um time").textContent) && seen(x.querySelector(".um")));
     R.day = txt(".say-d");
     R.days = $$(".say-d").length;
+    // By the window's clock, which is that of this Mac also when the test has another one. With the year when it is not this one.
+    const d = new Date(${old.created});
+    const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+    R.want = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year });
     baton.command("open", ${JSON.stringify(main)});
     await U(() => $(".ttl h1") && txt(".ttl h1") !== ${JSON.stringify(old.title)} && $(".say"));
     R.today = new Set($$(".say-d").map((x) => x.textContent)).size === $$(".say-d").length;`);
     expect(r).toMatchObject({ said: true, asked: true, days: 1, today: true });
-    // With the year when it is not this one, so that this holds in January as well.
-    const d = new Date(old.created),
-      year = d.getFullYear() === new Date().getFullYear() ? undefined : ("numeric" as const);
-    expect(r.day).toBe(d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year }));
+    expect(r.day).toMatch(/^\w{3} \d{1,2} \w{3}/);
+    expect(r.day).toBe(r.want);
+  },
+  25000,
+);
+
+it.concurrent(
+  "hand off to the same subscription: it goes on with the settings of the session, in a new one",
+  async () => {
+    const r = await ui(`
+    baton.command("open", ${JSON.stringify(main)});
+    (await U(() => $('[title^="Hand off to another agent or"]'))).click();
+    await U(() => $(".sheet .ag.on") && $(".sheet .brief"));
+    const mine = () => $$(".sheet .ag").find((b) => b.textContent.includes("Claude Work"));
+    R.first = [!!mine(), mine().classList.contains("on")];
+    mine().click();
+    await U(() => mine().classList.contains("on") && $$(".sheet p").some((p) => p.textContent.startsWith("A new session with the same")));
+    R.whole = !!B("Whole conversation", $(".sheet"));
+    R.model = txt('.sheet .chip[title="Model"]').trim();
+    const old = txt(".ttl h1");
+    $$(".sheet button").find((b) => b.textContent.trim() === "Hand off").click();
+    await U(() => !$(".sheet") && txt(".ttl h1") && txt(".ttl h1") !== old);
+    R.title = txt(".ttl h1").replace(old, "…");`);
+    expect(r).toEqual({ first: [true, false], whole: false, model: "Opus 5.6", title: "… (continued)" });
+  },
+  25000,
+);
+
+it.concurrent(
+  "full access is asked about on top of the sheet, which keeps everything that was entered",
+  async () => {
+    const r = await ui(`
+    baton.command("new");
+    const t = await U(() => $(".sheet textarea"));
+    await U(() => $(".ag.on"));
+    V(t, "a request that must not get lost");
+    $$(".ag").find((b) => b.textContent.includes("Claude 2")).click();
+    const chip = () => $('.sheet .chip[title="What it may do without asking"]'),
+      ask = async () => {
+        chip().click();
+        (await U(() => $$(".pop button").find((b) => b.textContent.startsWith("Full access")))).click();
+        await U(() => $$(".sheet").length === 2 && B("Give access"));
+      },
+      state = () => [$$(".sheet").length, $(".sheet textarea")?.value, $(".ag.on")?.textContent.includes("Claude 2"), chip()?.textContent.trim()];
+    await U(() => $(".ag.on").textContent.includes("Claude 2"));
+    await ask();
+    // Closes the question and nothing else. In a hidden window the closed menu may still take the first one.
+    for (let i = 0; i < 20 && B("Give access"); i++) {
+      K(document.body, "Escape");
+      await W(60);
+    }
+    await W(100);
+    R.no = state();
+    await ask();
+    B("Give access").click();
+    await U(() => chip()?.textContent.trim() === "Full");
+    await W(100);
+    R.yes = state();
+    B("Start", $(".sheet")).click();
+    await U(() => !$(".sheet") && txt(".ttl h1").startsWith("a request that must"));
+    R.level = txt('.comp .chip[title="What it may do without asking"]').trim();`);
+    expect(r).toEqual({
+      no: [1, "a request that must not get lost", true, "Ask"],
+      yes: [1, "a request that must not get lost", true, "Full"],
+      level: "Full",
+    });
   },
   25000,
 );

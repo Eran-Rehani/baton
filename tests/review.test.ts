@@ -91,7 +91,8 @@ test("the company account gets the brief of a personal session, never its record
   const first = (await items(n))[0].text;
   expect(first).toContain("personal but useful at work");
   expect(first).not.toContain("handoffs/");
-  expect(last(".claude-work").args).not.toContain("--add-dir");
+  // Its own folder for attached files is there, but nothing that leads to the record of the personal session.
+  expect((last(".claude-work").args as string[]).filter((x) => x.includes("handoffs"))).toEqual([]);
   expect(existsSync(own.file)).toBe(false);
   const c2 = await call("handoff", { uid: u, account: "claude-2", mode: "brief", text: own.text, file: own.file });
   await idle(c2);

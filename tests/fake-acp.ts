@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // A scripted ACP agent for tests and screenshots. No model, no network. The prompt text selects the behaviour.
 const enc = (o: any) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...o }) + "\n");
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { useDoor } from "./use-door.ts";
 let n = 100;
@@ -156,12 +156,24 @@ for await (const c of Bun.stdin.stream() as any) {
               agentCapabilities: {
                 loadSession: true,
                 mcpCapabilities: { http: true },
-                sessionCapabilities: { list: {}, resume: {}, close: {}, fork: {} },
+                // OpenCode can delete a conversation over the protocol, Antigravity cannot.
+                sessionCapabilities: {
+                  list: {},
+                  resume: {},
+                  close: {},
+                  fork: {},
+                  ...(process.env.ACP_DELETES ? { delete: {} } : {}),
+                },
               },
             };
             break;
-          case "session/list":
-            r = { sessions: [] };
+          case "session/list": {
+            const f = join(process.env.HOME!, "acp-sessions.json"); // for the tests that need a list
+            r = { sessions: existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : [] };
+            break;
+          }
+          case "session/delete":
+            appendFileSync(join(process.env.HOME!, "acp-deleted.log"), p.sessionId + "\n");
             break;
           case "session/new": {
             const id = "fake-" + Math.random().toString(36).slice(2, 10);

@@ -2,11 +2,15 @@
 // stays closed to phones until someone decides otherwise. A phone cannot open terminals, change settings or accounts, trust a folder,
 // allow paid models, make lasting permission rules, or raise an agent above the level the owner chose for it on the Mac.
 import { onlyOnce, rpc, type Client } from "./api.ts";
+import { rule } from "./calendar.ts";
 import { account, prefs } from "./config.ts";
 import { record } from "./devices.ts";
 import * as hub from "./hub.ts";
+import { LONGEST, titleOf } from "./ideas.ts";
 import type { Machine } from "./machines/types.ts";
 import { isMetered } from "./policy.ts";
+import { LONGEST as WORDS } from "./pictures/kinds.ts";
+import { MOST } from "./prompt.ts";
 import * as relay from "./relay.ts";
 import type { Access, Account, AccountCaps, Choice, Item, Monitor, Pending, Prefs, Session, Trigger } from "./types.ts";
 import { HOME, expand, now, tilde } from "./util.ts";
@@ -27,6 +31,14 @@ const session = (v: unknown) => {
   const u = text(v, 200, "session");
   return hub.view(u) ? u : no("This session no longer exists");
 };
+const privateSession = (v: unknown) => {
+  const u = session(v);
+  return hub.isPrivate(u) ? u : no("This is not a private session");
+};
+const normalSession = (v: unknown) => {
+  const u = session(v);
+  return hub.isPrivate(u) ? no("Not available in a private session") : u;
+};
 const agent = (v: unknown): Account => {
   const a = account(text(v, 60, "agent"));
   return a?.enabled && a.installed ? a : no("This agent is not available");
@@ -35,7 +47,8 @@ const agent = (v: unknown): Account => {
 const folder = (v: unknown) => {
   const p = expand(text(v, 1000, "folder"));
   if (!p.startsWith("/")) return no("Choose a folder");
-  return hub.all().some((s) => s.cwd === p || s.project === p) ? p : no("Open a new folder on the Mac first");
+  // A folder of another machine is not known here, whatever its path.
+  return hub.all().some((s) => !s.place && (s.cwd === p || s.project === p)) ? p : no("Open a new folder on the Mac first");
 };
 const LEVELS: Access[] = ["plan", "ask", "edits", "auto", "full"];
 /** The highest level a phone may give: what the owner set as this agent's default on the Mac, at least "ask", never full access. */
@@ -61,6 +74,14 @@ const model = (a: Account, v: unknown) => {
   const known = hub.capsOf(a.id)?.models || [];
   return known.some((x) => x.id === m) || m === prefs.defaults[a.id]?.model ? m : no("Unknown model");
 };
+/** What would really run when a phone names no model. With an account that has paid models as well, it has to be known not to be one of them;
+ * also when the owner has allowed such models, because that is for the Mac. */
+const covered = (a: Account, m?: string) => {
+  const real = m ?? prefs.defaults[a.id]?.model ?? hub.capsOf(a.id)?.defaultModel;
+  return a.metered?.length && (!real || isMetered(a, real))
+    ? no("This model bills per token. Choose another one, or use it on the Mac.")
+    : m;
+};
 const pictures = (v: unknown) =>
   Array.isArray(v) && v.length
     ? v
@@ -74,13 +95,32 @@ const spec = (p: any) => {
   const a = agent(p.account);
   return {
     account: a.id,
-    model: model(a, p.model),
+    model: covered(a, model(a, p.model)),
     effort: maybe(p.effort, 20, "effort"),
     access: access(a.id, p.access),
     confirm: yes(p.confirm),
   };
 };
 const PROMPT = 60_000;
+/** Making pictures from the phone is the owner's choice. Looking at them is part of looking at the session. */
+const painter = (p: any) => {
+  if (!prefs.pictures.phone) no("Pictures are made on the Mac only. You can change that there, in the settings");
+  return { uid: session(p.uid) };
+};
+const count = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e6 ? (v as number) : no("Choose a picture"));
+const idea = (p: any) => {
+  const id = text(p.id, 60, "entry");
+  return { id: titleOf(id) === undefined ? no("This entry no longer exists") : id };
+};
+/** What a phone may change in an entry, and how long it may be. */
+const FIELDS = { title: 300, text: 40_000, step: 2000, setup: 2000, category: 200, kind: 20, stage: 20 };
+const fields = (s: any) => {
+  const set: any = {};
+  for (const [k, max] of Object.entries(FIELDS)) if (s?.[k] !== undefined) set[k] = text(s[k], max, k);
+  for (const k of ["open", "decided"])
+    if (s?.[k] !== undefined) set[k] = Array.isArray(s[k]) ? s[k].slice(0, 40).map((x: unknown) => text(x, 1000, k)) : no(`Missing: ${k}`);
+  return set;
+};
 
 /** The buttons a phone offers. Lasting rules and higher levels are given on the Mac. */
 export function choices(s: Pick<Session, "account">, p: Pending): Choice[] {
@@ -114,19 +154,34 @@ function answer(p: any) {
     ? { uid, id: q.id, answer: { choice: c, text: say }, confirm }
     : no("Choose this on the Mac");
 }
+/** A scheduled message. What starts new sessions is made, run and changed on the Mac. */
+const message = (v: unknown): Trigger & { do: { type: "send" } } => {
+  const id = text(v, 40, "message"),
+    t = relay.triggers().find((x) => x.id === id);
+  return t?.do.type === "send" ? (t as any) : no("This message is no longer waiting");
+};
 function trigger(p: any) {
   if (p.do?.type !== "send") return no("Only messages can be scheduled from a phone");
   const w = p.when || {},
-    uid = open(p.do.uid);
+    uid = open(p.do.uid),
+    id = p.id == null ? undefined : message(p.id).id,
+    repeat = p.repeat == null ? undefined : (rule(p.repeat) ?? no("Choose a time and at least one day"));
   const when =
-    w.type === "time" && Number.isFinite(w.at)
-      ? { type: "time", at: +w.at }
+    repeat || (w.type === "time" && Number.isFinite(w.at))
+      ? { type: "time", at: +w.at || 0 }
       : w.type === "quota"
         ? { type: "quota", account: agent(w.account).id, window: text(w.window, 60, "window") }
         : w.type === "session"
           ? { type: "session", uid: session(w.uid) }
           : no("Choose when to send it");
-  return { when, do: { type: "send", uid, text: text(p.do.text, PROMPT, "message") }, label: text(p.label ?? "", 200, "label") };
+  return {
+    id,
+    when,
+    repeat,
+    do: { type: "send", uid, text: text(p.do.text, PROMPT, "message") },
+    label: text(p.label ?? "", 200, "label"),
+    way: p.way === "here" || p.way === "new" ? p.way : undefined,
+  };
 }
 
 // ---------------------------------------------------------------- the list
@@ -138,6 +193,8 @@ interface Rule {
   shape?: (r: any, c: Client) => any;
 }
 const u = (p: any) => ({ uid: session(p.uid) });
+/** What the owner has selected in the list. */
+const several = (v: unknown) => (Array.isArray(v) && v.length ? v.slice(0, 200).map(session) : no("Select a session first"));
 const work = (p: any) => ({ uid: open(p.uid) });
 /** One session is on the screen; a few more may still be followed. The oldest is let go. */
 function follow(p: any, c: Client) {
@@ -147,8 +204,13 @@ function follow(p: any, c: Client) {
 }
 const RULES: Record<string, Rule> = {
   hello: { clean: () => ({}) },
-  boot: { max: 30, clean: () => ({}), shape: (r) => boot(r) },
-  open: { clean: follow, shape: (r) => ({ ...r, session: r.session && forPhone(r.session), items: r.items.map(item) }) },
+  boot: { max: 30, clean: () => ({}), shape: (r, c) => boot(r, c.device?.scope === "act") },
+  open: {
+    clean: follow,
+    shape: (r) => ({ ...r, session: r.session && forPhone(r.session), items: r.items.map(item), recap: trimRecap(r.recap) }),
+  },
+  recap: { act: true, spawns: true, max: 10, clean: (p) => ({ uid: normalSession(p.uid) }), shape: (r) => trimRecap(r) },
+  recapClear: { act: true, clean: (p) => ({ uid: normalSession(p.uid) }) },
   close: { clean: u },
   earlier: {
     clean: (p) => ({ ...u(p), before: text(p.before, 200, "position"), until: maybe(p.until, 200, "position") }),
@@ -156,6 +218,14 @@ const RULES: Record<string, Rule> = {
   },
   subagent: { max: 30, clean: (p) => ({ ...u(p), agent: text(p.agent, 200, "agent") }), shape: (r: Item[]) => r.slice(-200).map(item) },
   result: { clean: u },
+  guide: { max: 6, clean: () => ({}) },
+  jobOutput: {
+    max: 60,
+    clean: (p) => ({ ...u(p), id: text(p.id, 80, "command") }),
+    shape: (r) => r && { ...r, text: r.text.slice(-MAX_OUT) },
+  },
+  jobStop: { act: true, clean: (p) => ({ ...u(p), id: text(p.id, 80, "command") }) },
+  find: { max: 60, clean: (p) => ({ ...u(p), q: text(p.q, 200, "search") }) },
   search: { max: 60, clean: (p) => ({ q: text(p.q, 200, "search") }) },
   insights: { max: 20, clean: (p) => ({ days: [7, 30, 90].includes(+p.days) ? +p.days : 0 }) },
   quotaHistory: { clean: (p) => ({ account: agent(p.account).id, hours: Math.min(24 * 14, Math.max(1, +p.hours || 24)) }) },
@@ -175,12 +245,21 @@ const RULES: Record<string, Rule> = {
     }),
   },
   refreshQuota: { max: 3, clean: () => ({}) },
-  systems: { max: 6, clean: () => ({}), shape: (r: Monitor[]) => r.map(monitor) },
-  // Machines: how they are, their jobs, and the end of a job's output. Files, terminals, screens and cancelling stay on the Mac.
-  machines: { max: 12, clean: () => ({}), shape: (r: Machine[]) => r.map(computer) },
+  systems: { max: 6, clean: () => ({}), shape: (r: Monitor[], c) => r.map((m) => monitor(m, c.device?.scope === "act")) },
+  // Machines: how they are, their jobs, and the end of a job's output. Files, terminals, screens and cancelling stay on the Mac;
+  // an act phone may open a machine's preconfigured one-time-code login (never a shell, never logged).
+  machines: {
+    max: 12,
+    clean: (p) => ({ force: p.force === true, id: maybe(p.id, 60, "machine") }),
+    shape: (r: Machine[], c) => r.map((m) => computer(m, c.device?.scope === "act")),
+  },
   machineJob: { max: 20, clean: (p) => ({ id: text(p.id, 60, "machine"), job: text(p.job, 40, "job") }) },
   machineLog: { max: 20, clean: (p) => ({ id: text(p.id, 60, "machine"), job: text(p.job, 40, "job") }) },
   machineWatch: { act: true, clean: (p) => ({ id: text(p.id, 60, "machine"), job: text(p.job, 80, "job"), on: p.on === true }) },
+  machineLoginStart: { act: true, max: 6, clean: (p) => ({ id: text(p.id, 60, "machine") }) },
+  machineLoginSend: { act: true, max: 20, clean: (p) => ({ id: text(p.id, 60, "login"), text: text(p.text ?? "", 512, "answer") }) },
+  machineLoginCancel: { act: true, max: 20, clean: (p) => ({ id: text(p.id, 60, "login") }) },
+  machineConnected: { act: true, max: 20, clean: (p) => ({ id: text(p.id, 60, "machine") }) },
 
   send: {
     act: true,
@@ -196,14 +275,23 @@ const RULES: Record<string, Rule> = {
   start: {
     act: true,
     spawns: true,
-    clean: (p) => ({
-      ...spec(p),
-      cwd: folder(p.cwd),
-      prompt: text(p.prompt, PROMPT, "message"),
-      images: pictures(p.images),
-      worktree: p.worktree === true,
-    }),
+    clean: (p) => {
+      const priv = p.private === true,
+        s = spec(p);
+      if (priv && account(s.account)?.group === "institutional") return no(`${account(s.account)!.label} cannot be used in private mode`);
+      return {
+        ...s,
+        access: priv ? "ask" : s.access,
+        cwd: priv ? "" : folder(p.cwd),
+        prompt: text(priv ? (p.prompt ?? "") : p.prompt, PROMPT, "message"),
+        images: pictures(p.images),
+        worktree: !priv && p.worktree === true,
+        private: priv || undefined,
+      };
+    },
   },
+  privateEnd: { act: true, clean: (p) => ({ uid: privateSession(p.uid) }) },
+  privateFiles: { max: 30, clean: (p) => ({ uid: privateSession(p.uid) }) },
   answer: { act: true, clean: answer },
   configure: {
     act: true,
@@ -220,15 +308,16 @@ const RULES: Record<string, Rule> = {
     },
   },
   interrupt: { act: true, clean: u },
-  release: { act: true, clean: u },
+  release: { act: true, clean: (p) => ({ uid: normalSession(p.uid) }) },
   unqueue: { act: true, clean: (p) => ({ ...u(p), id: text(p.id, 80, "message") }) },
   branch: {
     act: true,
     spawns: true,
     clean: (p) => {
-      const { uid } = u(p),
+      const uid = normalSession(p.uid),
         s = hub.view(uid)!,
         level = Math.min(Math.max(0, LEVELS.indexOf((s.access || "ask") as Access)), top(s.account));
+      if (isMetered(account(s.account)!, hub.modelOf(uid))) return no("This session's model bills per token. Continue it on the Mac.");
       // Trust and money are asked about again; only the folder rule of the session itself carries over.
       return {
         uid,
@@ -237,33 +326,131 @@ const RULES: Record<string, Rule> = {
       };
     },
   },
-  takeover: { act: true, spawns: true, clean: u },
-  pin: { act: true, clean: (p) => ({ ...u(p), v: p.v === true }) },
-  archive: { act: true, clean: (p) => ({ ...u(p), v: p.v === true }) },
-  rename: { act: true, clean: (p) => ({ ...u(p), title: text(p.title, 200, "title") }) },
-  annotate: { act: true, clean: (p) => ({ ...u(p), note: text(p.note, 5000, "note") }) },
+  backTo: {
+    act: true,
+    spawns: true,
+    clean: (p) => ({ uid: normalSession(open(p.uid)), item: text(p.item, 200, "message"), confirm: yes(p.confirm) }),
+  },
+  takeover: { act: true, spawns: true, clean: (p) => ({ uid: normalSession(p.uid) }) },
+  pin: { act: true, clean: (p) => ({ uid: normalSession(p.uid), v: p.v === true }) },
+  archive: {
+    act: true,
+    clean: (p) => ({ ...(p.uids ? { uids: several(p.uids).map(normalSession) } : { uid: normalSession(p.uid) }), v: p.v === true }),
+  },
+  // Renaming and removing folders of the list, and deleting sessions, stay on the Mac.
+  folderPut: {
+    act: true,
+    clean: (p) => ({ uids: several(p.uids).map(normalSession), name: maybe(p.name, 60, "name"), folder: maybe(p.folder, 40, "folder") }),
+  },
+  rename: { act: true, clean: (p) => ({ uid: normalSession(p.uid), title: text(p.title, 200, "title") }) },
+  // Pictures go to the owner's own PC and to no agent. Copying them into a project or a folder, and the server there, stay on the Mac.
+  pictures: { clean: u },
+  pictureMake: {
+    act: true,
+    max: 12,
+    clean: (p) => ({
+      ...painter(p),
+      text: maybe(p.text, WORDS, "description"),
+      how: maybe(p.how, 10, "kind"),
+      from: p.from == null ? undefined : count(p.from),
+      model: maybe(p.model, 30, "model"),
+      shape: maybe(p.shape, 20, "shape"),
+      style: p.style === "" ? "" : maybe(p.style, 40, "style"),
+    }),
+  },
+  pictureStart: {
+    act: true,
+    max: 6,
+    clean: (p) => {
+      const priv = p.private === true;
+      return {
+        ...(prefs.pictures.phone ? {} : no("Pictures are made on the Mac only. You can change that there, in the settings")),
+        cwd: priv ? "" : folder(p.cwd),
+        text: text(p.text, WORDS, "description"),
+        model: maybe(p.model, 30, "model"),
+        shape: maybe(p.shape, 20, "shape"),
+        style: p.style === "" ? "" : maybe(p.style, 40, "style"),
+        private: priv || undefined,
+      };
+    },
+  },
+  pictureStop: { act: true, clean: (p) => ({ ...u(p), n: count(p.n) }) },
+  pictureRetry: { act: true, max: 12, clean: (p) => ({ ...painter(p), n: count(p.n), anyway: p.anyway === true }) },
+  pictureOwn: {
+    act: true,
+    max: 12,
+    clean: (p) => ({ ...painter(p), image: pictures([p.image])?.[0] ?? no("Choose a picture") }),
+  },
+  pictureGive: { act: true, max: 12, clean: (p) => ({ ...work(p), n: count(p.n) }) },
+  annotate: { act: true, clean: (p) => ({ uid: normalSession(p.uid), note: text(p.note, 5000, "note") }) },
+  // The owner's word, given from wherever they are. A new session for it is started on the Mac.
+  leasePass: {
+    act: true,
+    spawns: true,
+    clean: (p) => ({ to: normalSession(open(p.to)), force: p.force === true, confirm: yes(p.confirm) }),
+  },
+  leaseFree: { act: true, clean: (p) => ({ force: p.force === true, confirm: yes(p.confirm) }) },
+  leaseStop: { act: true, clean: () => ({}) },
+  noticeAway: { act: true, clean: (p) => ({ id: maybe(p.id, 100, "message") }) },
   read: { act: true, clean: u },
   unread: { act: true, clean: u },
   brief: {
     max: 20,
-    clean: (p) => ({ ...u(p), account: p.account ? agent(p.account).id : undefined }),
+    clean: (p) => ({ uid: normalSession(p.uid), account: p.account ? agent(p.account).id : undefined }),
     shape: (r) => ({ text: r.text.replace(/\n+## Full record[\s\S]*$/, "") }),
   },
   handoff: {
     act: true,
     spawns: true,
     clean: (p) => ({
-      ...u(p),
+      uid: normalSession(p.uid),
       ...spec(p),
       mode: p.mode === "move" ? "move" : "brief",
       text: maybe(p.text, 100_000, "brief"),
       instruction: maybe(p.instruction, PROMPT, "instruction"),
     }),
   },
+  // The text is put together on the Mac, and only there it can be read and changed beforehand: it can be a megabyte long.
+  mergeLook: {
+    max: 20,
+    clean: (p) => {
+      const a = agent(p.account);
+      return { uids: several(p.uids).map(normalSession), account: a.id, model: model(a, p.model), small: p.small === true };
+    },
+    shape: (r) => ({ ...r, text: "" }),
+  },
+  merge: {
+    act: true,
+    spawns: true,
+    clean: (p) => ({
+      draft: text(p.draft, 40, "text"),
+      ...spec(p),
+      cwd: folder(p.cwd),
+      title: maybe(p.title, 200, "title"),
+      instruction: maybe(p.instruction, PROMPT, "instruction"),
+      archive: p.archive === true,
+    }),
+  },
   crosscheck: {
     act: true,
     spawns: true,
-    clean: (p) => ({ ...u(p), ...spec({ ...p, access: undefined }), focus: maybe(p.focus, 5000, "focus") }),
+    clean: (p) => ({ uid: normalSession(p.uid), ...spec({ ...p, access: undefined }), focus: maybe(p.focus, 5000, "focus") }),
+  },
+  carryOn: {
+    act: true,
+    spawns: true,
+    clean: (p) => ({ uid: open(p.uid), text: maybe(p.text, PROMPT, "message"), images: pictures(p.images), confirm: yes(p.confirm) }),
+  },
+  shrink: { act: true, clean: (p) => ({ uid: open(p.uid) }) },
+  setWay: {
+    act: true,
+    clean: (p) => {
+      const id = text(p.id, 40, "message"),
+        t = relay.triggers().find((x) => x.id === id && ["armed", "missed", "paused"].includes(x.state));
+      if (t?.do.type !== "send") return no("This message is no longer waiting");
+      open(t.do.uid);
+      return { id, way: p.way === "here" || p.way === "new" ? p.way : undefined };
+    },
   },
   sendBack: {
     act: true,
@@ -301,17 +488,126 @@ const RULES: Record<string, Rule> = {
   winner: { act: true, clean: (p) => ({ id: text(p.id, 40, "comparison"), uid: session(p.uid) }) },
   dropEnsemble: { act: true, clean: (p) => ({ id: text(p.id, 40, "comparison") }) },
   trigger: { act: true, spawns: true, clean: trigger, shape: (r) => ({ dueAt: r.dueAt }) },
-  cancelTrigger: { act: true, clean: (p) => ({ id: text(p.id, 40, "message") }) },
+  cancelTrigger: { act: true, clean: (p) => ({ id: message(p.id).id }) },
   fireTrigger: {
     act: true,
     spawns: true,
     clean: (p) => {
-      const id = text(p.id, 40, "message"),
-        t = relay.triggers().find((x) => x.id === id && (x.state === "armed" || (x.state === "missed" && x.goOn)));
-      if (t?.do.type !== "send") return no("This message is no longer waiting");
+      const t = message(p.id);
+      if (!(t.state === "armed" || t.repeat || (t.state === "missed" && t.goOn))) return no("This message is no longer waiting");
       open(t.do.uid);
-      return { id, confirm: yes(p.confirm) };
+      return { id: t.id, confirm: yes(p.confirm) };
     },
+  },
+  pauseTrigger: {
+    act: true,
+    spawns: (q) => (q.on ? 0 : 1),
+    clean: (p) => {
+      const t = message(p.id),
+        on = p.on === true;
+      if (!on) open(t.do.uid);
+      return { id: t.id, on };
+    },
+    shape: (r) => ({ dueAt: r.dueAt }),
+  },
+  // New ones only. One that the owner knows by its name may later be sent from the Mac, to an agent with more rights than a phone can give:
+  // what it says is changed there.
+  promptSave: {
+    act: true,
+    max: 10,
+    clean: (p) =>
+      p.id == null
+        ? { name: text(p.name, MOST.name, "name"), text: text(p.text, MOST.text, "prompt") }
+        : no("Saved prompts are changed on the Mac"),
+  },
+  // Ideas: writing them down, reading them and going on with them. Deleting, merging, new folders and the choice of the model that reads
+  // them stay on the Mac.
+  ideas: { max: 30, clean: () => ({}) },
+  ideaRaw: { max: 60, clean: (p) => ({ id: text(p.id, 60, "text") }) },
+  ideaPour: {
+    act: true,
+    max: 20,
+    clean: (p) => ({
+      id: maybe(p.id, 60, "text"),
+      text: text(p.text, LONGEST, "text"),
+      at: Number.isFinite(p.at) ? +p.at : undefined,
+    }),
+  },
+  ideaSort: { act: true, max: 10, clean: (p) => ({ id: text(p.id, 60, "text") }) },
+  ideaAsIs: { act: true, clean: (p) => ({ id: text(p.id, 60, "text") }) },
+  ideaTakeLeft: { act: true, clean: (p) => ({ id: text(p.id, 60, "text") }) },
+  ideaSet: { act: true, clean: (p) => ({ ...idea(p), set: fields(p.set) }) },
+  ideaNote: { act: true, clean: (p) => ({ ...idea(p), note: maybe(p.note, 60, "note"), text: text(p.text ?? "", 10_000, "note") }) },
+  ideaTalk: {
+    act: true,
+    spawns: true,
+    clean: (p) => {
+      const a = p.account ? agent(p.account) : undefined;
+      return {
+        ...idea(p),
+        account: a?.id,
+        model: a && covered(a, model(a, p.model)),
+        effort: maybe(p.effort, 20, "effort"),
+        fresh: p.fresh === true,
+        confirm: yes(p.confirm),
+      };
+    },
+  },
+  ideaRewrite: { act: true, max: 6, clean: idea },
+  ideaSetup: { act: true, max: 6, clean: idea },
+  ideaSettle: { act: true, clean: (p) => ({ ...idea(p), use: p.use === true }) },
+  ideaBrief: { max: 20, clean: idea, shape: ({ fresh, ...r }) => r },
+  ideaPush: {
+    act: true,
+    spawns: true,
+    clean: (p) => ({
+      ...idea(p),
+      ...spec(p),
+      cwd: folder(p.cwd),
+      prompt: text(p.prompt, PROMPT, "brief"),
+      images: pictures(p.images),
+      worktree: p.worktree === true,
+    }),
+  },
+  historyState: { max: 30, clean: () => ({}), shape: (r) => trimHistoryState(r) },
+  historyList: {
+    max: 20,
+    clean: (p) => ({ limit: Math.min(200, Math.max(1, Number(p?.limit) || 120)) }),
+    shape: (l) => (Array.isArray(l) ? l.map(trimHistoryEntry) : []),
+  },
+  historyUpdate: { act: true, max: 4, clean: () => ({}), shape: (r) => trimHistoryState(r) },
+  historyStop: { act: true, max: 10, clean: () => ({}), shape: (r) => trimHistoryState(r) },
+  historyRefreshOne: {
+    act: true,
+    max: 6,
+    clean: (p) => ({ uid: normalSession(p.uid) }),
+    shape: (r) => (r ? trimHistoryEntry(r) : null),
+  },
+  suggestState: { max: 30, clean: () => ({}), shape: (r) => trimSuggest(r) },
+  suggestRun: {
+    act: true,
+    max: 4,
+    clean: (p) => ({ scope: p?.scope === "7d" || p?.scope === "30d" ? p.scope : "all" }),
+    shape: (r) => trimSuggest(r),
+  },
+  suggestDismiss: {
+    act: true,
+    max: 30,
+    clean: (p) => ({ id: text(p.id, 60, "suggestion") }),
+    shape: (r) => trimSuggest(r),
+  },
+  duplicateCheck: {
+    max: 60,
+    clean: (p) =>
+      p.private === true
+        ? { prompt: "", cwd: "", private: true }
+        : {
+            prompt: text(p.prompt ?? "", PROMPT, "message"),
+            cwd: maybe(p.cwd, 1000, "folder") ?? "",
+            ideaId: maybe(p.ideaId, 60, "idea"),
+            limit: Math.min(3, Math.max(1, Number(p.limit) || 2)),
+          },
+    shape: (l) => (Array.isArray(l) ? l.slice(0, 3).map(trimDuplicate) : []),
   },
 };
 export const allowed = () => Object.keys(RULES);
@@ -340,7 +636,12 @@ export async function run(c: Client, m: string, p: any, key: string | null = nul
   if (r.max && !under(`${d.id}:${m}`, r.max, 60_000)) return many();
   const q = r.clean(p || {}, c);
   if (r.spawns) for (let n = r.spawns === true ? 1 : r.spawns(q); n > 0; n--) if (!under(`${d.id}:*`, 15, 600_000)) return many();
-  if (r.act && !["read", "unread"].includes(m)) record(d.id, m, q.uid || q.account || q.id || "");
+  const isPrivCall =
+    q.private === true ||
+    (typeof q.uid === "string" && hub.isPrivate(q.uid)) ||
+    (Array.isArray(q.uids) && q.uids.some((x: unknown) => typeof x === "string" && hub.isPrivate(x)));
+  if (r.act && !isPrivCall && !["read", "unread", "machineLoginSend", "machineLoginCancel", "machineConnected"].includes(m))
+    record(d.id, m, q.uid || q.uids?.[0] || q.account || q.id || "");
   try {
     const v = await rpc[m](q, c);
     return r.shape ? r.shape(v, c) : v;
@@ -354,6 +655,24 @@ export async function run(c: Client, m: string, p: any, key: string | null = nul
 
 // ---------------------------------------------------------------- what a phone gets to see
 const MAX_OUT = 6000;
+const trimRecap = (r: any) => (r ? { ...r, text: r.text?.slice(0, 8000), error: r.error?.slice(0, 400) } : null);
+const trimHistoryState = (s: any) => (s ? { ...s, path: undefined, error: s.error?.slice(0, 400) } : null);
+const trimHistoryEntry = (e: any) => ({ ...e, done: e.done?.slice(0, 1200), open: e.open?.slice(0, 900) });
+const trimDuplicate = (m: any) => ({
+  ...m,
+  title: m.title?.slice(0, 160),
+  reason: m.reason?.slice(0, 180),
+  sharedTerms: Array.isArray(m.sharedTerms) ? m.sharedTerms.slice(0, 6) : [],
+});
+const trimSuggest = (s: any) =>
+  s
+    ? {
+        ...s,
+        error: s.error?.slice(0, 400),
+        continue: (s.continue || []).slice(0, 3),
+        fresh: (s.fresh || []).slice(0, 3),
+      }
+    : null;
 /** Very long tool output is shortened: phones are often on mobile data. Requests for a decision are never shortened. */
 function item(i: Item): Item {
   if (i.k !== "tool") return i;
@@ -374,8 +693,14 @@ export const forPhone = (s: Session): Session => ({
   pending: s.pending.map((p) => ({ ...p, choices: choices(s, p) })),
 });
 const relevant = (s: Session) => s.origin !== "automated" || s.status !== "idle" || s.pinned;
-const monitor = ({ path, action, ...m }: Monitor): Monitor => m;
-const computer = (m: Machine): Machine => ({ ...m, can: { shells: [], files: false } });
+const monitor = ({ path: _p, action, ...m }: Monitor, act = false): Monitor => ({
+  ...m,
+  ...(act && action?.id?.startsWith("login-machine:") ? { action } : {}),
+});
+const computer = (m: Machine, act = false): Machine => ({
+  ...m,
+  can: { shells: [], files: false, ...(act && m.can.login ? { login: true } : {}) },
+});
 const settings = (p: Prefs) => ({ ...p, policyOk: {}, allowMetered: false });
 const person = (a: Account) => ({
   id: a.id,
@@ -387,6 +712,7 @@ const person = (a: Account) => ({
   group: a.group,
   enabled: a.enabled,
   installed: a.installed,
+  signedOut: a.signedOut && { since: a.signedOut.since, why: "" },
   history: a.history,
   policy: a.policy?.note ? { note: a.policy.note } : undefined,
   bin: "",
@@ -394,24 +720,39 @@ const person = (a: Account) => ({
 });
 const abilities = (id: string, c: AccountCaps | null | undefined) =>
   c && { ...c, access: c.access.filter((x) => LEVELS.indexOf(x) <= top(id)), models: c.models.filter((m) => !m.metered) };
-const messages = (l: Trigger[]) => l.filter((t) => t.do.type === "send");
-function boot(b: any) {
+/** Messages as they are. Of a schedule that starts sessions: that it exists, when, and how it went; not what it asks. */
+const messages = (l: Trigger[]) =>
+  l.flatMap((t): Trigger[] =>
+    t.do.type === "send"
+      ? [t]
+      : t.do.type === "start" && t.repeat
+        ? [{ ...t, do: { type: "start", spec: { account: t.do.spec.account, cwd: t.do.spec.cwd, prompt: "" } } }]
+        : [],
+  );
+function boot(b: any, act = false) {
   const list = (b.sessions as Session[]).filter(relevant),
     keep = new Set(b.links.flatMap((l: any) => [l.from, l.to]));
   return {
     version: b.version,
     home: HOME,
     accounts: b.accounts.map(person),
-    sessions: list.filter((s, n) => n < 400 || s.pinned || s.status !== "idle" || keep.has(s.uid)).map(forPhone),
+    sessions: list.filter((s, n) => n < 400 || s.pinned || s.idea || s.private || s.status !== "idle" || keep.has(s.uid)).map(forPhone),
     caps: Object.fromEntries(Object.entries(b.caps).map(([k, v]) => [k, abilities(k, v as AccountCaps)])),
     quotas: b.quotas,
     prefs: settings(b.prefs),
     links: b.links,
     ensembles: b.ensembles,
     triggers: messages(b.triggers),
-    systems: b.systems.map(monitor),
-    machines: b.machines.map(computer),
+    prompts: b.prompts,
+    folders: b.folders,
+    paints: b.paints,
+    systems: b.systems.map((m: Monitor) => monitor(m, act)),
+    machines: b.machines.map((m: Machine) => computer(m, act)),
     watches: b.watches,
+    notices: b.notices,
+    lease: b.lease,
+    history: trimHistoryState(b.history),
+    suggest: trimSuggest(b.suggest),
     indexing: b.indexing,
   };
 }
@@ -424,9 +765,16 @@ export function event(e: any, c: Client): unknown {
     }
     case "items":
       return c.subs.has(e.uid) ? { ...e, items: e.items.map(item) } : null;
+    case "pictures":
     case "drop":
     case "reset":
       return c.subs.has(e.uid) ? e : null;
+    case "recap":
+      return c.subs.has(e.uid) ? { ...e, recap: trimRecap(e.recap) } : null;
+    case "history":
+      return { t: "history", state: trimHistoryState(e.state) };
+    case "suggest":
+      return { t: "suggest", state: trimSuggest(e.state) };
     case "gone":
     case "badge":
     case "quotas":
@@ -434,7 +782,12 @@ export function event(e: any, c: Client): unknown {
     case "watches":
     case "ensembles":
     case "indexing":
+    case "prompts":
+    case "folders":
     case "toast":
+    case "notices":
+    case "ideas":
+    case "lease":
       return e;
     case "notify":
       return e.seen ? null : e;
@@ -447,12 +800,13 @@ export function event(e: any, c: Client): unknown {
     case "triggers":
       return { t: e.t, list: messages(e.list) };
     case "systems":
-      return { t: e.t, list: e.list.map(monitor) };
+      return { t: e.t, list: e.list.map((m: Monitor) => monitor(m, c.device?.scope === "act")) };
     case "machines":
-      return { t: e.t, list: e.list.map(computer) };
+      return { t: e.t, list: e.list.map((m: Machine) => computer(m, c.device?.scope === "act")) };
     default:
       return null;
   }
 }
 /** For the activity list on the Mac. */
-export const described = (target: string) => hub.view(target)?.title || (target.startsWith("/") ? tilde(target) : target);
+export const described = (target: string) =>
+  hub.view(target)?.title || titleOf(target) || (target.startsWith("/") ? tilde(target) : target);

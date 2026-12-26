@@ -41,7 +41,7 @@ self.addEventListener("push", (e) => {
     Promise.all([
       self.registration.showNotification(m.title || "Baton", {
         body: m.body || "",
-        tag: m.uid || m.kind || "baton",
+        tag: m.id || m.uid || m.kind || "baton",
         renotify: true,
         icon: "/icon-180.png",
         data: { uid: m.uid },

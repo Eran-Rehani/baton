@@ -4,7 +4,7 @@ set -euo pipefail; cd "$(dirname "$0")/.."; . scripts/env.sh; V=$("$BUN" -e 'con
 APP=dist/Baton.app; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 scripts/build-ui.sh >/dev/null & UI=$!
 "$BUN" build --compile --minify --sourcemap=none --target=bun-darwin-arm64 core/main.ts --outfile "$APP/Contents/MacOS/baton-core" >/dev/null & CORE=$!
-swiftc -O -swift-version 5 -target arm64-apple-macos14.0 shell/main.swift -o "$APP/Contents/MacOS/Baton" -framework AppKit -framework WebKit -framework UserNotifications -framework Carbon -framework ServiceManagement 2>&1 | { grep -E "error" || true; } & SH=$!
+swiftc -O -swift-version 5 -target arm64-apple-macos14.0 shell/main.swift -o "$APP/Contents/MacOS/Baton" -framework AppKit -framework Network -framework WebKit -framework UserNotifications -framework Carbon -framework ServiceManagement 2>&1 | { grep -E "error" || true; } & SH=$!
 if [ ! -f dist/Baton.icns ] || [ shell/icon.swift -nt dist/Baton.icns ]; then swiftc -O shell/icon.swift -o dist/icon && dist/icon dist/Baton.iconset && iconutil -c icns dist/Baton.iconset -o dist/Baton.icns; fi
 wait $UI; wait $CORE; wait $SH; cp -R dist/ui "$APP/Contents/Resources/ui"; cp dist/Baton.icns "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<P

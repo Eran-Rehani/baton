@@ -110,7 +110,10 @@ export class AcpReader {
       given = u.rawInput ?? old?.raw,
       // Antigravity wraps the tools of a server into one of its own; others put the server's name in front.
       wrapped = given && typeof given === "object" && given.ServerName && given.ToolName,
-      plain = /^(?:mcp_+)?baton_+(use_connection|connections)$/.exec(u.title || "")?.[1],
+      plain =
+        /^(?:mcp_+)?baton_+(use_connection|connections|agents|start_agent|wait_for_agents|message_agent|stop_agent|tell_user|save_idea)$/.exec(
+          u.title || "",
+        )?.[1],
       raw = wrapped ? given.Arguments : given,
       st = u.status ?? old?.st,
       name = wrapped
@@ -298,6 +301,16 @@ export class AcpClient {
     } while (cursor && out.length < max);
     return out;
   }
+  /** Can it delete a conversation? Known only once it runs. */
+  async deletes(): Promise<boolean> {
+    await this.conn();
+    return !!this.init?.agentCapabilities?.sessionCapabilities?.delete;
+  }
+  /** Deletes a conversation for good. Only bin.ts asks for it. */
+  async remove(id: string) {
+    await (await this.conn()).call("session/delete", { sessionId: id }, 30_000);
+    this.open.delete(id);
+  }
   /** Baton's own tools for a session, in the words of the protocol. */
   servers = (p?: Pass) =>
     p && this.init?.agentCapabilities?.mcpCapabilities?.http
@@ -376,16 +389,17 @@ export class AcpDriver implements Driver {
   }
   async start() {
     this.rpc = await this.c.conn();
-    const caps = this.c.init?.agentCapabilities || {},
+    const priv = !!this.o.private,
+      caps = this.c.init?.agentCapabilities || {},
       sc = caps.sessionCapabilities || {},
-      base: any = { cwd: this.o.cwd, mcpServers: this.c.servers(this.o.pass) };
-    if (this.o.addDirs?.length && sc.additionalDirectories) base.additionalDirectories = this.o.addDirs;
+      base: any = { cwd: this.o.cwd, mcpServers: priv ? [] : this.c.servers(this.o.pass) };
+    if (!priv && this.o.addDirs?.length && sc.additionalDirectories) base.additionalDirectories = this.o.addDirs;
     let r: any;
-    if (this.o.resume && this.o.fork) {
+    if (this.o.resume && this.o.fork && !priv) {
       if (!sc.fork) throw new Error(`${this.o.account.label} cannot branch a session`);
       r = await this.rpc.call("session/fork", { sessionId: this.o.resume, ...base }, 60000);
       this.id = r.sessionId;
-    } else if (this.o.resume) {
+    } else if (this.o.resume && !priv) {
       this.id = this.o.resume;
       const loaded = this.c.open.get(this.id),
         here = !!loaded && !loaded.driver; // already replayed on this connection, for looking
@@ -417,7 +431,7 @@ export class AcpDriver implements Driver {
     this.opts = r?.configOptions || [];
     this.c.options(this.opts);
     this.s.info({ nativeId: this.id, cwd: this.o.cwd });
-    await this.configure({ model: this.o.model, access: this.o.access });
+    await this.configure({ model: this.o.model, access: priv ? "ask" : this.o.access });
     if (this.o.effort) await this.configure({ effort: this.o.effort });
     if (this.o.effort || this.o.model) this.s.info({ model: this.o.model, effort: this.o.effort });
   }
@@ -436,13 +450,19 @@ export class AcpDriver implements Driver {
   async configure(c: { model?: string; effort?: string; access?: Access }) {
     if (c.model) await this.set("model", (v) => v.find((x) => x === c.model));
     if (c.effort) await this.set("thought_level", (v) => v.find((x) => x === c.effort));
-    if (c.access) {
+    if (c.access && (!this.o.private || c.access === "ask")) {
       await this.set("mode", (v) => MODES[c.access!].find((m) => v.includes(m)));
       this.s.info({ access: c.access });
     }
     return true;
   }
+  private asked = false;
   async send(text: string, images: Img[] | undefined, _id: string) {
+    // The protocol has no place for instructions, so those of a single question or private session stand in front of it.
+    if (this.o.once && !this.asked) text = `${this.o.once}\n\n---\n\n${text}`;
+    else if (this.o.private && !this.asked)
+      text = `[Private session: act as a helpful chatbot with web search. Only read or write files inside your working folder when asked; everything there is wiped when the session ends. Keep notes minimal.]\n\n${text}`;
+    this.asked = true;
     const prompt: any[] = [
       ...(images || []).map((i) => ({ type: "image", mimeType: i.mime, data: i.data || readFileSync(i.path!).toString("base64") })),
       { type: "text", text },
@@ -560,8 +580,9 @@ export class AcpDriver implements Driver {
     const o = this.c.open.get(this.id);
     if (o) o.driver = undefined;
     this.c.open.delete(this.id);
-    if (this.c.init?.agentCapabilities?.sessionCapabilities?.close)
-      await this.rpc?.call("session/close", { sessionId: this.id }, 4000).catch(() => {});
+    const can = this.c.init?.agentCapabilities?.sessionCapabilities,
+      end = (this.o.once != null || this.o.private) && can?.delete ? "delete" : can?.close ? "close" : "";
+    if (end) await this.rpc?.call(`session/${end}`, { sessionId: this.id }, 4000).catch(() => {});
     this.s.exit(null);
   }
   gone(why: string | null) {

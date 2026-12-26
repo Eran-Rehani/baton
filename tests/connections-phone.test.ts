@@ -66,6 +66,7 @@ test("a yes from a phone is for this once, also for looking", async () => {
   mail.calls.length = 0;
 });
 test("it is told, sees everything, and can say yes or no, but not for good", async () => {
+  for (const d of (await call("phones")).devices) await call("phoneSet", { id: d.id, details: false });
   await use("update_values", { spreadsheetId: "S", range: "A1", values: [["x".repeat(9000)]] });
   const mine = await card(),
     theirs = await until(
@@ -79,7 +80,7 @@ test("it is told, sees everything, and can say yes or no, but not for good", asy
   expect(theirs.fields).toEqual(mine.fields); // not shortened
   expect(mine.choices.map((c: any) => c.id)).toEqual(["ok", "always", "deny"]);
   expect(theirs.choices.map((c: any) => c.id)).toEqual(["ok", "deny"]);
-  // The locked screen says that something is waited for, not what.
+  // Without details the locked screen says that something is waited for, not what.
   await until(() => rang().some((r) => r.uid === u && r.kind === "needs" && r.body === ""));
   const say = (x: typeof p, choice: string) => said(x.ask("answer", { uid: u, id: mine.id, answer: { choice } }));
   expect(await say(look, "ok")).toContain("may only look");

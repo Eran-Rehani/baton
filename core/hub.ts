@@ -1,21 +1,33 @@
 // Live state of every session, whoever runs it. The only place that starts, feeds and stops agents.
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { countShells, due } from "./activity.ts";
 import { AcpDriver, AcpTranscript, acpClient, acpClients, probeAcp } from "./acp.ts";
 import { ClaudeDriver, probeClaude } from "./claude-driver.ts";
-import { ClaudeTranscript, SubagentTranscript, indexFile, listFiles, pruneMissing, stale, subagentPath } from "./claude-index.ts";
+import { stripAnsi } from "./claude-parse.ts";
+import { ClaudeTranscript, SubagentTranscript, indexFile, keepUse, listFiles, pruneMissing, stale, subagentPath } from "./claude-index.ts";
 import { CodexDriver, CodexTranscript, codexClient, codexClients } from "./codex.ts";
+import { codexBehind, codexTokens, codexUsage } from "./codex-usage.ts";
 import { account, accounts, prefs, profileDir, setPrefs } from "./config.ts";
+import { free, gone, heldBy, holding, homeOf, keep, mark, unmake } from "./copy-notes.ts";
 import { db, fts, kv } from "./db.ts";
 import type { Answer, Driver, Pass, Sink } from "./driver.ts";
+import { isFolder } from "./folders.ts";
+import { LocalDriver } from "./local/driver.ts";
+import { LOCAL, caps as localCaps } from "./local/servers.ts";
+import { LocalTranscript, index as indexOneLocal, indexAll as indexLocal, put as putLocal } from "./local/store.ts";
 import { OpenCodeTranscript, ocFirst, ocIds, ocSessions, ocStamp, ocTexts, ocUsage } from "./opencode-db.ts";
-import { check } from "./policy.ts";
+import { check, missing, setListed } from "./policy.ts";
 import { Transcript } from "./transcript.ts";
 import type { Access, Account, AccountCaps, Img, Item, Pending, Queued, Session, StartSpec, Status, Verdict } from "./types.ts";
 import {
   DATA,
   HOME,
+  IDEAS,
+  PRIVATE,
+  QUIET,
+  WARY,
   alive,
   clip,
   clock,
@@ -32,6 +44,14 @@ import {
   tilde,
   within,
 } from "./util.ts";
+import { folderOf, give, isPicture, safeName, tidyFiles } from "./files.ts";
+import * as priv from "./private.ts";
+import { blobs, unshow } from "./tools.ts";
+import * as away from "./machines/agents.ts";
+import { placeOf } from "./machines/index.ts";
+import { LARGE, life, share } from "./cache.ts";
+import { heard } from "./signin.ts";
+import { ATTACHED, KEEP, bare, finished, plain, wants } from "./wording.ts";
 
 export class Refused extends Error {
   constructor(public verdict: Verdict) {
@@ -50,6 +70,15 @@ interface Conf {
   title?: string;
   readOnly?: boolean;
   /** What the owner has allowed for the whole session in connected accounts. */ grants?: string[];
+  /** The machine on which it works; see machines/agents.ts. */ place?: string;
+  /** The session it works for, and its short name there; see team.ts. */ lead?: string;
+  nick?: string;
+  /** The lead has its answer. */ told?: boolean;
+  /** The idea it talks about, and the one it began with; see ideas.ts. */ idea?: string;
+  from?: string;
+  /** Its folder in the list; see folders.ts. */ folder?: string;
+  /** Its work went on in this session; see anew.ts. */ next?: string;
+  /** Private session has started its ephemeral driver at least once. */ liveOnce?: boolean;
 }
 interface Live {
   uid: string;
@@ -64,7 +93,7 @@ interface Live {
   since: number;
   used: number;
   bg: number;
-  info: Partial<Session>;
+  info: Partial<Session> & { cachedAt?: number; ttl?: number };
   turnAt: number;
   watchers: number;
   external?: Ext;
@@ -74,9 +103,13 @@ interface Live {
   /** Counts presses of Stop. */ stops: number;
   /** Being stopped at the owner's reserve. */ held?: boolean;
   /** The owner pressed Stop in this turn: nothing goes on by itself after it. */ stopped?: boolean;
+  /** Paused cleanly by sleep-prep: keeps queued messages and auto-continue intact. */ sleepPaused?: boolean;
+  /** Baton itself has it summarized: not an answer, so nobody is told. */ quiet?: boolean;
   delivering: number;
   ensuring?: Promise<Driver>;
   closing?: Promise<void>;
+  /** A client has viewed this private session; dropping to 0 watchers wipes it after a brief reconnect grace. */ watchedPriv?: boolean;
+  privGrace?: Timer;
 }
 interface Ext {
   pid: number;
@@ -103,14 +136,79 @@ export const emit = (e: any) => {
       log("listener", x as Error);
     }
 };
+/** What Baton itself knows about a session, besides what its agent has stored. */
+export interface Meta {
+  pinned: number;
+  archived: number;
+  readAt: number;
+  title: string | null;
+  note: string | null;
+  conf: Conf;
+}
 const live = new Map<string, Live>(),
   rows = new Map<string, any>(),
-  meta = new Map<string, { pinned: number; archived: number; readAt: number; title: string | null; note: string | null; conf: Conf }>(),
-  ext = new Map<string, Ext>();
+  meta = new Map<string, Meta>(),
+  ext = new Map<string, Ext>(),
+  /** Sessions kept strictly in memory and wiped on close or restart. */
+  privSet = new Set<string>();
+export const isPrivate = (uid: string) => privSet.has(uid);
+const noPriv = (uid: string, why = "Not available in a private session") => {
+  if (isPrivate(uid)) throw Object.assign(new Error(why), { expected: true });
+};
 export const turnEnded = new Set<(uid: string, r: { error?: string; limit?: boolean; cancelled?: boolean }) => void>();
+/** Pictures that are being made for a session, or for all of them. Set by pictures/. */
+let paints: (uid?: string) => number = () => 0;
+export const setPaints = (f: typeof paints) => {
+  paints = f;
+};
+let haltPictures: (uid: string) => Promise<void> = async () => {};
+export const setHaltPictures = (f: typeof haltPictures) => {
+  haltPictures = f;
+};
+/** A session has gone on in a new one. */ export const succeeded = new Set<(old: string, nu: string) => void>();
+/** The owner has pressed Stop. */ export const interrupted = new Set<(uid: string) => void>();
+/** The owner has written to a session. */ export const written = new Set<(uid: string) => void>();
 export let limitSink: (acc: string, l: Parameters<Sink["limits"]>[0]) => void = () => {};
 export const setLimitSink = (f: typeof limitSink) => {
   limitSink = f;
+};
+/** Asked before a command of an agent runs: why it may not, or nothing. lease.ts and spare.ts know. */
+type Guard = (uid: string, cwd: string, tool: string, input: any) => string | undefined;
+const guards: Guard[] = [],
+  guard: Guard = (...a) => {
+    for (const f of guards) {
+      const why = f(...a);
+      if (why) return why;
+    }
+  };
+export const setGuard = (f: Guard) => void guards.push(f);
+/** What spare.ts tells an agent or one of its helpers, and which idle agents it still needs. */
+let spare: { hint(uid: string, helper?: string): string | undefined; keep(uid: string): boolean } = {
+  hint: () => undefined,
+  keep: () => false,
+};
+export const setSpare = (s: typeof spare) => {
+  spare = s;
+};
+/** Sleep/wake hooks set by sleep.ts. */
+let sleepHooks: {
+  holding(): boolean;
+  ready(): boolean;
+  onTurnEnd(
+    uid: string,
+    r: { error?: string; limit?: boolean; cancelled?: boolean; stopped?: boolean; sleepPaused?: boolean; held?: boolean; paid?: boolean },
+  ): void;
+  onCompacted(uid: string, error?: string): void;
+  onExit(uid: string, info: { reason: string | null; wasWorking: boolean; wasStopped: boolean }): void;
+} = {
+  holding: () => false,
+  ready: () => false,
+  onTurnEnd: () => {},
+  onCompacted: () => {},
+  onExit: () => {},
+};
+export const setSleep = (s: typeof sleepHooks) => {
+  sleepHooks = s;
 };
 /** The way of one agent to the owner's connected accounts. Set by connections/door.ts. */
 let passes: { issue(account: string, uid: string): Pass | undefined; end(uid: string): void } = { issue: () => undefined, end: () => {} };
@@ -125,8 +223,16 @@ let park: (uid: string, text: string, until: number | null | undefined) => void 
 export const setParking = (f: typeof park) => {
   park = f;
 };
+/** An agent whose work goes on elsewhere has woken up by itself; anew.ts passes the news on. */
+let stirred: (uid: string) => void = () => {};
+export const setStirred = (f: typeof stirred) => {
+  stirred = f;
+};
 /** What goes on by itself after a reset. relay.ts plans it. `goOn` gives back when, or null; `drop`: the owner has gone on already. */
-let plan: { goOn(uid: string, until?: number | null): number | null; drop(uid: string): void } = { goOn: () => null, drop: () => {} };
+let plan: { goOn(uid: string, until?: number | null): { at: number; how: string } | null; drop(uid: string): void } = {
+  goOn: () => null,
+  drop: () => {},
+};
 export const setPlan = (p: typeof plan) => {
   plan = p;
 };
@@ -141,6 +247,7 @@ const askReserve = (acc: string, model?: string, confirm?: string[]) => {
 /** Agents stop where the reserve begins. The conversation stays, and continues after the reset or as soon as the owner says so. */
 export function guardReserve(acc: string) {
   for (const l of live.values()) {
+    if (privSet.has(l.uid)) continue; // private sessions stay in memory until explicitly ended or Baton quits
     if (!l.driver || l.status !== "working" || rows.get(l.uid)?.account !== acc) continue;
     const r = reserveOf(acc, l.info.model);
     if (!r.length) continue;
@@ -152,14 +259,15 @@ export function guardReserve(acc: string) {
   }
 }
 /** What each connected client has in front of it right now. */
-const viewers = new Map<string, { uid: string | null; focused: boolean; until: number }>();
+const viewers = new Map<string, { uids: string[]; focused: boolean; until: number }>();
 /** ttl: for phones, which can fall asleep without a word; they repeat their presence. */
-export const setPresence = (client: string, p: { uid: string | null; focused: boolean } | null, ttl = Infinity) => {
+export const setPresence = (client: string, p: { uid: string | null; also?: string; focused: boolean } | null, ttl = Infinity) => {
   if (!p) return void viewers.delete(client);
-  viewers.set(client, { uid: p.uid ? String(p.uid) : null, focused: !!p.focused, until: now() + ttl });
-  if (p.uid && p.focused) markRead(p.uid);
+  const uids = [p.uid, p.also].filter(Boolean).map(String);
+  viewers.set(client, { uids, focused: !!p.focused, until: now() + ttl });
+  if (p.focused) uids.forEach(markRead);
 };
-export const viewing = (uid: string) => [...viewers.values()].some((v) => v.focused && v.uid === uid && v.until > now());
+export const viewing = (uid: string) => [...viewers.values()].some((v) => v.focused && v.uids.includes(uid) && v.until > now());
 /** Is the owner really in front of a screen that shows Baton? A window can be in front of an empty chair. Set by away.ts. */
 let someoneThere = async () => true;
 export const setSomeoneThere = (f: typeof someoneThere) => {
@@ -172,7 +280,11 @@ export function projectOf(cwd: string): string {
   if (!cwd) return "";
   let r = roots.get(cwd);
   if (r) return r;
-  if (/^(\/private)?\/(tmp|var\/folders)\//.test(cwd) && !within(cwd, HOME)) r = "scratch";
+  const home = homeOf(cwd); // a separate copy belongs to the project that it was made from
+  if (home) r = projectOf(home);
+  else if (within(cwd, PRIVATE)) r = "private";
+  else if (/^(\/private)?\/(tmp|var\/folders)\//.test(cwd) && !within(cwd, HOME)) r = "scratch";
+  else if (within(cwd, IDEAS)) r = IDEAS;
   else {
     let d = cwd,
       inst = "";
@@ -210,20 +322,36 @@ export function view(uid: string): Session | null {
           : l?.status === "error"
             ? "error"
             : r.liveStatus || "idle",
-    done = c.doneAt || 0;
+    done = c.doneAt || 0,
+    isPriv = privSet.has(uid),
+    ctxUsed = i.ctxUsed ?? r.ctxUsed ?? 0,
+    // Codex and others do not say when their cache ends; an hour is their longest.
+    // A model on the owner's own machine costs nothing to ask again.
+    last = account(r.account)?.provider === "local" ? 0 : (i.cachedAt ?? r.cachedAt ?? (ctxUsed ? r.updated : 0));
   return {
     uid,
     account: r.account,
     id: r.id,
     cwd: r.cwd || "",
-    project: projectOf(r.cwd || ""),
-    title: m?.title || (r.titleRank > 1 ? r.title : x?.name) || r.title || "Untitled",
-    preview: r.preview || "",
-    firstPrompt: r.firstPrompt || "",
+    project: isPriv ? "private" : projectOf(r.cwd || ""),
+    title: isPriv
+      ? r.account === LOCAL
+        ? "Private · Local"
+        : "Private session"
+      : m?.title || (r.titleRank > 1 ? r.title : x?.name) || bare(r.title || "") || "Untitled",
+    preview: isPriv ? "" : r.preview || "",
+    firstPrompt: isPriv ? "" : bare(r.firstPrompt || ""),
     model: i.model || r.model || "",
     effort: i.effort || c.effort || r.effort || "",
     access: i.access || c.access || (r.access ? accessOf(r.access) : ""),
     readOnly: c.readOnly || undefined,
+    private: isPriv || undefined,
+    place: c.place,
+    lead: c.lead && rows.has(c.lead) ? c.lead : undefined,
+    nick: c.nick,
+    idea: c.idea,
+    from: c.from,
+    folder: isPriv ? undefined : isFolder(c.folder) ? c.folder : undefined,
     created: r.created,
     updated: Math.max(r.updated || 0, i.updated || 0),
     turns: r.turns,
@@ -233,11 +361,14 @@ export function view(uid: string): Session | null {
     tokCacheR: r.tokCacheR,
     tokCacheW: r.tokCacheW,
     cost: r.cost,
-    ctxUsed: i.ctxUsed ?? r.ctxUsed ?? 0,
+    ctxUsed,
     ctxMax: i.ctxMax || r.ctxMax || 0,
+    warm: isPriv ? undefined : last ? last + life(i.ttl ?? r.ttl) : undefined,
+    reread: isPriv ? undefined : ctxUsed >= LARGE ? share(r.account, i.model || r.model || "", ctxUsed, i.ttl ?? r.ttl) : undefined,
+    next: c.next && rows.has(c.next) ? c.next : undefined,
     origin: c.baton ? "baton" : AUTOMATED.has(r.origin) ? "automated" : r.origin || "",
     parent: r.parent,
-    path: r.path,
+    path: isPriv ? undefined : r.path,
     pinned: !!m?.pinned,
     archived: !!m?.archived,
     unread: done > (m?.readAt || 0) && status !== "working",
@@ -250,10 +381,54 @@ export function view(uid: string): Session | null {
     pending: l ? [...l.pending, ...l.own.map((o) => o.p)] : [],
     queue: l?.queue || [],
     branch: r.branch || undefined,
+    copy: mark(r.cwd || ""),
     shells: running(uid, r, l) || undefined,
+    paints: paints(uid) || undefined,
+    jobs: jobsOf(l),
     grants: c.grants?.length || undefined,
     timers: r.timers && (own || x) ? due(JSON.parse(r.timers), now()) : undefined,
   };
+}
+const jobsOf = (l?: Live) => {
+  const j = l?.driver?.jobs?.();
+  return j?.length ? j : undefined;
+};
+/** Where Claude Code writes what a background command prints. Nothing else can be read this way: the place belongs to this session. */
+export function outputOf(uid: string, id: string): string | null {
+  const r = rows.get(uid),
+    job = live
+      .get(uid)
+      ?.driver?.jobs?.()
+      .find((j) => j.id === id),
+    step = job?.tool ? live.get(uid)?.tr?.get(job.tool) : undefined,
+    said = step?.k === "tool" ? /written to: (\/\S[^\n]*?\.output)/.exec(step.out || "")?.[1] : undefined,
+    p =
+      said || `/private/tmp/claude-${process.getuid!()}/${String(r?.cwd || "").replace(/[^a-zA-Z0-9]/g, "-")}/${r?.id}/tasks/${id}.output`;
+  if (!r || !/^[\w-]{1,80}$/.test(id) || !p.endsWith(`/${r.id}/tasks/${id}.output`) || p.includes("/../")) return null;
+  try {
+    const real = realpathSync(p);
+    return /^(\/private)?\/(tmp|var\/folders)\//.test(real) || within(real, tmpdir()) ? real : null;
+  } catch {
+    return null;
+  }
+}
+/** The end of what a background command has printed so far. */
+export async function jobOutput(uid: string, id: string, max = 40_000): Promise<{ text: string; size: number; at: number } | null> {
+  const p = outputOf(uid, id);
+  if (!p) return null;
+  const f = Bun.file(p),
+    size = f.size;
+  return {
+    text: stripAnsi(await f.slice(Math.max(0, size - max)).text()).replace(/^[^\n]*\n/, (l) => (size > max ? "" : l)),
+    size,
+    at: f.lastModified,
+  };
+}
+export async function stopJob(uid: string, id: string) {
+  const d = live.get(uid)?.driver;
+  if (!d?.stopJob) throw new Error("This agent cannot stop a single command. Stop the whole turn instead.");
+  await d.stopJob(id);
+  touch(uid);
 }
 const shells = new Map<string, number>();
 /** Claude Code's commands are counted as processes; the other agents report theirs as steps. */
@@ -296,6 +471,8 @@ export const list = () =>
     .sort((a, b) => b.updated - a.updated)
     .slice(0, 1500)
     .map(lite);
+/** The sessions of certain folders, also those of agents that are switched off. */
+export const sessionsIn = (f: (cwd: string) => boolean) => [...rows.values()].filter((r) => f(r.cwd || "")).map((r) => view(r.uid)!);
 const dirty = new Set<string>();
 let dirtyT: Timer | null = null;
 export function touch(uid: string) {
@@ -315,6 +492,7 @@ export const attention = () => [...rows.keys()].map((u) => view(u)!).filter((s) 
 
 // ---------------------------------------------------------------- stored rows
 function loadRow(uid: string) {
+  if (privSet.has(uid)) return rows.get(uid);
   const r = db.query("SELECT * FROM sessions WHERE uid=?").get(uid) as any;
   if (r) {
     const o = rows.get(uid);
@@ -327,32 +505,78 @@ export function loadAll() {
   for (const r of db.query("SELECT * FROM sessions").all() as any[]) rows.set(r.uid, r);
   for (const m of db.query("SELECT * FROM meta").all() as any[]) meta.set(m.uid, { ...m, conf: m.conf ? JSON.parse(m.conf) : {} });
 }
-function setMeta(
-  uid: string,
-  p: Partial<{ pinned: number; archived: number; readAt: number; title: string | null; note: string | null; conf: Conf }>,
-) {
+function setMeta(uid: string, p: Partial<Meta>) {
   const m = { ...(meta.get(uid) || { pinned: 0, archived: 0, readAt: 0, title: null, note: null, conf: {} }), ...p };
   meta.set(uid, m);
-  db.query(
-    "INSERT INTO meta VALUES(?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET pinned=excluded.pinned,archived=excluded.archived,readAt=excluded.readAt,title=excluded.title,note=excluded.note,conf=excluded.conf",
-  ).run(uid, m.pinned, m.archived, m.readAt, m.title, m.note, JSON.stringify(m.conf));
+  if (!privSet.has(uid))
+    db.query(
+      "INSERT INTO meta VALUES(?,?,?,?,?,?,?) ON CONFLICT(uid) DO UPDATE SET pinned=excluded.pinned,archived=excluded.archived,readAt=excluded.readAt,title=excluded.title,note=excluded.note,conf=excluded.conf",
+    ).run(uid, m.pinned, m.archived, m.readAt, m.title, m.note, JSON.stringify(m.conf));
   touch(uid);
 }
 export const conf = (uid: string) => meta.get(uid)?.conf || {};
 const setConf = (uid: string, c: Conf) => setMeta(uid, { conf: { ...conf(uid), ...c } });
-export const pin = (uid: string, v: boolean) => setMeta(uid, { pinned: v ? 1 : 0 });
+export const pin = (uid: string, v: boolean) => (noPriv(uid), setMeta(uid, { pinned: v ? 1 : 0 }));
 export const archive = (uid: string, v: boolean) => {
+  noPriv(uid);
   if (v) plan.drop(uid);
   setMeta(uid, { archived: v ? 1 : 0, ...(v ? { pinned: 0 } : {}) });
+  // Its agents go and come back with it.
+  for (const [u, m] of meta) if (m.conf.lead === uid && !!m.archived !== v) archive(u, v);
 };
-export const rename = (uid: string, title: string) => setMeta(uid, { title: title.trim() || null });
-export const annotate = (uid: string, note: string) => setMeta(uid, { note: note.trim() || null });
+export const rename = (uid: string, title: string) => (noPriv(uid), setMeta(uid, { title: title.trim() || null }));
+/** Into a folder of the list, or out of it. */
+export const lay = (uid: string, folder?: string) => (noPriv(uid), rows.has(uid) && setConf(uid, { folder }));
+/** What comes out of a session in a folder belongs there as well, unless it lies in one already. */
+export const together = (from: string, to: string) => {
+  if (privSet.has(from) || privSet.has(to)) return;
+  const f = conf(from).folder;
+  if (isFolder(f) && !isFolder(conf(to).folder)) lay(to, f);
+};
+export const annotate = (uid: string, note: string) => (noPriv(uid), setMeta(uid, { note: note.trim() || null }));
 export function markRead(uid: string) {
   const m = meta.get(uid);
   if ((m?.conf.doneAt || 0) > (m?.readAt || 0)) setMeta(uid, { readAt: now() });
 }
 export const markUnread = (uid: string) => setMeta(uid, { readAt: 0, conf: { ...conf(uid), doneAt: conf(uid).doneAt || now() } });
-function putRow(uid: string, a: Account, id: string, p: { cwd: string; title: string; first?: string; model?: string; origin?: string }) {
+function putRow(
+  uid: string,
+  a: Account,
+  id: string,
+  p: { cwd: string; title: string; first?: string; model?: string; origin?: string },
+  isPriv = false,
+) {
+  if (isPriv) {
+    privSet.add(uid);
+    rows.set(uid, {
+      uid,
+      account: a.id,
+      id,
+      cwd: p.cwd,
+      title: oneLine(p.title, 90),
+      titleRank: 1,
+      preview: "",
+      firstPrompt: "",
+      model: p.model || "",
+      effort: "",
+      access: "ask",
+      created: now(),
+      updated: now(),
+      turns: 0,
+      tools: 0,
+      tokIn: 0,
+      tokOut: 0,
+      tokCacheR: 0,
+      tokCacheW: 0,
+      cost: null,
+      ctxUsed: 0,
+      ctxMax: 0,
+      origin: "baton",
+      path: "",
+    });
+    touch(uid);
+    return;
+  }
   db.query(
     "INSERT INTO sessions(uid,account,id,cwd,title,titleRank,preview,firstPrompt,model,effort,access,created,updated,origin) VALUES(?,?,?,?,?,1,'',?,?,'','',?,?,?) ON CONFLICT(uid) DO NOTHING",
   ).run(uid, a.id, id, p.cwd, oneLine(p.title, 90), p.first || "", p.model || "", now(), now(), p.origin || "baton");
@@ -389,10 +613,13 @@ function makeTranscript(uid: string): Transcript {
   const r = rows.get(uid)!,
     a = account(r.account)!,
     ver = () => rows.get(uid)?.updated || 0;
+  if (privSet.has(uid)) return a.provider === "claude" ? new ClaudeTranscript("") : new Transcript();
   if (a.provider === "claude") return new ClaudeTranscript(r.path || findClaude(a, r.id) || "");
   if (a.provider === "codex") return new CodexTranscript(codexClient(a), r.id, ver);
   if (a.history === "opencode-db") return new OpenCodeTranscript(r.id);
-  return new AcpTranscript(acpClient(a), r.id, () => r.cwd || HOME, ver);
+  if (a.provider === "local") return new LocalTranscript(r.id);
+  // Looking works without the folder, too: a separate copy may have been removed.
+  return new AcpTranscript(acpClient(a), r.id, () => (gone(r.cwd) ? homeOf(r.cwd) : r.cwd) || HOME, ver);
 }
 function findClaude(a: Account, id: string): string | null {
   const root = join(profileDir(a), "projects");
@@ -404,12 +631,31 @@ function findClaude(a: Account, id: string): string | null {
   } catch {}
   return null;
 }
+const brought = new Map<string, number>();
+/** Another machine stores this conversation. Its copy here is brought up to date after each turn, and when it is opened again. */
+async function bring(uid: string, l: Live, max = 60_000) {
+  const r = rows.get(uid),
+    a = account(r.account)!,
+    c = conf(uid);
+  if (!(l.tr instanceof ClaudeTranscript)) return;
+  l.tr.path = away.copyOf(c.place!, a.id, r.id);
+  // While it works everything comes by itself; and nobody waits for a machine that has just been asked.
+  if (l.status === "working" || now() - (brought.get(uid) || 0) < max) return;
+  brought.set(uid, now());
+  const got = await away.fetch_(placeOf(c.place), a, r.id).catch((e) => void log("remote", e));
+  if (!got) return;
+  const s = statSync(l.tr.path);
+  await indexFile({ path: l.tr.path, account: a, uid, sub: false, size: s.size, mtime: Math.round(s.mtimeMs) });
+  loadRow(uid);
+}
 export async function transcript(uid: string, quiet = false): Promise<Transcript> {
   if (!rows.has(uid)) throw new Error("This session no longer exists");
   const l = L(uid);
   l.used = now();
   l.tr ??= makeTranscript(uid);
-  if (l.tr instanceof ClaudeTranscript && !l.tr.path) l.tr.path = findClaude(account(rows.get(uid).account)!, rows.get(uid).id) || "";
+  if (conf(uid).place) await bring(uid, l);
+  else if (!privSet.has(uid) && l.tr instanceof ClaudeTranscript && !l.tr.path)
+    l.tr.path = findClaude(account(rows.get(uid).account)!, rows.get(uid).id) || "";
   const c = await l.tr.sync();
   const big = l.tr.moved || c.length > 300;
   l.tr.moved = false;
@@ -442,10 +688,38 @@ export async function earlier(uid: string, before: string, until?: string) {
   const j = until ? Math.max(0, t.items.findIndex((x) => x.id === until) - 4) : Math.max(0, i - PAGE);
   return { items: t.items.slice(j, i), more: j > 0 };
 }
+/** Every place in a conversation where these words stand, from the first to the last. The words are looked for as they are written. */
+export async function find(uid: string, q: string, max = 500): Promise<{ item: string; snip: string }[]> {
+  const w = q.trim().toLowerCase();
+  if (w.length < 2) return [];
+  const out: { item: string; snip: string }[] = [];
+  for (const i of (await transcript(uid, true)).items) {
+    const texts = i.k === "tool" ? [i.title, i.detail, i.input, i.out] : i.k === "turn" ? [] : [i.text, i.k === "note" ? i.body : ""],
+      t = texts.find((x) => x?.toLowerCase().includes(w));
+    if (!t) continue;
+    const n = t.toLowerCase().indexOf(w);
+    out.push({ item: i.id, snip: oneLine(t.slice(Math.max(0, n - 40), n + 80), 120) });
+  }
+  return out.slice(-max);
+}
+const PRIV_GRACE_MS = Math.max(50, Number(process.env.BATON_PRIVATE_GRACE_MS) || 5000);
 export const watching = (uid: string, d: number) => {
   const l = L(uid);
   l.watchers = Math.max(0, l.watchers + d);
   l.used = now();
+  if (!privSet.has(uid)) return;
+  if (d > 0) {
+    l.watchedPriv = true;
+    if (l.privGrace) {
+      clearTimeout(l.privGrace);
+      l.privGrace = undefined;
+    }
+  } else if (l.watchers === 0 && l.watchedPriv && !l.privGrace) {
+    l.privGrace = setTimeout(() => {
+      l.privGrace = undefined;
+      if (privSet.has(uid) && l.watchers === 0 && !sleepHooks.holding()) endPrivate(uid).catch((e) => log("private auto-end", e));
+    }, PRIV_GRACE_MS);
+  }
 };
 export async function subagent(uid: string, agent: string) {
   const r = rows.get(uid),
@@ -481,6 +755,18 @@ function reports(uid: string, l: Live): Sink {
       emit({ t: "drop", uid, id });
     },
     status(s, text) {
+      // A command that was left running has ended, or a timer is due, and Claude Code wakes the agent up.
+      if (s === "working" && l.status === "idle" && !l.delivering && !l.quiet) {
+        const { next, lead } = conf(uid);
+        // But the work has moved on, and one step here would read the whole old conversation again.
+        if (next) {
+          l.driver?.interrupt().catch(() => {});
+          stirred(uid);
+          return;
+        }
+        // Nothing works in the archive, where nobody would see what it does or asks. An agent comes back with its lead.
+        if (meta.get(uid)?.archived) archive(lead && meta.get(lead)?.archived ? lead : uid, false);
+      }
       if (l.status !== s) {
         l.since = now();
         if (s === "working" && l.status !== "waiting") l.turnAt = now();
@@ -496,22 +782,31 @@ function reports(uid: string, l: Live): Sink {
       const fresh = p.filter((x) => !l.pending.some((y) => y.id === x.id));
       l.pending = p;
       touch(uid);
-      for (const x of fresh)
-        notify(
-          "needs",
-          uid,
-          x.type === "question"
-            ? x.questions?.[0]?.question || "Has a question"
-            : x.type === "plan"
-              ? "Plan ready for review"
-              : `${x.tool}: ${x.title}`,
-          x.id,
-        );
+      for (const x of fresh) {
+        // Agents that cannot be stopped before a command still ask: then the card says what is wrong with it.
+        const why = x.type === "permission" && guard(uid, rows.get(uid)?.cwd || "", x.tool || "", { command: x.detail || x.title });
+        if (why) x.reason = why;
+        const w = wants(x);
+        notify("needs", uid, w.body, { ask: x.id, line: w.line });
+      }
     },
     info(p) {
       const { background, title, nativeId, cwd, cost, ...r } = p as any;
       for (const [k, v] of Object.entries(r)) if (v !== undefined) (l.info as any)[k] = v;
+      // Whatever else has decided about the model, for example the settings of a project: what really runs counts.
+      const why = p.model && l.status === "working" && missing({ id: rows.get(uid)?.account }, p.model);
+      if (why && !l.stopped) {
+        l.stopped = true;
+        l.driver?.interrupt().catch(() => {});
+        note(uid, "error", why);
+        notify("needs", uid, why);
+      }
       if (background !== undefined) l.bg = background;
+      if (privSet.has(uid)) {
+        if (nativeId) priv.track(uid, { nativeId });
+        touch(uid);
+        return;
+      }
       if (title && !(rows.get(uid)?.titleRank > 1)) {
         db.query("UPDATE sessions SET title=?,titleRank=2 WHERE uid=?").run(title, uid);
         loadRow(uid);
@@ -535,8 +830,12 @@ function reports(uid: string, l: Live): Sink {
       }
     },
     turnEnd(r) {
+      if (l.quiet) return summarized(uid, l, r.error);
       const ms = l.turnAt ? now() - l.turnAt : 0,
         a = rows.get(uid)?.account,
+        wasStopped = !!l.stopped,
+        wasSleepPaused = !!l.sleepPaused,
+        wasHeld = !!l.held,
         // Ended by a limit, by the owner's reserve, or before paid usage: then it was not finished.
         cut = r.limit
           ? { until: r.resetsAt }
@@ -547,12 +846,17 @@ function reports(uid: string, l: Live): Sink {
               : undefined,
         // The owner's Stop counts, whatever else ended the turn in the same moment. And the company's seat reports a stop before
         // paid usage and then waits for the owner, also after the reset: its rule is "stop and report".
-        alone = !l.stopped && !(cut && cut === l.over && !!a && account(a)?.group === "institutional");
+        // An agent that works for another is not continued by itself either: its lead hears of it and decides.
+        alone =
+          !l.stopped && !wasSleepPaused && !conf(uid).lead && !(cut && cut === l.over && !!a && account(a)?.group === "institutional");
+      if (a && !r.cancelled && !r.limit && !wasSleepPaused) heard(a, r.error);
       l.status = "idle";
       l.text = undefined;
       l.held = false;
+      const paid = l.over;
       l.over = undefined;
       l.stopped = false;
+      l.sleepPaused = false;
       l.since = now();
       l.used = now();
       l.info.updated = now();
@@ -561,9 +865,23 @@ function reports(uid: string, l: Live): Sink {
         l.text = "Usage limit reached";
         if (!r.error) r.error = "Usage limit reached";
       } else l.limit = undefined;
-      const on = cut && alone ? plan.goOn(uid, cut.until) : null;
-      if (on) note(uid, "info", `Goes on by itself after the reset, ${clock(on)}`);
-      if (rows.get(uid) && account(rows.get(uid).account)?.provider !== "claude") {
+      const isPriv = privSet.has(uid),
+        on = !isPriv && cut && alone ? plan.goOn(uid, cut.until) : null;
+      if (on) note(uid, "info", `Goes on by itself after the reset, ${clock(on.at)}${on.how}`);
+      if (isPriv && rows.get(uid)) {
+        const r_ = rows.get(uid),
+          n = l.tr?.items.reduce((c, x) => c + (x.k === "user" ? 1 : 0), 0) || 0,
+          tl = l.tr?.items.reduce((c, x) => c + (x.k === "tool" ? 1 : 0), 0) || 0;
+        Object.assign(r_, {
+          turns: Math.max(r_.turns || 0, n),
+          tools: Math.max(r_.tools || 0, tl),
+          updated: now(),
+          ctxUsed: l.info.ctxUsed || 0,
+          ctxMax: l.info.ctxMax || 0,
+          model: l.info.model || r_.model || "",
+          effort: l.info.effort || r_.effort || "",
+        });
+      } else if (rows.get(uid) && account(rows.get(uid).account)?.provider !== "claude") {
         const said = lastSaid(l, 400),
           n = l.tr?.items.reduce((c, x) => c + (x.k === "user" ? 1 : 0), 0) || 0,
           tl = l.tr?.items.reduce((c, x) => c + (x.k === "tool" ? 1 : 0), 0) || 0;
@@ -584,37 +902,67 @@ function reports(uid: string, l: Live): Sink {
         );
         loadRow(uid);
       }
-      if (!r.cancelled) {
+      if (!r.cancelled && !wasSleepPaused) {
         setConf(uid, { doneAt: now() });
-        const tell = () =>
-          (ms > 8000 || r.error) &&
-          notify("done", uid, `${r.error ? clip(r.error, 140) : lastSaid(l) || "Finished"}${on ? `. Goes on by itself ${clock(on)}` : ""}`);
-        if (!viewing(uid)) tell();
-        else someoneThere().then((yes) => (yes ? markRead(uid) : tell()));
+        if (!isPriv) {
+          const w = finished(l.tr?.items || [], ms, r.error && clip(r.error, 200), on ? clock(on.at) : undefined),
+            say = () => notify("done", uid, w.body, { line: w.line }),
+            tell = () => (ms > 8000 || r.error) && !working4(uid) && say();
+          if (!viewing(uid)) tell();
+          else someoneThere().then((yes) => (yes ? markRead(uid) : tell()));
+        }
       }
       touch(uid);
-      if (l.tr instanceof ClaudeTranscript || l.tr instanceof OpenCodeTranscript)
+      if (!isPriv && (l.tr instanceof ClaudeTranscript || l.tr instanceof OpenCodeTranscript))
         setTimeout(() => {
           if (l.tr instanceof OpenCodeTranscript) l.tr.hold = false;
+          brought.delete(uid);
           transcript(uid).catch(() => {});
         }, 400);
-      else if (l.tr instanceof AcpTranscript) l.tr.mark(now() + 5000);
+      else if (!isPriv && l.tr instanceof AcpTranscript) l.tr.mark(now() + 5000);
       const kept = l.queue.length ? reserveOf(rows.get(uid)?.account, l.info.model) : [];
       if (kept.length) {
         // The messages wait as scheduled ones; pictures cannot, so a message with pictures stays where it is.
         for (const q of l.queue.filter((x) => !x.images?.length)) park(uid, q.text, kept[0].until);
         l.queue = l.queue.filter((x) => x.images?.length);
         touch(uid);
-      } else if (l.queue.length && !r.error && !r.cancelled) {
+      } else if (paid && l.queue.length && !r.cancelled) {
+        // The turn ended by itself just when paid usage had begun. What waits behind it would be paid for, so it waits for the reset; at the
+        // company's seat for the owner.
+        const own = account(a || "")?.group === "institutional";
+        if (!own) {
+          for (const q of l.queue.filter((x) => !x.images?.length)) park(uid, q.text, paid.until);
+          l.queue = l.queue.filter((x) => x.images?.length);
+        }
+        note(
+          uid,
+          "warn",
+          own
+            ? "What waits here is not sent: it would be paid for."
+            : "What waited here is sent after the reset. Now it would be paid for.",
+        );
+        touch(uid);
+      } else if (l.queue.length && !r.error && !r.cancelled && !wasSleepPaused && !sleepHooks.holding()) {
         const q = l.queue.shift()!;
         touch(uid);
         deliver(uid, q).catch((e) => fail(uid, e));
         return;
       }
+      sleepHooks.onTurnEnd(uid, {
+        error: r.error,
+        limit: r.limit,
+        cancelled: r.cancelled,
+        stopped: wasStopped,
+        sleepPaused: wasSleepPaused,
+        held: wasHeld,
+        paid: !!paid,
+      });
       for (const f of turnEnded) f(uid, r);
     },
     exit(reason) {
-      const d = l.driver;
+      const d = l.driver,
+        wasWorking = l.status === "working" || l.status === "starting" || l.delivering > 0,
+        wasStopped = !!l.stopped || !!l.sleepPaused;
       l.driver = undefined;
       l.pending = [];
       shut(l);
@@ -623,6 +971,8 @@ function reports(uid: string, l: Live): Sink {
       // A process that ends without ending its turn must not leave these marks to the next turn.
       l.over = undefined;
       l.stopped = false;
+      l.sleepPaused = false;
+      l.quiet = false;
       if (d && reason) {
         l.status = "error";
         l.text = clip(reason.split("\n")[0], 160);
@@ -633,6 +983,7 @@ function reports(uid: string, l: Live): Sink {
         if (!l.limit) l.text = undefined;
       }
       touch(uid);
+      if (d) sleepHooks.onExit(uid, { reason, wasWorking, wasStopped });
     },
   };
 }
@@ -665,7 +1016,8 @@ export function askOwner(uid: string, p: Omit<Pending, "id" | "at">, signal: Abo
     signal.addEventListener("abort", gone, { once: true });
     l.own = [...l.own, q];
     touch(uid);
-    notify("needs", uid, `${p.tool}: ${p.title}`, q.p.id);
+    const w = wants(q.p);
+    notify("needs", uid, w.body, { ask: q.p.id, line: w.line });
   });
 }
 export const asks = (uid: string) => !!live.get(uid)?.own.length;
@@ -699,14 +1051,72 @@ function fail(uid: string, e: any) {
   note(uid, "error", l.text);
   touch(uid);
 }
+/** A notice about a session that is not its own state, for example that it now leads the research. */
+export const tell = (e: { title: string; sub?: string; line?: string; body: string; uid?: string }) =>
+  emit({ t: "notify", kind: "needs", ...e });
+/** Does it work for another agent that is still there? Then that one hears when it is done, not the owner. */
+const working4 = (uid: string) => {
+  const u = conf(uid).lead;
+  return !!u && rows.has(u) && !meta.get(u)?.archived;
+};
 /** "seen": a window shows this session already, so the Mac says nothing more; the phone may still ring if nobody is there. */
-export function notify(kind: "needs" | "done", uid: string, body: string, ask?: string) {
+/** "who": when it is not the agent that has something to say. */
+export function notify(kind: "needs" | "done", uid: string, body: string, x: { ask?: string; line?: string; who?: string } = {}) {
+  if (privSet.has(uid)) return;
   const s = view(uid);
   if (!s) return;
   if (kind === "needs" ? !prefs.notify.needs : !prefs.notify.done) return;
-  const seen = viewing(uid) || undefined;
-  emit({ t: "notify", kind, uid, title: s.title, sub: account(s.account)?.label, body: prefs.privacy ? "" : clip(body, 180), seen, ask });
+  const seen = viewing(uid) || undefined,
+    who = x.who ?? `${account(s.account)?.label || "An agent"}${s.lead ? ` (${s.nick})` : ""}`;
+  emit({ t: "notify", kind, uid, title: s.title, sub: who, line: x.line, body: prefs.privacy ? "" : clip(body, 900), seen, ask: x.ask });
 }
+
+/** Has an idle conversation summarized by its own agent, while its cache still lives. Gives back whether that has begun. */
+export async function shrink(uid: string, why: string, opts?: { keep?: string; ignoreQueue?: boolean }): Promise<boolean> {
+  if (privSet.has(uid)) return false;
+  const l = live.get(uid),
+    d = l?.driver;
+  if (
+    !d?.compact ||
+    l!.status !== "idle" ||
+    l!.pending.length ||
+    l!.own.length ||
+    l!.delivering ||
+    (!opts?.ignoreQueue && l!.queue.length) ||
+    l!.quiet
+  )
+    return false;
+  l!.quiet = true;
+  note(uid, "info", why);
+  try {
+    await d.compact(opts?.keep ?? KEEP);
+  } catch (e) {
+    log("summary", e as Error);
+    summarized(uid, l!, String((e as Error).message));
+    return false;
+  }
+  // Should its end stay away, the session must not look busy for ever.
+  setTimeout(() => l!.quiet && l!.driver === d && summarized(uid, l!, "No answer"), 600_000);
+  return true;
+}
+function summarized(uid: string, l: Live, error?: string) {
+  l.quiet = false;
+  l.stopped = false;
+  l.status = "idle";
+  l.text = undefined;
+  l.since = now();
+  if (error) note(uid, "warn", "The conversation could not be summarized", error);
+  touch(uid);
+  sleepHooks.onCompacted(uid, error);
+  if (!sleepHooks.holding()) {
+    const q = l.queue.shift(); // what the owner has written meanwhile
+    if (q) deliver(uid, q).catch((e) => fail(uid, e));
+  }
+}
+/** For how long the cache of this session lives, as its last step has said. */
+export const ttlOf = (uid: string): number | undefined => live.get(uid)?.info.ttl ?? rows.get(uid)?.ttl ?? undefined;
+/** The agents that run now, for spare.ts. */
+export const running4 = () => [...live.values()].filter((l) => l.driver).map((l) => ({ uid: l.uid, driver: l.driver! }));
 /** Detaches the running process. Nothing new starts for this session until it is really gone, so two never write at once. */
 function retire(l: Live): Promise<void> {
   const d = l.driver;
@@ -737,14 +1147,36 @@ async function ensure(uid: string, confirm: string[] = []): Promise<Driver> {
       const r = rows.get(uid),
         a = account(r.account)!,
         c = conf(uid),
-        v = check({ account: a.id, cwd: r.cwd, model: effective(a, c.model || r.model), confirm: [...confirm, `folder:${a.id}|${r.cwd}`] });
+        isPriv = privSet.has(uid),
+        at = seat(r.cwd, c.place),
+        v = check({
+          account: a.id,
+          cwd: at,
+          model: actual(a, c.model || r.model),
+          confirm: [...confirm, `folder:${a.id}|${at}`],
+          private: isPriv || undefined,
+        });
       if (!v.ok && !v.confirm) throw new Refused(v);
+      if (isPriv) {
+        if (c.liveOnce || a.provider !== "local")
+          throw Object.assign(new Error("This private session has ended. Start a new private session."), { expected: true });
+        await launch(uid, a, {
+          cwd: r.cwd,
+          model: c.model || r.model || undefined,
+          effort: c.effort,
+          access: "ask",
+          private: true,
+        });
+        setConf(uid, { liveOnce: true });
+        return l.driver!;
+      }
       // In another folder it would be another session, with other files around it.
-      if (!existsSync(r.cwd)) throw new Error("The folder of this session no longer exists");
-      const need = [...(v.confirm || []), ...trustAsk(real(r.cwd), confirm)];
+      if (!c.place && !existsSync(r.cwd)) throw new Error(gone(r.cwd) || "The folder of this session no longer exists");
+      const need = [...(v.confirm || []), ...trustAsk(c.place ? at : real(r.cwd), confirm)];
       if (need.length) throw new Refused({ ok: false, confirm: need });
       const x = ext.get(uid);
       if (x && alive(x.pid)) throw new Error("This session is open in another window. Take it over or branch it first.");
+      if (c.place) await away.folder(placeOf(c.place), r.cwd, true); // results that stay closed may have come into it since
       await transcript(uid);
       const cl = a.provider === "claude";
       await launch(uid, a, {
@@ -770,6 +1202,14 @@ export const modelOf = (uid: string) => {
   return a ? effective(a, live.get(uid)?.info.model || conf(uid).model || r.model) : undefined;
 };
 const effective = (a: Account, model?: string) => model || (a.metered?.length ? capsOf(a.id)?.defaultModel : undefined);
+/** The same for the rules: "My default" of a Claude account is the model in the settings of its profile. */
+const actual = (a: Account, model?: string) =>
+  a.provider === "claude" && (!model || model === "default")
+    ? (readJson(join(profileDir(a), "settings.json"))?.model as string | undefined) || model
+    : effective(a, model);
+/** For the agents that choose the id of a session themselves. */
+const driverOf = (a: Account, o: ConstructorParameters<typeof AcpDriver>[0]): Driver =>
+  a.provider === "codex" ? new CodexDriver(o) : a.provider === "local" ? new LocalDriver(o) : new AcpDriver(o);
 async function launch(
   uid: string,
   a: Account,
@@ -778,6 +1218,7 @@ async function launch(
     resume?: string;
     newId?: string;
     fork?: boolean;
+    at?: string;
     model?: string;
     effort?: string;
     access?: Access;
@@ -785,6 +1226,7 @@ async function launch(
     accountSwitch?: boolean;
     title?: string;
     readOnly?: boolean;
+    private?: boolean;
   },
 ) {
   const l = L(uid);
@@ -793,13 +1235,32 @@ async function launch(
   l.since = now();
   touch(uid);
   if (l.tr instanceof OpenCodeTranscript) l.tr.hold = true;
-  const access = o.access || "ask",
-    opts = { ...o, account: a, access, pass: o.readOnly ? undefined : passes.issue(a.id, uid), transcript: l.tr!, sink: sink(uid) };
-  const d: Driver = a.provider === "claude" ? new ClaudeDriver(opts) : a.provider === "codex" ? new CodexDriver(opts) : new AcpDriver(opts);
+  const isPriv = !!o.private || privSet.has(uid),
+    access = isPriv ? "ask" : conf(uid).place ? away.cap(placeOf(conf(uid).place), o.access || "ask") : o.access || "ask",
+    // Claude Code asks before it reads outside the project. What the owner attaches is meant to be read.
+    place = isPriv || !conf(uid).place ? undefined : placeOf(conf(uid).place),
+    addDirs = isPriv || place ? undefined : a.provider === "claude" ? [...(o.addDirs || []), ensureDir(folderOf(uid))] : o.addDirs,
+    opts = {
+      ...o,
+      addDirs,
+      place,
+      private: isPriv || undefined,
+      guard: (tool: string, input: any) => (place && away.closed(place, input)) || guard(uid, o.cwd, tool, input),
+      hint: isPriv ? undefined : (helper?: string) => spare.hint(uid, helper),
+      compactAt: isPriv ? undefined : prefs.compactAt || undefined,
+      account: a,
+      access,
+      // Baton's tools listen on this Mac only. Private sessions get no connected accounts.
+      pass: isPriv || o.readOnly || place ? undefined : passes.issue(a.id, uid),
+      transcript: l.tr!,
+      sink: sink(uid),
+    };
+  const d: Driver = a.provider === "claude" ? new ClaudeDriver(opts) : driverOf(a, opts);
   l.starting = (async () => {
     try {
       await d.start();
       l.driver = d;
+      if (isPriv && d.pid) priv.track(uid, { pid: d.pid });
       if (l.status === "starting") {
         l.status = "idle";
         l.text = undefined;
@@ -833,9 +1294,22 @@ async function deliver(uid: string, q: Queued, confirm?: string[]) {
     l.delivering--;
   }
 }
+/** Files for an agent on another machine are laid down there. */
+async function giveThere(uid: string, text: string, list?: Img[]) {
+  const p = placeOf(conf(uid).place),
+    images = list?.filter((i) => isPicture(i.mime)),
+    at: string[] = [];
+  for (const f of (list || []).filter((i) => !isPicture(i.mime) && i.path))
+    at.push(`- ${await away.put(p, rows.get(uid).id, f)} (${Math.max(1, Math.round(statSync(f.path!).size / 1000))} KB)`);
+  return {
+    text: at.length ? `${text}${text ? "\n\n" : ""}${ATTACHED}\n${at.join("\n")}` : text,
+    images: images?.length ? images : undefined,
+  };
+}
 async function hand(uid: string, l: Live, q: Queued, confirm?: string[]) {
-  const stops = l.stops,
-    d = await ensure(uid, confirm);
+  const stops = l.stops;
+  await free(rows.get(uid)?.cwd || ""); // its separate copy may be on the way into the project
+  const d = await ensure(uid, confirm);
   l.used = now();
   if (l.stops !== stops) {
     if (l.status !== "working" && l.status !== "waiting") {
@@ -853,34 +1327,59 @@ async function hand(uid: string, l: Live, q: Queued, confirm?: string[]) {
     l.since = now();
     l.turnAt = now();
   }
-  const imgs: Img[] | undefined = q.images?.map((i) => ({
-    mime: i.mime,
-    name: i.name,
-    path: i.path?.startsWith("/file?path=") ? i.path : i.path ? "/file?path=" + encodeURIComponent(i.path) : undefined,
-  }));
-  const c = l.tr!.upsert([{ k: "user", id: q.id, ts: now(), text: q.text, images: imgs?.length ? imgs : undefined }]);
+  const isPriv = privSet.has(uid),
+    imgs0 = isPriv && q.images?.length ? q.images.map((i) => (i.path ? { ...i, path: priv.adoptUpload(uid, i.path) } : i)) : q.images,
+    g = conf(uid).place
+      ? await giveThere(uid, q.text, imgs0)
+      : give(uid, q.text, imgs0, isPriv ? priv.workDir(uid) || undefined : undefined),
+    imgs: Img[] | undefined = g.images?.map((i) => ({
+      mime: i.mime,
+      name: i.name,
+      path: i.path?.startsWith("/file?path=") ? i.path : i.path ? "/file?path=" + encodeURIComponent(i.path) : undefined,
+    }));
+  const c = l.tr!.upsert([{ k: "user", id: q.id, ts: now(), text: g.text, images: imgs?.length ? imgs : undefined }]);
   l.info.updated = now();
   emit({ t: "items", uid, items: c });
   touch(uid);
-  await d.send(q.text, q.images, q.id);
+  await d.send(g.text, g.images, q.id);
 }
-/** steer: delivered to the running turn when the agent supports it. queue: sent when the current turn is over. */
-export async function send(uid: string, text: string, images?: Img[], mode: "steer" | "queue" = "steer", confirm?: string[]) {
+/** steer: delivered to the running turn when the agent supports it. queue: sent when the current turn is over. "relayed": not from the owner. */
+export async function send(
+  uid: string,
+  text: string,
+  images?: Img[],
+  mode: "steer" | "queue" = "steer",
+  confirm?: string[],
+  relayed = false,
+  /** By a plan of the owner, not by hand. */ planned = false,
+) {
   const r = rows.get(uid);
   if (!r) throw new Error("This session no longer exists");
   const l = L(uid),
     a = account(r.account)!,
     q: Queued = { id: crypto.randomUUID(), text, images },
+    // A running agent is asked no more questions, but a refusal counts at once: an account switched off, a folder closed to it.
+    v = check({
+      account: a.id,
+      cwd: seat(r.cwd, conf(uid).place),
+      model: actual(a, l.info.model || conf(uid).model || r.model),
+      confirm: [`folder:${a.id}|${seat(r.cwd, conf(uid).place)}`],
+      private: privSet.has(uid) || undefined,
+    }),
     ask = askReserve(a.id, l.info.model || conf(uid).model || r.model, confirm);
+  if (v.refuse) throw new Refused(v);
   if (ask.length) throw new Refused({ ok: false, confirm: ask });
   plan.drop(uid);
+  if (!relayed) for (const f of written) f(uid);
+  // The owner goes on here after all: then what comes by itself comes here again as well.
+  if (!relayed && conf(uid).next && !planned) setConf(uid, { next: undefined });
   if (meta.get(uid)?.archived) setMeta(uid, { archived: 0 });
   setConf(uid, { baton: true });
-  markRead(uid);
+  if (!relayed) markRead(uid);
   if (r.origin === "" || !r.origin) loadRow(uid);
   const busy =
     l.delivering > 0 || ((l.driver || l.ensuring) && (l.status === "working" || l.status === "waiting" || l.status === "starting"));
-  if (busy && (mode === "queue" || a.provider === "acp")) {
+  if (busy && (mode === "queue" || a.provider === "acp" || l.quiet)) {
     l.queue.push(q);
     touch(uid);
     return { queued: true };
@@ -907,9 +1406,60 @@ export async function interrupt(uid: string) {
   l.stops++;
   if (l.status === "working" || l.status === "waiting") l.stopped = true;
   plan.drop(uid);
+  for (const f of interrupted) f(uid);
   hush(l);
   await l.driver?.interrupt();
   touch(uid);
+}
+/** Pauses a working turn for sleep without wiping its queue, cancelling auto-continue, or permanently stopping team children. */
+export async function pauseForSleep(uid: string) {
+  const l = live.get(uid);
+  if (!l) return;
+  l.stops++;
+  if (l.status === "working" || l.status === "starting") l.sleepPaused = true;
+  await l.driver?.interrupt();
+  touch(uid);
+}
+/** Steers a short sleep/countdown message into an actively running turn (Claude, Codex, Local). Never starts a new process. */
+export async function steerForSleep(uid: string, text: string): Promise<boolean> {
+  const r = rows.get(uid),
+    l = live.get(uid),
+    a = r && account(r.account);
+  if (!r || !a || a.provider === "acp" || !l?.driver?.alive || l.status !== "working" || l.quiet) return false;
+  const id = crypto.randomUUID();
+  const c = l.tr?.upsert([{ k: "user", id, ts: now(), text }]) || [];
+  l.info.updated = now();
+  if (c.length) emit({ t: "items", uid, items: c });
+  touch(uid);
+  await l.driver.send(text, undefined, id);
+  return true;
+}
+/** Takes queued messages that were held during sleep so they can be sent through pass() on wake. */
+export function takeQueue(uid: string): Queued[] {
+  const l = live.get(uid);
+  if (!l?.queue.length) return [];
+  const out = l.queue.slice();
+  l.queue = [];
+  touch(uid);
+  return out;
+}
+export const hasQueue = (uid: string) => !!live.get(uid)?.queue.length;
+export const canCompact = (uid: string) => !!live.get(uid)?.driver?.compact && !!live.get(uid)?.driver?.alive;
+export const hasDriver = (uid: string) => !!live.get(uid)?.driver?.alive;
+export const timersOf = (uid: string): { id: string; at?: number; cron?: string; job?: string; set?: number; text: string }[] => {
+  const raw = rows.get(uid)?.timers;
+  if (!raw) return [];
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+};
+export function stopKeepAwake() {
+  if (caf) {
+    caf.kill();
+    caf = null;
+  }
 }
 export async function answer(uid: string, id: string, a: Answer, confirm?: string[]) {
   const l = L(uid),
@@ -927,14 +1477,23 @@ export async function configure(uid: string, c: { model?: string; effort?: strin
   const r = rows.get(uid),
     l = L(uid);
   if (c.model) {
-    const v = check({ account: r.account, cwd: r.cwd, model: c.model, confirm: [...(c.confirm || []), `folder:${r.account}|${r.cwd}`] });
+    const v = check({
+      account: r.account,
+      cwd: r.cwd,
+      model: actual(account(r.account)!, c.model),
+      confirm: [...(c.confirm || []), `folder:${r.account}|${r.cwd}`],
+    });
     if (!v.ok) throw new Refused(v);
   }
   const { confirm, ...k } = c;
+  if (privSet.has(uid)) delete k.access;
+  if (k.access && conf(uid).place) k.access = away.cap(placeOf(conf(uid).place), k.access);
   setConf(uid, k);
   Object.assign(l.info, k);
   touch(uid);
   if (l.driver?.alive && !(await l.driver.configure(k))) {
+    if (privSet.has(uid))
+      throw Object.assign(new Error("This setting cannot be changed while a private session is running."), { expected: true });
     if (l.status === "working" || l.status === "waiting") note(uid, "info", "The new setting applies after this turn.");
     const d = l.driver;
     if (l.status === "idle") await retire(l);
@@ -951,8 +1510,9 @@ export async function configure(uid: string, c: { model?: string; effort?: strin
 }
 /** Ends the process; the conversation stays and resumes with the next message. */
 export async function release(uid: string) {
+  noPriv(uid, "Private sessions stay awake until you end and wipe them");
   const l = live.get(uid);
-  if (!l?.driver) return;
+  if (!l?.driver) return void (await l?.closing); // one that is ending already may still write
   const p = retire(l);
   l.status = "idle";
   l.text = undefined;
@@ -961,10 +1521,10 @@ export async function release(uid: string) {
 }
 /** Headless agents skip their own trust dialog, so Baton asks once per folder. Earlier work by the owner in the folder counts as trust. */
 function trusted(cwd: string) {
-  if (within(cwd, join(DATA, "worktrees"))) return true;
+  if (within(cwd, join(DATA, "worktrees")) || within(cwd, IDEAS) || within(cwd, PRIVATE)) return true;
   for (let d = cwd; d.length > 1 && d !== HOME; d = dirname(d)) {
     if (prefs.policyOk["trust:" + d]) return true;
-    for (const r of rows.values()) if (!AUTOMATED.has(r.origin) && (r.cwd === d || real(r.cwd) === d)) return true;
+    for (const r of rows.values()) if (!AUTOMATED.has(r.origin) && !conf(r.uid).place && (r.cwd === d || real(r.cwd) === d)) return true;
   }
   return false;
 }
@@ -997,13 +1557,19 @@ const real = (p: string) => {
   }
   return x;
 };
+/** A folder with its machine, for the rules about folders: the same path on two machines is not the same place. */
+const seat = (cwd: string, place?: string) => (place ? `${place}:${cwd}` : cwd);
 let launching = 0;
 /** Work in progress in any phase. The core must not end while this is above zero. */ export const active = () =>
-  working().length + launching + timed().length;
-export async function start(
-  spec: StartSpec,
-  extra: { resume?: string; fork?: boolean; accountSwitch?: boolean; implied?: boolean } = {},
-): Promise<string> {
+  working().length + launching + timed().length + holding() + paints();
+interface Extra {
+  resume?: string;
+  fork?: boolean;
+  at?: string;
+  accountSwitch?: boolean;
+  implied?: boolean;
+}
+export async function start(spec: StartSpec, extra: Extra = {}): Promise<string> {
   launching++;
   try {
     return await begin1(spec, extra);
@@ -1012,76 +1578,137 @@ export async function start(
   }
 }
 /** What the owner has to be asked before this may start. Throws when it is refused outright. */
-export function questions(spec: Pick<StartSpec, "account" | "cwd" | "model" | "confirm" | "prompt">): NonNullable<Verdict["confirm"]> {
+export function questions(
+  spec: Pick<StartSpec, "account" | "cwd" | "model" | "confirm" | "prompt" | "place" | "private">,
+): NonNullable<Verdict["confirm"]> {
   const a = account(spec.account);
   if (!a) throw new Error("Unknown account");
-  if (!existsSync(expand(spec.cwd))) throw new Error(`Folder not found: ${tilde(expand(spec.cwd))}`);
-  const cwd = realpathSync(expand(spec.cwd)),
+  if (spec.private) {
+    if (spec.place) throw Object.assign(new Error("Private sessions run on this Mac only."), { expected: true });
+    const m = spec.model || prefs.defaults[a.id]?.model,
+      v = check({ ...spec, cwd: PRIVATE, model: actual(a, m), private: true });
+    if (!v.ok && !v.confirm) throw new Refused(v);
+    const unknown = !!a.metered?.length && !effective(a, m) && !prefs.allowMetered && !spec.confirm?.includes("metered:?");
+    return [
+      ...(v.confirm || []),
+      ...(unknown
+        ? [
+            {
+              key: "metered:?",
+              title: "This may bill per token",
+              text: `${a.label} has not said yet which model it starts with, and some of its models use a paid API key. Choose a model, or go on.`,
+            },
+          ]
+        : []),
+      ...(spec.prompt.trim() ? askReserve(a.id, m, spec.confirm) : []),
+    ];
+  }
+  if (spec.place) {
+    if (a.provider !== "claude") throw new Error(`${a.label} works on this Mac only. On another machine choose a Claude account.`);
+    if (!away.takes(placeOf(spec.place))) throw new Error("Agents cannot work on this machine");
+  } else {
+    const why = heldBy(expand(spec.cwd)) || gone(expand(spec.cwd));
+    if (why) throw new Error(why);
+    if (!existsSync(expand(spec.cwd))) throw new Error(`Folder not found: ${tilde(expand(spec.cwd))}`);
+  }
+  const cwd = spec.place ? seat(spec.cwd, spec.place) : realpathSync(expand(spec.cwd)),
     m = spec.model || prefs.defaults[a.id]?.model,
-    v = check({ ...spec, cwd, model: effective(a, m) });
+    v = check({ ...spec, cwd, model: actual(a, m) });
   if (!v.ok && !v.confirm) throw new Refused(v);
+  // Which model it would take by itself is not known yet, and some of them cost money.
+  const unknown = !!a.metered?.length && !effective(a, m) && !prefs.allowMetered && !spec.confirm?.includes("metered:?");
   return [
     ...(v.confirm || []),
+    ...(unknown
+      ? [
+          {
+            key: "metered:?",
+            title: "This may bill per token",
+            text: `${a.label} has not said yet which model it starts with, and some of its models use a paid API key. Choose a model, or go on.`,
+          },
+        ]
+      : []),
     ...(spec.prompt.trim() ? askReserve(a.id, m, spec.confirm) : []), // without a message nothing is used
     ...(trusted(cwd) || spec.confirm?.includes(`trust:${cwd}`) ? [] : trustAsk(cwd)),
   ];
 }
-async function begin1(
-  spec: StartSpec,
-  extra: { resume?: string; fork?: boolean; accountSwitch?: boolean; implied?: boolean },
-): Promise<string> {
+/** Remembers what the owner has said yes to: only folders that this very request has asked about, whatever else a client sends along. */
+export function keepYes(spec: Parameters<typeof questions>[0]) {
+  if (!spec.confirm?.some((k) => /^(folder|trust):/.test(k))) return;
+  const asked = new Set(questions({ ...spec, prompt: "", confirm: [] }).map((q) => q.key));
+  for (const k of spec.confirm)
+    if (/^(folder|trust):/.test(k) && asked.has(k)) setPrefs({ policyOk: { ...prefs.policyOk, [k.replace(/^folder:/, "")]: true } });
+}
+async function begin1(spec: StartSpec, extra: Extra): Promise<string> {
+  const isPriv = !!spec.private;
+  if (isPriv && (spec.place || spec.worktree || spec.idea || spec.lead || extra.resume || extra.fork))
+    throw Object.assign(new Error("Not available in a private session"), { expected: true });
+  // The name that the machine itself gives to the folder; closed ones are refused here.
+  if (spec.place) spec = { ...spec, cwd: await away.folder(placeOf(spec.place), spec.cwd), worktree: undefined };
+  if (spec.place && spec.readOnly) throw new Error("Reviews and comparisons run on this Mac only");
   const need = questions(spec),
     a = account(spec.account)!;
-  let cwd = realpathSync(expand(spec.cwd));
+  let cwd = isPriv ? "" : spec.place ? spec.cwd : realpathSync(expand(spec.cwd));
   if (need.length) throw new Refused({ ok: false, confirm: need });
-  if (!extra.implied)
-    for (const k of spec.confirm || [])
-      if (/^(folder|trust):/.test(k)) setPrefs({ policyOk: { ...prefs.policyOk, [k.replace(/^folder:/, "")]: true } });
+  if (!extra.implied && !isPriv) keepYes(spec);
   if (spec.worktree) cwd = await worktree(cwd, spec.title || spec.prompt);
   const d = prefs.defaults[a.id] || {},
     model = spec.model || d.model,
     effort = spec.effort || d.effort,
-    access = spec.access || d.access || "ask",
-    title = spec.title || oneLine(spec.prompt, 90) || "New session";
+    level = isPriv ? "ask" : spec.access || d.access || "ask",
+    access = isPriv ? "ask" : spec.place ? away.cap(placeOf(spec.place), level) : level,
+    title = isPriv ? (a.id === LOCAL ? "Private · Local" : "Private session") : spec.title || oneLine(spec.prompt, 90) || "New session";
   const c: Conf = {
     baton: true,
     model,
     effort,
     access,
-    addDirs: spec.addDirs,
-    title: spec.title,
-    accountSwitch: extra.accountSwitch,
-    readOnly: spec.readOnly,
+    addDirs: isPriv ? undefined : spec.addDirs,
+    title: isPriv ? undefined : spec.title,
+    accountSwitch: isPriv ? undefined : extra.accountSwitch,
+    readOnly: isPriv ? undefined : spec.readOnly,
+    place: isPriv ? undefined : spec.place,
+    lead: isPriv ? undefined : spec.lead,
+    nick: isPriv ? undefined : spec.nick,
+    idea: isPriv ? undefined : spec.idea,
+    ...(isPriv ? { liveOnce: true } : {}),
   };
   let uid: string;
   if (a.provider === "claude") {
     const id = crypto.randomUUID();
     uid = `${a.id}:${id}`;
-    putRow(uid, a, id, { cwd, title, first: spec.prompt, model });
+    if (isPriv) cwd = priv.open(uid, a.id).cwd;
+    putRow(uid, a, id, { cwd, title, first: isPriv ? "" : spec.prompt, model }, isPriv);
     setConf(uid, c);
     L(uid).tr = new ClaudeTranscript("");
     try {
       await launch(uid, a, {
         cwd,
-        newId: id,
+        newId: isPriv ? undefined : id,
         resume: extra.resume,
         fork: extra.fork,
+        at: extra.at,
         model,
         effort,
         access,
-        addDirs: spec.addDirs,
+        addDirs: isPriv ? undefined : spec.addDirs,
         accountSwitch: extra.accountSwitch,
-        title: spec.title,
-        readOnly: spec.readOnly,
+        title: isPriv ? undefined : spec.title,
+        readOnly: isPriv ? undefined : spec.readOnly,
+        private: isPriv || undefined,
       });
     } catch (e) {
       drop(uid);
+      if (isPriv) await priv.wipe(uid);
+      if (spec.worktree) await unmake(cwd);
       throw e;
     }
   } else {
     // the agent chooses the id
     const tmp = `${a.id}:new-${crypto.randomUUID()}`;
-    putRow(tmp, a, "", { cwd, title, first: spec.prompt, model });
+    if (isPriv) cwd = priv.open(tmp, a.id).cwd;
+    putRow(tmp, a, "", { cwd, title, first: isPriv ? "" : spec.prompt, model }, isPriv);
+    setConf(tmp, c); // its tools are looked up before it has its real name
     const l = L(tmp);
     l.tr = new Transcript();
     let native = "";
@@ -1091,7 +1718,7 @@ async function begin1(
       if (p.nativeId) native = p.nativeId;
       info(p);
     };
-    const pass = spec.readOnly ? undefined : passes.issue(a.id, tmp);
+    const pass = isPriv || spec.readOnly ? undefined : passes.issue(a.id, tmp);
     const opts = {
       account: a,
       pass,
@@ -1101,26 +1728,38 @@ async function begin1(
       access,
       resume: extra.resume,
       fork: extra.fork,
-      addDirs: spec.addDirs,
-      title: spec.title,
+      at: extra.at,
+      addDirs: isPriv ? undefined : spec.addDirs,
+      readOnly: isPriv ? undefined : spec.readOnly,
+      private: isPriv || undefined,
+      guard: (tool: string, input: any) => guard(uid ?? tmp, cwd, tool, input),
+      title: isPriv ? undefined : spec.title,
       transcript: l.tr,
       sink: new Proxy(s, { get: (_t, k) => (cur as any)[k] }),
     };
     let cur: Sink = s;
-    const drv: Driver = a.provider === "codex" ? new CodexDriver(opts) : new AcpDriver(opts);
+    const drv = driverOf(a, opts);
     try {
-      await drv.start();
+      // Known as starting: whoever counts agents, or wants to remove the folder, has to see it.
+      l.status = "starting";
+      await (l.starting = drv.start());
     } catch (e) {
       drop(tmp);
+      if (isPriv) await priv.wipe(tmp);
       passes.end(tmp);
       drv.close().catch(() => {});
+      if (spec.worktree) await unmake(cwd);
       throw e;
     }
     uid = `${a.id}:${native}`;
+    if (isPriv) {
+      priv.move(tmp, uid);
+      priv.track(uid, { nativeId: native, pid: drv.pid });
+    }
     if (pass) pass.uid = uid;
     const li = l.info;
     drop(tmp);
-    putRow(uid, a, native, { cwd, title, first: spec.prompt, model });
+    putRow(uid, a, native, { cwd, title, first: isPriv ? "" : spec.prompt, model }, isPriv);
     setConf(uid, c);
     const n = L(uid);
     n.driver = drv;
@@ -1139,15 +1778,135 @@ async function begin1(
   return uid;
 }
 function drop(uid: string) {
-  db.query("DELETE FROM sessions WHERE uid=?").run(uid);
-  db.query("DELETE FROM meta WHERE uid=?").run(uid);
+  if (!privSet.has(uid)) {
+    db.query("DELETE FROM sessions WHERE uid=?").run(uid);
+    db.query("DELETE FROM meta WHERE uid=?").run(uid);
+  }
+  privSet.delete(uid);
   rows.delete(uid);
   meta.delete(uid);
   live.delete(uid);
   emit({ t: "gone", uid });
 }
+/** Ends one private session, kills its agent and picture jobs, and wipes every local trace. */
+export async function endPrivate(uid: string): Promise<boolean> {
+  if (!privSet.has(uid)) return false;
+  const l = live.get(uid),
+    root = priv.rootOf(uid);
+  if (l) {
+    if (l.privGrace) {
+      clearTimeout(l.privGrace);
+      l.privGrace = undefined;
+    }
+    l.queue = [];
+    l.stops++;
+    l.stopped = true;
+    hush(l);
+  }
+  await haltPictures(uid).catch((e) => log("private pictures", e as Error));
+  if (l) await retire(l);
+  for (const it of l?.tr?.items || []) {
+    const imgs = it.k === "user" || it.k === "tool" ? it.images : undefined;
+    for (const im of imgs || []) if (im.path?.startsWith("/blob/")) blobs.drop(im.path.slice(6));
+  }
+  if (root) unshow(root);
+  await priv.wipe(uid);
+  // Keep in erased so delayed listings from ACP/Codex cannot re-index this session into baton.db.
+  erased.set(uid, now());
+  ext.delete(uid);
+  shells.delete(uid);
+  drop(uid);
+  return true;
+}
+export async function endAllPrivate() {
+  await Promise.allSettled([...privSet].map((u) => endPrivate(u)));
+}
+/** Sessions that the owner has deleted a moment ago. A list that their agent's program has begun before that still names them. */
+const erased = new Map<string, number>(),
+  LATE = 600_000;
+export const metaOf = (uid: string): Meta | undefined => meta.get(uid);
+/** Takes a session out of everything that Baton knows, except what it has used. Where it was stored is the business of bin.ts. */
+export function erase(uid: string) {
+  erased.set(uid, now());
+  fts.clear(uid);
+  keepUse(uid);
+  ext.delete(uid);
+  shells.delete(uid);
+  drop(uid);
+}
+/** It is stored again where it was. What Baton knew about it comes first, so that it shows up as it was. */
+export function revive(uid: string, m?: Meta) {
+  erased.delete(uid);
+  if (m) setMeta(uid, m);
+}
+/** What the owner has said yes to for this session: its account in its folder. Trust in a folder is not a matter of the session: where only
+ * automations have worked, going on is the first time that somebody has to say yes to it. */
+export const known = (uid: string) => {
+  const r = rows.get(uid);
+  return [`folder:${r.account}|${seat(r.cwd, conf(uid).place)}`];
+};
+/** Its own timers would only wake up the old agent. They end with its process; the new session knows of them from its first message. */
+const settle = (uid: string) => {
+  if (hasTimer(uid) && !live.get(uid)?.bg) release(uid).catch(() => {});
+};
+/**
+ * Its work goes on in another session together with that of others (merge.ts). What waits for it waits there, and it goes to the archive, with
+ * its agents, unless something still runs in it. Nothing of it is deleted; a word of the owner brings it back.
+ */
+export function absorb(old: string, nu: string) {
+  const l = live.get(old),
+    c = conf(old),
+    m = meta.get(old);
+  setConf(old, { next: nu, from: undefined });
+  if (c.from && !conf(nu).from) setConf(nu, { from: c.from });
+  for (const f of succeeded) f(old, nu);
+  if (l?.queue.length) {
+    L(nu).queue.push(...l.queue);
+    l.queue = [];
+  }
+  if (m?.pinned) setMeta(nu, { pinned: 1 });
+  if (l?.bg) setMeta(old, { pinned: 0 });
+  else {
+    archive(old, true);
+    for (const u of rows.keys()) if (u === old || conf(u).lead === old) settle(u);
+  }
+  touch(old);
+  touch(nu);
+}
+/** Everything that belonged to a session belongs to its successor: what waits, its agents, its lead, its pin. The old one stays readable. */
+export function succeed(old: string, nu: string) {
+  const l = live.get(old),
+    c = conf(old),
+    m = meta.get(old);
+  setConf(old, { next: nu, lead: undefined, nick: undefined, idea: undefined, from: undefined });
+  setConf(nu, { lead: c.lead, nick: c.nick, idea: c.idea, from: c.from, folder: c.folder });
+  for (const f of succeeded) f(old, nu);
+  if (l?.queue.length) {
+    L(nu).queue.push(...l.queue);
+    l.queue = [];
+  }
+  for (const u of rows.keys()) if (conf(u).lead === old) setConf(u, { lead: nu });
+  if (m?.pinned) {
+    setMeta(nu, { pinned: 1 });
+    setMeta(old, { pinned: 0 });
+  }
+  setMeta(nu, { title: view(old)!.title, ...(m?.note ? { note: m.note } : {}) });
+  // Two sessions of the same name would be a riddle. The old one is one click away from the new one, and nothing of it is deleted.
+  if (!l?.bg) setMeta(old, { archived: 1 });
+  settle(old);
+  touch(old);
+  touch(nu);
+}
 /** Continue in a copy; the original stays untouched. */
-export async function branch(uid: string, prompt = "", over: Partial<StartSpec> = {}, confirm: string[] = []): Promise<string> {
+/** "at": where the copy ends (see DriverOpts); null: before everything, so it is a new session with the same settings. */
+export async function branch(
+  uid: string,
+  prompt = "",
+  over: Partial<StartSpec> = {},
+  confirm: string[] = [],
+  at?: string | null,
+): Promise<string> {
+  noPriv(uid);
   const r = rows.get(uid),
     c = conf(uid);
   if (!r) throw new Error("This session no longer exists");
@@ -1163,18 +1922,76 @@ export async function branch(uid: string, prompt = "", over: Partial<StartSpec> 
       access: c.access,
       title: `${s.title} (branch)`,
       readOnly: c.readOnly,
+      place: c.place,
       addDirs: c.addDirs,
       // On the Mac the owner chose all this for the session itself; a phone passes its own, shorter list.
-      confirm: [`folder:${r.account}|${r.cwd}`, `trust:${real(r.cwd)}`, `metered:${m}`, ...confirm],
+      confirm: [...known(uid), `metered:${m}`, ...confirm],
       ...over,
     },
-    { resume: r.id, fork: true, implied: true },
+    at === null ? { implied: true } : { resume: r.id, fork: true, implied: true, at },
   );
-  setMeta(n, { title: `${s.title} (branch)` });
+  setMeta(n, { title: over.title || `${s.title} (branch)` });
+  // The copy is as long as the original, and its first message costs as much. Where it ends earlier, nobody knows yet.
+  const i = L(n).info;
+  if (at === undefined && !i.ctxUsed)
+    Object.assign(i, { ctxUsed: s.ctxUsed, cachedAt: live.get(uid)?.info.cachedAt ?? r.cachedAt, ttl: r.ttl });
   return n;
+}
+/** Can a copy of this conversation end before an earlier message? */
+export const goesBack = (a?: Account) => a?.provider === "claude" || a?.provider === "codex";
+/** A copy that ends before one of the owner's messages, so that it can be written anew. The original stays as it is. */
+export async function backTo(uid: string, item: string, confirm: string[] = []): Promise<{ uid: string; text: string }> {
+  noPriv(uid);
+  const r = rows.get(uid),
+    a = account(r?.account);
+  if (!r || !a) throw new Error("This session no longer exists");
+  if (!goesBack(a)) throw new Error(`${a.label} cannot go back in a conversation. Hand the work over with a written brief instead.`);
+  const t0 = await transcript(uid, true),
+    l = t0.items,
+    // A session that began in Baton a moment ago is not in the index yet, but its file is known.
+    file = r.path || (t0 instanceof ClaudeTranscript ? t0.path : ""),
+    i = l.findIndex((x) => x.id === item),
+    m = l[i];
+  if (m?.k !== "user") throw new Error("This message is not in the conversation any more");
+  const before = l.slice(0, i),
+    title = `${view(uid)!.title} (from ${new Date(m.ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })})`;
+  let at: string | null | undefined;
+  if (!before.some((x) => x.k === "user")) at = null;
+  else if (a.provider === "codex") at = await codexClient(a).turnBefore(r.id, item);
+  else {
+    // Every record names the one before it. A message that was sent into a running turn has no place of its own to cut at.
+    const g = file
+      ? await run(["/usr/bin/grep", "-m1", `"uuid":"${item.replace(/[^\w-]/g, "")}"`, file], { max: 60e6, timeout: 20_000 })
+      : null;
+    try {
+      const x = JSON.parse(g?.out || "null");
+      at = (x?.type === "user" && x.parentUuid) || undefined;
+    } catch {}
+  }
+  if (at === undefined)
+    throw new Error("This message was sent while the agent was working, so nothing can be cut there. Choose the one before it.");
+  const n = await branch(uid, "", { title }, confirm, at);
+  const t = L(n).tr;
+  if (at !== null && t) {
+    // Its own history is stored with the first message. Until then it shows what it was made from.
+    t.lend(before);
+    emit({ t: "reset", uid: n });
+  }
+  return { uid: n, text: bare(m.text) };
+}
+/** Puts the files back as they were when a message was sent, as far as the agent's program has kept them. */
+export async function rewindFiles(uid: string, item: string, dry: boolean) {
+  noPriv(uid);
+  const a = account(rows.get(uid)?.account);
+  if (a?.provider !== "claude")
+    return { can: false, why: "Only Claude Code keeps copies of the files it edits", files: [], add: 0, del: 0 };
+  if (working().some((l) => l.uid === uid)) throw new Error("Wait for the current turn to finish, or stop it first.");
+  const d = await ensure(uid);
+  return d.rewind!(item, dry);
 }
 /** Stops the process that holds an external session (a Claude Code terminal), then continues here. */
 export async function takeover(uid: string) {
+  noPriv(uid);
   const x = ext.get(uid);
   if (!x) return;
   if (x.status === "working") throw new Error("The agent is still working in its terminal. Wait for the turn to end, or stop it there.");
@@ -1191,7 +2008,7 @@ export async function takeover(uid: string) {
   touch(uid);
 }
 export async function worktree(cwd: string, label: string): Promise<string> {
-  const top = (await run(["git", "-C", cwd, "rev-parse", "--show-toplevel"])).out.trim();
+  const top = (await run(["git", ...WARY, "-C", cwd, "rev-parse", "--show-toplevel"])).out.trim();
   if (!top) throw new Error("A separate worktree needs a Git repository");
   const slug =
       oneLine(label, 32)
@@ -1200,10 +2017,19 @@ export async function worktree(cwd: string, label: string): Promise<string> {
         .replace(/^-|-$/g, "") || "task",
     id = `${slug}-${crypto.randomUUID().slice(0, 4)}`,
     dir = join(ensureDir(join(DATA, "worktrees")), `${top.split(sep).pop()}-${id}`);
-  const r = await run(["git", "-C", top, "worktree", "add", "-b", `baton/${id}`, dir], { timeout: 60000 });
+  const r = await run(["git", ...WARY, "-C", top, "worktree", "add", "-b", `baton/${id}`, dir], { timeout: 60000 });
   if (r.code) throw new Error("Could not create a worktree: " + clip(r.err.trim(), 300));
+  const at = async (d: string, ...a: string[]) => (await run(["git", ...WARY, "-C", d, ...a])).out.trim() || undefined;
+  keep(dir.split(sep).pop()!, {
+    repo: top,
+    branch: `baton/${id}`,
+    base: await at(dir, "rev-parse", "HEAD"),
+    from: await at(top, "symbolic-ref", "-q", "--short", "HEAD"),
+    at: now(),
+  });
+  // A folder that Git does not know is not in the copy. The agent still belongs there, and not one level up among other things.
   const sub = cwd.slice(top.length).replace(/^\//, "");
-  return sub && existsSync(join(dir, sub)) ? join(dir, sub) : dir;
+  return sub ? ensureDir(join(dir, sub)) : dir;
 }
 export async function contextDetail(uid: string) {
   const d = live.get(uid)?.driver;
@@ -1211,13 +2037,26 @@ export async function contextDetail(uid: string) {
 }
 
 // ---------------------------------------------------------------- capabilities per account
-const caps = new Map<string, AccountCaps>();
-export const capsOf = (id: string) => caps.get(id) || kv.get<AccountCaps>("caps:" + id);
+const caps = new Map<string, AccountCaps>(),
+  /** As the agent's program says it. */ told = (id: string) => caps.get(id) || kv.get<AccountCaps>("caps:" + id),
+  /** Without the models that this subscription does not include, although its program lists them. */
+  included = (id: string, c: AccountCaps): AccountCaps => ({ ...c, models: c.models.filter((m) => !missing({ id }, m.id, says(m))) }),
+  says = (m: AccountCaps["models"][number]) => `${m.name} ${m.desc || ""}`;
+setListed(
+  (id, model) =>
+    told(id)
+      ?.models.filter((m) => m.id === model)
+      .map(says)[0],
+);
+export const capsOf = (id: string) => {
+  const c = told(id);
+  return c && included(id, c);
+};
 function saveCaps(id: string, c: AccountCaps) {
-  if (!c.models?.length) return;
+  if (!c.models?.length && id !== LOCAL) return; // an agent that did not answer; without model servers there really are none
   caps.set(id, c);
   kv.set("caps:" + id, c);
-  emit({ t: "caps", account: id, caps: c });
+  emit({ t: "caps", account: id, caps: included(id, c) });
 }
 const probing = new Map<string, Promise<AccountCaps>>();
 export function refreshCaps(id: string, maxAge = 12 * 3600_000): Promise<AccountCaps> {
@@ -1234,9 +2073,13 @@ export function refreshCaps(id: string, maxAge = 12 * 3600_000): Promise<Account
             ? await probeClaude(a)
             : a.provider === "codex"
               ? await codexClient(a).caps()
-              : await probeAcp(a, ensureDir(join(DATA, "probe")));
-        if (c.models.length) saveCaps(id, c);
-        return c;
+              : a.provider === "local"
+                ? localCaps()
+                : await probeAcp(a, ensureDir(join(DATA, "probe")));
+        if (c.models.length || a.provider === "local") saveCaps(id, c);
+        if (c.signedIn !== undefined || c.error) heard(id, c.signedIn === false ? "Not signed in" : c.error);
+        else if (a.provider === "acp" && c.models.length) heard(id);
+        return included(id, c);
       } catch (e: any) {
         return { models: [], commands: [], access: [], at: now(), error: clip(String(e.message || e), 300) };
       } finally {
@@ -1316,7 +2159,9 @@ export async function readRegistry() {
     for (const f of names) {
       const j = readJson(join(dir, f));
       if (!j?.sessionId || !alive(j.pid)) continue;
+      if (j.cwd && within(j.cwd, PRIVATE)) continue;
       const uid = `${a.id}:${j.sessionId}`;
+      if (privSet.has(uid) || priv.isTrackedNative(a.id, j.sessionId)) continue;
       const own = live.get(uid)?.driver?.pid;
       if (own === j.pid || [...live.values()].some((l) => l.driver?.pid === j.pid)) continue;
       seen.add(uid);
@@ -1344,11 +2189,11 @@ export async function readRegistry() {
       if (!rows.has(uid)) continue;
       if (!old || old.status !== n.status || old.text !== n.text || old.name !== n.name) {
         touch(uid);
-        if (old && n.status === "waiting" && prefs.notify.external) notify("needs", uid, `${n.text} (in Terminal)`);
+        if (old && n.status === "waiting" && prefs.notify.external)
+          notify("needs", uid, n.text || "", { line: "waits for you in its terminal" });
         if (old?.status === "working" && n.status === "idle" && now() - old.since > 60_000) {
           setConf(uid, { doneAt: now() });
-          if (prefs.notify.external)
-            notify("done", uid, rows.get(uid)?.preview ? oneLine(rows.get(uid).preview, 140) : "Finished in Terminal");
+          if (prefs.notify.external) notify("done", uid, plain(rows.get(uid)?.preview || ""), { line: "finished in its terminal" });
           for (const f2 of turnEnded) f2(uid, {});
         }
         if (n.status === "working" && conf(uid).doneAt) markRead(uid);
@@ -1390,9 +2235,12 @@ function upsertForeign(
   },
   st?: Status,
 ): boolean {
+  if (within(x.cwd || "", QUIET) || within(x.cwd || "", PRIVATE)) return false; // a single question or private session, never indexed
   const uid = `${a.id}:${x.id}`,
     o = rows.get(uid),
     sig = `${x.updated}|${x.title}|${x.model}`;
+  if (privSet.has(uid) || priv.isTrackedNative(a.id, x.id)) return false;
+  if (!o && now() - (erased.get(uid) || 0) < LATE) return false;
   if (o) o.liveStatus = st;
   if (o?.sig === sig) return false;
   db.query(
@@ -1431,15 +2279,27 @@ function upsertForeign(
 function forget(a: Account, ids: Set<string>) {
   if (!ids.size) return;
   for (const [uid, r] of rows) {
-    if (r.account !== a.id || !r.id || ids.has(r.id)) continue;
+    if (privSet.has(uid) || r.account !== a.id || !r.id || ids.has(r.id)) continue;
     const l = live.get(uid);
     if (l && (l.driver || l.ensuring || l.delivering || l.watchers)) continue;
     if (now() - r.updated < 120_000) continue;
     fts.clear(uid);
-    db.query("DELETE FROM usage WHERE uid=?").run(uid);
+    db.query("DELETE FROM usage WHERE uid=? AND src NOT LIKE 'codex:%'").run(uid); // what Codex used goes with its files (codex-usage.ts)
     db.query("DELETE FROM sessions WHERE uid=?").run(uid);
     rows.delete(uid);
     live.delete(uid);
+    emit({ t: "gone", uid });
+  }
+}
+/** Conversations with local models are Baton's own files, so nothing but Baton changes them while it runs. */
+export async function scanLocal() {
+  const { changed, gone } = indexLocal(LOCAL);
+  for (const uid of changed) {
+    loadRow(uid);
+    touch(uid);
+  }
+  for (const uid of gone) {
+    rows.delete(uid);
     emit({ t: "gone", uid });
   }
 }
@@ -1582,6 +2442,7 @@ export async function scanServers(force = false) {
                 model: t.model || "",
                 effort: t.reasoningEffort || "",
                 path: t.path || "",
+                t: codexTokens(`${a.id}:${t.id}`),
                 origin: src === "exec" ? "exec" : src === "cli" ? "cli" : "",
                 branch: t.gitInfo?.branch,
               },
@@ -1598,6 +2459,7 @@ export async function scanServers(force = false) {
         const all = await acpClient(a).list();
         if (all.length < 1500) forget(a, new Set(all.map((s) => s.sessionId)));
         for (const s of all) {
+          if (privSet.has(`${a.id}:${s.sessionId}`) || priv.isTrackedNative(a.id, s.sessionId)) continue;
           const u = Date.parse(s.updatedAt) || now();
           upsertForeign(a, {
             id: s.sessionId,
@@ -1608,12 +2470,23 @@ export async function scanServers(force = false) {
           });
         }
         listed.set(a.id, st);
+        heard(a.id);
       }
     } catch (e) {
-      log("scan", a.id, (e as Error).message);
+      // An agent that is signed out says so at every look. Once in the log is enough; the owner sees it on the Now page.
+      if (!a.signedOut) log("scan", a.id, (e as Error).message);
+      heard(a.id, (e as Error).message);
     }
   }
+  await scanUsage();
   await drainTexts();
+}
+/** What Codex has used since the last look. */
+export async function scanUsage() {
+  for (const uid of await codexUsage()) {
+    loadRow(uid);
+    touch(uid);
+  }
 }
 const texts: { a: Account; id: string }[] = [];
 let draining = false;
@@ -1672,6 +2545,7 @@ export function tick() {
   const t = now(),
     idle = prefs.hibernateMin * 60_000;
   for (const l of live.values()) {
+    if (privSet.has(l.uid)) continue; // private sessions stay in memory until explicitly ended or Baton quits
     if (
       l.driver &&
       l.status === "idle" &&
@@ -1680,6 +2554,9 @@ export function tick() {
       idle &&
       t - l.used > idle &&
       !hasTimer(l.uid) &&
+      !l.quiet &&
+      !spare.keep(l.uid) &&
+      !sleepHooks.holding() &&
       !(viewing(l.uid) && t - l.used < idle * 2)
     )
       release(l.uid).catch(() => {});
@@ -1691,7 +2568,7 @@ export function tick() {
   }
   for (const c of codexClients()) if (c.alive && !c.active && c.idleFor > 120_000 && !texts.length) c.close();
   for (const c of acpClients()) if (c.alive && !c.active && c.idleFor > 120_000) c.close();
-  const busy = prefs.keepAwake && working().length > 0;
+  const busy = prefs.keepAwake && !sleepHooks.ready() && working().length > 0;
   if (busy && !caf) caf = Bun.spawn(["/usr/bin/caffeinate", "-s", "-w", String(process.pid)], { stdout: "ignore", stderr: "ignore" });
   else if (!busy && caf) {
     caf.kill();
@@ -1728,6 +2605,7 @@ export async function begin() {
   setInterval(() => indexed && scanClaude().catch((e) => log("scan", e)), 90_000);
   setInterval(tick, 20_000);
   tidyUploads();
+  tidyFiles();
   setInterval(maybeLook, 1000);
   setInterval(() => indexed && scanServers().catch(() => {}), 60_000);
   if (!kv.get("since")) kv.set("since", now());
@@ -1752,9 +2630,14 @@ export async function begin() {
   // A large backlog (first run, long absence) is indexed by a short-lived child, so this process stays small.
   const back = claudes()
       .flatMap((a) => stale(listFiles(a)))
-      .reduce((n, f) => n + f.size, 0),
+      .reduce((n, f) => n + f.size, codexBehind()),
     foreign = accounts.some(
-      (a) => a.provider !== "claude" && a.installed && a.enabled && ![...rows.values()].some((r) => r.account === a.id),
+      (a) =>
+        a.provider !== "claude" &&
+        a.provider !== "local" &&
+        a.installed &&
+        a.enabled &&
+        ![...rows.values()].some((r) => r.account === a.id),
     );
   if (back > 25_000_000 || foreign) {
     emit({ t: "indexing", on: true });
@@ -1769,6 +2652,7 @@ export async function begin() {
     log("backlog indexed", Math.round(back / 1e6) + " MB", now() - t + " ms");
   }
   await step("history", scanClaude);
+  await step("local", scanLocal);
   await step("registry", readRegistry);
   indexed = true;
   emit({ t: "indexing", on: false });
@@ -1782,19 +2666,25 @@ export async function begin() {
   );
 }
 export async function shutdown() {
+  // Wipe all private sessions before persisting any queues or closing shared clients.
+  await endAllPrivate();
   // Messages that still waited behind a turn come back with the next start. They are shown, not sent.
-  kv.set("unsent", Object.fromEntries([...live.values()].filter((l) => l.queue.length).map((l) => [l.uid, l.queue])));
+  kv.set(
+    "unsent",
+    Object.fromEntries([...live.values()].filter((l) => l.queue.length && !privSet.has(l.uid)).map((l) => [l.uid, l.queue])),
+  );
   await Promise.allSettled([...live.values()].map((l) => l.driver?.close()));
   await Promise.allSettled([...codexClients().map((c) => c.close()), ...acpClients().map((c) => c.close())]);
   caf?.kill();
 }
-/** Images a client may send: only what it uploaded. A path from a client is never read as it comes. */
-export function uploads(list: unknown): Img[] | undefined {
+/** Files a client may send: only what it uploaded. Private sessions take private uploads only, and never vice versa. */
+export function uploads(list: unknown, isPriv = false): Img[] | undefined {
   if (!Array.isArray(list) || !list.length) return undefined;
   const dir = join(DATA, "attachments");
   return list.slice(0, 12).map((i: any) => {
     const path = String(i?.path || "");
-    if (dirname(path) !== dir || !existsSync(path)) throw new Error("An attached image is no longer available");
+    const ok = isPriv ? within(path, PRIVATE) && !path.includes("/../") : dirname(path) === dir;
+    if (!ok || !existsSync(path)) throw new Error("An attached file is no longer available");
     return { mime: String(i.mime || "image/png"), path, name: i.name ? String(i.name).slice(0, 120) : undefined };
   });
 }
@@ -1809,12 +2699,38 @@ export function tidyUploads(max = 1e9) {
   let n = 0;
   for (const x of l) if ((n += x.s.size) > max) unlinkSync(x.p);
 }
-export function saveUpload(name: string, mime: string, bytes: Uint8Array): Img {
-  const ext2 = (mime.split("/")[1] || "bin").replace(/[^a-z0-9]/g, "").slice(0, 5),
-    p = join(ensureDir(join(DATA, "attachments")), `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 4)}.${ext2}`);
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, bytes, { mode: 0o600 });
-  return { mime, path: p, name };
+export async function saveUpload(name: string, mime: string, body: Response, isPriv = false): Promise<Img & { size: number }> {
+  const dir = isPriv ? priv.stageDir() : ensureDir(join(DATA, "attachments")),
+    ext2 = isPicture(mime) ? `.${mime.split("/")[1]}` : safeName(name).match(/\.[A-Za-z0-9]{1,15}$/)?.[0] || "",
+    p = join(dir, `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}${ext2}`);
+  writeFileSync(p, "", { mode: 0o600 });
+  await Bun.write(p, body);
+  return { mime, path: p, name: safeName(name), size: statSync(p).size };
+}
+/** A private local session with no text yet, ready for pictures on the PC or chatting. Never touches the database or local/*.jsonl. */
+export function blankPrivate(): string {
+  const id = crypto.randomUUID(),
+    uid = `${LOCAL}:${id}`,
+    a = account(LOCAL)!,
+    { cwd } = priv.open(uid, LOCAL);
+  putRow(uid, a, id, { cwd, title: "Private · Local", model: localCaps().defaultModel || "" }, true);
+  L(uid).tr = new Transcript();
+  setConf(uid, { baton: true, access: "ask" });
+  touch(uid);
+  return uid;
+}
+/** A session with local models in which nobody has said anything yet. A picture can begin one. */
+export function blank(cwd: string, title: string): string {
+  const dir = realpathSync(expand(cwd || "~"));
+  if (!statSync(dir).isDirectory()) throw new Error(`Folder not found: ${tilde(dir)}`);
+  const id = crypto.randomUUID(),
+    uid = `${LOCAL}:${id}`;
+  putLocal(id, { t: "session", v: 1, id, at: now(), cwd: dir, model: localCaps().defaultModel || "", title: oneLine(title, 90) });
+  indexOneLocal(LOCAL, id);
+  loadRow(uid);
+  setConf(uid, { baton: true });
+  touch(uid);
+  return uid;
 }
 export function adopt(uid: string, c: Conf) {
   setConf(uid, { ...c, baton: true });

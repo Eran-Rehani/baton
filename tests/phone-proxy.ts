@@ -18,7 +18,7 @@ export function proxy(gate: number, name: string, login: string, cookie = ""): P
         return s.upgrade(req, { data: { up, q: [] } }) ? undefined : new Response("", { status: 400 });
       }
       const h: Record<string, string> = add();
-      for (const k of ["content-type", "x-name"]) if (req.headers.get(k)) h[k] = req.headers.get(k)!;
+      for (const k of ["content-type", "x-name", "x-private"]) if (req.headers.get(k)) h[k] = req.headers.get(k)!;
       if (req.method === "POST") h.origin = origin;
       const r = await fetch(`http://127.0.0.1:${gate}${u.pathname}${u.search}`, {
           method: req.method,

@@ -37,8 +37,19 @@ async function look(close: boolean): Promise<string> {
       const n = d.r?.working?.length || 0,
         // A timer of an agent lives in its process (hub.ts, `active`): ending Baton would lose it without a word.
         w = d.r?.timers || 0,
+        i = d.r?.paints || 0,
         o = d.r?.terms || 0;
-      end(n ? count(n, "working") : w ? count(w, "waiting for a timer") : o ? `${o} terminal${o > 1 ? "s" : ""} open` : "free");
+      end(
+        n
+          ? count(n, "working")
+          : w
+            ? count(w, "waiting for a timer")
+            : i
+              ? `${i} picture${i > 1 ? "s" : ""} being made`
+              : o
+                ? `${o} terminal${o > 1 ? "s" : ""} open`
+                : "free",
+      );
     };
   });
 }

@@ -39,6 +39,22 @@ describe("relay", () => {
         .some((f) => f.includes(u.split(":")[1])),
     ).toBe(false);
   }, 12000);
+  test("a brief can go to the same subscription as well, into a session with a name of its own", async () => {
+    const u = await start("claude-1", "origin");
+    await has(u, "You said origin");
+    await call("rename", { uid: u, title: "Grid study" });
+    const go = (uid: string, x: any = {}) => call("handoff", { uid, account: "claude-1", mode: "brief", ...x }),
+      n = await go(u, { model: "haiku", instruction: "compare the grids" });
+    await idle(n);
+    expect(S.get(n)).toMatchObject({ account: "claude-1", title: "Grid study (continued)" });
+    expect(last(".claude").args.join(" ")).toContain("--model haiku");
+    expect((await items(n))[0].text).toEndWith("## Your task\ncompare the grids");
+    expect((await call("boot")).links).toContainEqual(expect.objectContaining({ kind: "handoff", from: u, to: n }));
+    expect(S.get(u)).toMatchObject({ title: "Grid study", archived: false });
+    const o = await go(n);
+    await idle(o);
+    expect(S.get(o).title).toBe("Grid study (continued 2)");
+  }, 12000);
   test("cross-check has no edit tools and its result goes back", async () => {
     const main = "claude-work:" + h.main,
       c = await call("crosscheck", { uid: main, account: "claude-1", focus: "units" });

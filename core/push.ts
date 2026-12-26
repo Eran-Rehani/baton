@@ -12,7 +12,8 @@ export interface PushMessage {
   title: string;
   body: string;
   uid?: string;
-  kind: "needs" | "done" | "test" | "job";
+  /** Of a message that belongs to no session. */ id?: string;
+  kind: "needs" | "done" | "test" | "job" | "note";
   badge?: number;
 }
 const EC = { name: "ECDSA", namedCurve: "P-256" } as const;
@@ -91,9 +92,9 @@ export async function send(sub: Subscription, m: PushMessage, post: typeof fetch
     appendFileSync(process.env.BATON_PUSH_SINK, JSON.stringify(m) + "\n"); // tests read what would have been sent
     return "sent";
   }
-  const urgent = m.kind === "needs" || m.kind === "test";
+  const urgent = m.kind === "needs" || m.kind === "test" || m.kind === "note";
   // One notice per session: a newer one replaces the older one on the phone.
-  const topic = b64(new Uint8Array(new Bun.CryptoHasher("sha256").update(`${m.kind}:${m.uid || ""}`).digest())).slice(0, 32);
+  const topic = b64(new Uint8Array(new Bun.CryptoHasher("sha256").update(`${m.kind}:${m.id || m.uid || ""}`).digest())).slice(0, 32);
   try {
     const r = await post(sub.endpoint, {
       method: "POST",

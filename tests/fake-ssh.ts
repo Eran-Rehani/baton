@@ -4,6 +4,8 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const SECRET = "chi2 = 1.07 verdict confirmed";
+/** Claude Code as it lies on those machines: the scripted one, with the login that `who.json` in its profile names. */
+const CLAUDE = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} run ${JSON.stringify(join(import.meta.dir, "fake-claude.ts"))} "$@"\n`;
 export function fakeSsh(home: string) {
   const at = (...p: string[]) => join(home, ...p),
     remote = at("remote"),
@@ -16,8 +18,13 @@ export function fakeSsh(home: string) {
     join(remote, "sealed-runs/out"),
     join(remote, "it's a $(folder); x"),
     join(remote, "empty"),
+    join(remote, ".local/bin"),
+    join(remote, ".claude"),
+    join(remote, ".claude-secondary"),
+    join(remote, ".claude-work"),
   ])
     mkdirSync(d, { recursive: true });
+  exe(join(remote, ".local/bin/claude"), CLAUDE);
   writeFileSync(at(".ssh/config"), "Host cluster\nHost gpu-pc gpu-pc-lan\nHost handheld\nHost *\n  User someone\n");
   writeFileSync(join(remote, "runs/scan-01/slurm-101.out"), "step 1\nprogress 10%\rprogress 100%\n\x1b[32mdone\x1b[0m\n");
   writeFileSync(
@@ -66,7 +73,7 @@ exit 0
   exe(
     join(bin, "sinfo"),
     `#!/bin/sh
-printf 'gpu-two|up|3|mixed|gpu:a100:4\\ngpu-two|up|2|allocated|gpu:a100:4\\ngpu-two|up|1|idle|gpu:a100:4\\ngpu-two-k|up|6|mixed|gpu:a100:4\\ngpu-one*|up|4|mixed|gpu:t4:2\\ngpu-big|up|2|allocated|gpu:v100:4\\ncpu-all|up|20|mixed|(null)\\n'
+printf 'gpu-two|up|3|mixed|gpu:a100:4\\ngpu-two|up|2|allocated|gpu:a100:4\\ngpu-two|up|1|idle|gpu:a100:4\\ngpu-two-k|up|6|mixed|gpu:a100:4\\ngpu-one*|up|4|mixed|gpu:t4:2\\ngpu-big|up|2|allocated|gpu:v100:8\\ncpu-all|up|20|mixed|(null)\\n'
 `,
   );
   exe(
@@ -107,24 +114,34 @@ esac
   exe(
     at("ssh"),
     `#!/bin/bash
-check=0; alias=""; cmd=""; tty=0; path=""
+check=0; alias=""; cmd=""; tty=0; path=""; only=0; ways=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) case "$2" in ControlPath=*) path="$2";; esac; shift 2;;
-    -O) check=1; shift 2;; -L) shift 2;; -t) tty=1; shift;; -f|-N) shift;;
+    -O) check=1; shift 2;; -L) ways="$ways $2"; shift 2;; -t) tty=1; shift;; -N) only=1; shift;; -f) shift;;
     *) if [ -z "$alias" ]; then alias="$1"; else cmd="$cmd $1"; fi; shift;;
   esac
 done
+[ $only = 1 ] && cmd=" forward$(echo "$ways" | sed -E 's/127.0.0.1:[0-9]+:127.0.0.1://g')"
 echo "$alias|check=$check|tty=$tty|$path|$cmd" >> ${log}
 H=${JSON.stringify(home)}
 if [ $check = 1 ]; then [ -f "$H/master-open" ]; exit; fi
 if [ $tty = 1 ]; then echo "welcome to $alias:$cmd"; exec /bin/sh; fi
+# "# baton: …" in the way Windows writes it: a script for the graphics card
+case "$alias|$cmd" in gpu-pc-lan*) [ -f "$H/pc-off" ] && { echo "ssh: connect to host gpu-pc-lan port 22: Operation timed out" >&2; exit 255; }
+  case "$cmd" in *IwAgAGIAYQB0AG8AbgA6*) exec ${JSON.stringify(process.execPath)} run ${JSON.stringify(join(import.meta.dir, "fake-pc.ts"))} "$H" "\${cmd##* }";; esac;; esac
+there() { cd "$H/remote"; exec env -i HOME="$H/remote" USER=someone HOMEBREW_BIN=/nowhere PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash -c "\${1/bash -lc/bash -c}"; } # without the settings of this Mac
+case "$alias|$cmd" in
+  cluster*"<(echo "*) [ -f "$H/master-open" ] || exit 255; there "$cmd";;
+  gpu-pc-lan*"wsl.exe -d "*"<(echo "*) there "\${cmd#* -e }";;
+  handheld*"<(echo "*) [ -f "$H/handheld-on" ] || exit 255; there "$cmd";;
+esac
 case "$alias" in
   cluster) [ -f "$H/master-open" ] || exit 255; export HOME="$H/remote" USER=someone PATH="$H/cluster-bin:$PATH"; exec bash -s;;
   gpu-pc) echo "ssh: connect to host gpu-pc port 22: No route to host" >&2; exit 255;;
-  gpu-pc-lan) cat "$H/win.json";;
+  gpu-pc-lan) [ $only = 1 ] && exec ${JSON.stringify(process.execPath)} run ${JSON.stringify(join(import.meta.dir, "fake-forward.ts"))} "$H/ports.json" $ways; cat "$H/win.json";;
   handheld) [ -f "$H/handheld-on" ] || { echo "Operation timed out" >&2; exit 255; }
-    S=$(cat); case "$S" in *"@up"*) printf '@os\\nExample Linux\\n@up\\n5400\\n@cpu\\n105|8\\n@mem\\n17179869184\\n12369505812\\n@disk\\n976762584|412876420|/\\n@bat\\n82%% Discharging\\n@gpu\\nGraphics, 12, , , , \\n@tmux\\nmain|1\\n';; *) export HOME="$H/remote"; printf '%s\\n' "$S" | sh -s;; esac;;
+    S=$(cat); case "$S" in *"@up"*) printf '@os\\nSteamOS Holo\\n@up\\n5400\\n@cpu\\n210|16\\n@mem\\n33285996544\\n9285996544\\n@disk\\n976762584|412876420|/\\n@bat\\n82%% Discharging\\n@gpu\\nGraphics, 12, , , , \\n@tmux\\nmain|1\\n';; *) export HOME="$H/remote"; printf '%s\\n' "$S" | sh -s;; esac;;
   stranger) echo "Host key verification failed." >&2; exit 255;;
   *) echo "ssh: Could not resolve hostname" >&2; exit 255;;
 esac

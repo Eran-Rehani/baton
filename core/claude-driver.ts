@@ -1,12 +1,13 @@
 // Drives one Claude Code session over its stream-json control protocol. The CLI keeps its own login and transcript.
 import type { Subprocess } from "bun";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { accountEnv } from "./config.ts";
-import type { Answer, Driver, DriverOpts } from "./driver.ts";
-import { ClaudeTranscript, contextMax } from "./claude-index.ts";
+import type { Answer, Driver, DriverOpts, Rewound } from "./driver.ts";
+import { ClaudeTranscript, afterSummary, contextMax, lifeOf } from "./claude-index.ts";
+import * as away from "./machines/agents.ts";
 import { describeTool } from "./tools.ts";
-import type { Access, Account, AccountCaps, Choice, Img, Item, Pending } from "./types.ts";
+import type { Access, Account, AccountCaps, Choice, Img, Item, Job, Pending } from "./types.ts";
 import { DATA, HOME, agentEnv, clip, ensureDir, jsonLines, log, rid, sleep, which } from "./util.ts";
 
 export const CLAUDE_MODE: Record<Access, string> = {
@@ -48,6 +49,8 @@ export function capsFromInit(r: any): AccountCaps {
   ]);
   return {
     at: Date.now(),
+    signedIn: r.account ? r.account.tokenSource !== "none" : undefined,
+    version: r.claude_code_version,
     access: ["plan", "ask", "edits", "auto", "full"],
     defaultModel: "default",
     models: (r.models || []).map((m: any) => ({
@@ -63,6 +66,10 @@ export function capsFromInit(r: any): AccountCaps {
   };
 }
 
+/** Claude Code's own name for the size at which it summarizes. */
+const WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const PRIVATE_NOTE =
+  "This is a private, ephemeral session. Act as a helpful chatbot with web search. Only read or write files inside your working folder when asked; everything in this folder is wiped when the session ends. Keep notes minimal.";
 export class ClaudeDriver implements Driver {
   private p?: Subprocess<"pipe", "pipe", "pipe">;
   private waits = new Map<string, { ok: (v: any) => void; no: (e: Error) => void }>();
@@ -70,7 +77,8 @@ export class ClaudeDriver implements Driver {
   private err = "";
   private closing = false;
   private block: { msg: string; index: number; type: string; text: string } | null = null;
-  private tasks = new Set<string>();
+  /** Everything that Claude Code reports as a task. Those in the foreground are part of the turn and end with it. */
+  private tasks = new Map<string, Job & { back: boolean }>();
   private flush: Timer | null = null;
   private started = false;
   constructor(private o: DriverOpts) {}
@@ -85,9 +93,10 @@ export class ClaudeDriver implements Driver {
   }
 
   async start() {
-    const { account: a, sink } = this.o,
+    const { account: a, sink, place } = this.o,
       bin = which(a.bin);
     if (!bin) throw new Error("Claude Code is not installed (claude not found).");
+    if (place) await away.same(a, place);
     const args = [
       "-p",
       "--input-format",
@@ -100,19 +109,21 @@ export class ClaudeDriver implements Driver {
       "--permission-prompt-tool",
       "stdio",
     ];
-    if (this.o.resume) {
+    const priv = !!this.o.private;
+    if (this.o.resume && !priv) {
       args.push("--resume", this.o.resume);
       if (this.o.fork) args.push("--fork-session");
+      if (this.o.fork && this.o.at) args.push("--resume-session-at", this.o.at);
       if (this.o.accountSwitch) args.push("--allow-account-switch");
     }
-    if (this.o.newId && (!this.o.resume || this.o.fork)) args.push("--session-id", this.o.newId);
+    if (!priv && this.o.newId && (!this.o.resume || this.o.fork)) args.push("--session-id", this.o.newId);
     if (this.o.model && this.o.model !== "default") args.push("--model", this.o.model);
     if (this.o.effort) args.push("--effort", this.o.effort);
-    args.push("--permission-mode", CLAUDE_MODE[this.o.access || "ask"]);
-    if (this.o.access === "full") args.push("--allow-dangerously-skip-permissions");
-    for (const d of this.o.addDirs || []) args.push("--add-dir", d);
+    args.push("--permission-mode", CLAUDE_MODE[priv ? "ask" : this.o.access || "ask"]);
+    if (!priv && this.o.access === "full") args.push("--allow-dangerously-skip-permissions");
+    if (!priv) for (const d of this.o.addDirs || []) args.push("--add-dir", d);
     // Read-only is enforced by macOS: commands run in Claude Code's sandbox and cannot write to the project or the home folder.
-    if (this.o.readOnly)
+    if (this.o.readOnly && !priv)
       args.push(
         "--strict-mcp-config",
         "--disallowedTools",
@@ -127,9 +138,43 @@ export class ClaudeDriver implements Driver {
           },
         }),
       );
-    if (this.o.title && !this.o.resume) args.push("--name", this.o.title);
-    const env = accountEnv(a),
-      pass = this.o.pass;
+    if (place) args.push(...away.denials(place));
+    if (this.o.title && !this.o.resume && !priv) args.push("--name", this.o.title);
+    const once = this.o.once;
+    if (once != null) args.push("--no-session-persistence", "--safe-mode", "--strict-mcp-config", "--tools", "", "--system-prompt", once);
+    else if (priv)
+      args.push(
+        "--no-session-persistence",
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--restricted",
+        "--tools",
+        "Read,Glob,Grep,Write,Edit,WebSearch,WebFetch",
+        "--append-system-prompt",
+        PRIVATE_NOTE,
+      );
+    const env = {
+        ...accountEnv(a),
+        // Without the variable a word like "@notes.txt" in the text would bring the content of that file with it.
+        ...(once != null
+          ? { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" }
+          : priv
+            ? {
+                CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1",
+                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+                DISABLE_TELEMETRY: "1",
+                DISABLE_ERROR_REPORTING: "1",
+                DISABLE_AUTOUPDATER: "1",
+                CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+              }
+            : // Copies of the files before each edit, so that the owner can go back to an earlier message with the files as they were then.
+              this.o.readOnly
+              ? {}
+              : { CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: "1" }),
+        ...(this.o.compactAt ? { [WINDOW]: String(this.o.compactAt) } : {}),
+      },
+      pass = priv ? undefined : this.o.pass;
     let door = "";
     if (pass) {
       // Baton asks about every use itself, by the rules of the connection. So Claude Code does not ask as well. The key goes through a file
@@ -140,7 +185,16 @@ export class ClaudeDriver implements Driver {
       writeFileSync(door, JSON.stringify({ mcpServers: { baton: server } }), { mode: 0o600 });
       args.push("--mcp-config", door, "--allowedTools", "mcp__baton");
     }
-    this.p = Bun.spawn([bin, ...args], { cwd: this.o.cwd, env: agentEnv(env), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    this.p = Bun.spawn(
+      place ? away.claude(place, a, this.o.cwd, this.o.newId || this.o.resume || "", args, this.o.compactAt) : [bin, ...args],
+      {
+        cwd: place ? HOME : this.o.cwd,
+        env: agentEnv(place ? {} : env),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     const p = this.p;
     jsonLines(p.stdout, (m) => this.on(m)).catch((e) => log("claude stdout", e));
     (async () => {
@@ -156,7 +210,12 @@ export class ClaudeDriver implements Driver {
       sink.pending([]);
       sink.exit(why);
     });
-    const init = await this.ask({ subtype: "initialize", hooks: null }, 30000).finally(() => door && rmSync(door, { force: true }));
+    // Files are looked at only when there is one that no agent should open by itself: a picture that was made for the owner (pictures/tool.ts).
+    const reads = existsSync(join(DATA, "pictures")) ? "|Read" : "",
+      hooks = this.o.guard
+        ? { PreToolUse: [{ matcher: place ? "*" : `Bash|SendMessage|Agent|Task${reads}`, hookCallbackIds: ["guard"], timeout: 20 }] }
+        : null,
+      init = await this.ask({ subtype: "initialize", hooks }, 30000).finally(() => door && rmSync(door, { force: true }));
     this.started = true;
     sink.caps(capsFromInit(init));
   }
@@ -210,7 +269,7 @@ export class ClaudeDriver implements Driver {
   }
   async configure(c: { model?: string; effort?: string; access?: Access }) {
     if (c.effort !== undefined) return false; // effort is a launch setting
-    if (c.access) {
+    if (c.access && !this.o.private) {
       if (c.access === "full" && this.o.access !== "full") return false;
       await this.ask({ subtype: "set_permission_mode", mode: CLAUDE_MODE[c.access] === "manual" ? "default" : CLAUDE_MODE[c.access] });
       this.o.access = c.access;
@@ -267,6 +326,8 @@ export class ClaudeDriver implements Driver {
               ctxUsed:
                 (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0),
               ctxMax: contextMax(m.message.model),
+              cachedAt: Date.now(),
+              ttl: lifeOf(u),
             });
           // Stream records carry one block each; its index is the block that is currently open.
           if (this.block && m.message?.id === this.block.msg) {
@@ -296,6 +357,8 @@ export class ClaudeDriver implements Driver {
         return;
       }
       case "result": {
+        // What ran in the foreground is over with the turn, also when nobody has said so.
+        for (const [k, t] of this.tasks) if (!t.back) this.tasks.delete(k);
         this.stopFlush();
         this.block = null;
         for (const u of Object.values(m.modelUsage || {}) as any[]) if (u.contextWindow) sink.info({ ctxMax: u.contextWindow });
@@ -331,15 +394,77 @@ export class ClaudeDriver implements Driver {
       if (m.status === "compacting") sink.status("working", "Compacting context");
       else if (m.status === "requesting") sink.status("working", "Thinking");
     } else if (m.subtype === "task_started") {
-      this.tasks.add(m.task_id);
-      sink.info({ background: this.tasks.size });
+      this.tasks.set(m.task_id, {
+        id: m.task_id,
+        kind: /agent|workflow/.test(m.task_type || (m.subagent_type ? "agent" : "")) ? "agent" : "shell",
+        text: clip(String(m.description || "Command"), 200),
+        at: Date.now(),
+        tool: m.tool_use_id,
+        back: m.is_backgrounded !== false,
+      });
+      this.told();
+    } else if (m.subtype === "task_progress") {
+      const t = this.tasks.get(m.task_id),
+        n = m.usage?.total_tokens;
+      if (!t || !n) return;
+      t.tokens = n;
+      this.told();
+    } else if (m.subtype === "task_updated") {
+      const t = this.tasks.get(m.task_id),
+        p = m.patch || {};
+      if (!t) return;
+      if (/^(completed|failed|killed)$/.test(p.status || "")) this.tasks.delete(m.task_id);
+      else {
+        if (p.is_backgrounded !== undefined) t.back = p.is_backgrounded;
+        if (p.description) t.text = clip(String(p.description), 200);
+      }
+      this.told();
     } else if (m.subtype === "task_notification") {
       this.tasks.delete(m.task_id);
-      sink.info({ background: this.tasks.size });
+      this.told();
     } else {
+      if (m.subtype === "compact_boundary" && !m.parent_tool_use_id) sink.info({ ctxUsed: afterSummary(m.compact_metadata) });
       const c = this.tr.live(m);
       if (c.length) sink.items(c);
     }
+  }
+  /** Helpers that work now, also those the turn waits for. */
+  helpers() {
+    return [...this.tasks.values()].filter((t) => t.kind === "agent").map(({ back, ...t }) => t);
+  }
+  /**
+   * From how many tokens on Claude Code summarizes the conversation and those of its helpers, from their next step on. Null: as the owner has
+   * set it. Settings are the only ones that a running agent takes over, and this one it takes from their environment part.
+   */
+  async window(tokens: number | null) {
+    const v = tokens ?? (this.o.compactAt || null);
+    await this.ask({ subtype: "apply_flag_settings", settings: { env: { [WINDOW]: v === null ? null : String(v) } } }, 8000);
+  }
+  /** Summarizes an idle conversation. It ends like a turn. */
+  async compact(keep: string) {
+    this.o.sink.status("working", "Compacting context");
+    this.write({
+      type: "user",
+      uuid: crypto.randomUUID(),
+      message: { role: "user", content: [{ type: "text", text: `/compact ${keep}` }] },
+      parent_tool_use_id: null,
+      session_id: "",
+    });
+  }
+  jobs() {
+    return [...this.tasks.values()].filter((t) => t.back).map(({ back, ...t }) => t);
+  }
+  private told() {
+    this.o.sink.info({ background: this.jobs().length });
+  }
+  async rewind(message: string, dry: boolean): Promise<Rewound> {
+    const r = await this.ask({ subtype: "rewind_files", user_message_id: message, dry_run: dry }, 30_000);
+    return { can: !!r.canRewind, why: r.error, files: r.filesChanged || [], add: r.insertions || 0, del: r.deletions || 0 };
+  }
+  async stopJob(id: string) {
+    await this.ask({ subtype: "stop_task", task_id: id }, 8000);
+    // Its end is reported by itself. Should that stay away, it must not look as if it went on.
+    setTimeout(() => this.tasks.delete(id) && this.told(), 3000);
   }
   private stream(m: any) {
     const e = m.event,
@@ -388,6 +513,17 @@ export class ClaudeDriver implements Driver {
   private request(m: any) {
     const r = m.request,
       id = m.request_id;
+    if (r.subtype === "hook_callback") {
+      const mine = r.callback_id === "guard",
+        why = mine ? this.o.guard?.(r.input?.tool_name || "", r.input?.tool_input) : undefined,
+        hint = mine && !why ? this.o.hint?.(r.input?.agent_id) : undefined,
+        say = why
+          ? { permissionDecision: "deny", permissionDecisionReason: why }
+          : hint
+            ? { additionalContext: hint } // no word about permission: that stays as it is
+            : null;
+      return this.reply(id, say ? { hookSpecificOutput: { hookEventName: "PreToolUse", ...say } } : {});
+    }
     if (r.subtype !== "can_use_tool") {
       if (r.subtype === "elicitation") return this.reply(id, { action: "decline" });
       return this.write({
@@ -423,9 +559,20 @@ export class ClaudeDriver implements Driver {
         title: "Plan ready for review",
         plan: r.input.plan || lastText(this.tr.items),
         choices: [
-          { id: "plan:auto", label: "Approve · Auto", kind: "allow", hint: "Works on its own and asks only when it is risky" },
-          { id: "plan:edits", label: "Approve · Edits", kind: "always", hint: "Edits freely, asks before commands" },
-          { id: "plan:ask", label: "Approve · Ask", kind: "always", hint: "Asks before every edit and command" },
+          ...(
+            [
+              ["auto", "Auto", "Works on its own and asks only when it is risky"],
+              ["edits", "Edits", "Edits freely, asks before commands"],
+              ["ask", "Ask", "Asks before every edit and command"],
+            ] as const
+          )
+            .filter(([level]) => this.may(level))
+            .map(([level, name, hint], n): Choice => ({
+              id: `plan:${level}`,
+              label: `Approve · ${name}`,
+              kind: n ? "always" : "allow",
+              hint,
+            })),
           { id: "deny", label: "Keep planning", kind: "deny" },
         ],
       };
@@ -433,7 +580,7 @@ export class ClaudeDriver implements Driver {
       const choices: Choice[] = [{ id: "allow", label: "Allow", kind: "allow" }],
         s: any[] = r.permission_suggestions || [];
       const rules = s.filter((x) => x.type !== "setMode"),
-        modes = s.filter((x) => x.type === "setMode");
+        modes = s.filter((x) => x.type === "setMode" && this.may(claudeAccess(x.mode)));
       if (rules.length) {
         const names = rules.flatMap((x) =>
             (x.rules || []).map((y: any) => (y.ruleContent ? `${y.toolName}(${y.ruleContent})` : y.toolName)),
@@ -482,9 +629,16 @@ export class ClaudeDriver implements Driver {
   private reply(id: string, response: any) {
     this.write({ type: "control_response", response: { subtype: "success", request_id: id, response } });
   }
+  /** Nothing lifts an agent on a shared machine above the level that is allowed there, also not the owner's click on a plan. */
+  private may(level: Access) {
+    if (this.o.private) return level === "ask" || level === "plan";
+    return !this.o.place || away.cap(this.o.place, level) === level;
+  }
   async answer(id: string, a: Answer) {
     const q = this.asks.get(id);
     if (!q) throw new Error("This request is no longer open");
+    if (a.choice !== "deny" && q.pending.type !== "question" && !q.pending.choices.some((c) => c.id === a.choice))
+      throw new Error("This was not one of the answers");
     const input = q.req.input;
     if (a.choice === "deny")
       this.reply(id, {

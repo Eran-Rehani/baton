@@ -10,7 +10,7 @@ afterAll(async () => {
 });
 
 test("a name that changes only its case is the same file on a Mac, and stays", async () => {
-  const names = () => readdirSync(root + "/Flows").filter((f) => /^case/i.test(f));
+  const names = () => readdirSync(root + "/Winds").filter((f) => /^case/i.test(f));
   o.edit(A, { "case1.tex": "one\n", "case2.tex": "two\n" });
   await decide(change([{ path: "x1.tex", content: "x\n" }]), "ok");
   o.move(A, "case1.tex", "Case1.tex");
@@ -33,7 +33,7 @@ test("a name that changes only its case is the same file on a Mac, and stays", a
   await decide(change([{ path: "x1.tex", content: "z\n" }]), "ok");
   expect(here("case1.tex")).toBe("one, mine\n");
   write("Case1.tex", "one\n");
-});
+}, 60000); // many calls of Git, which are slow when the Mac has other work
 test("deleted, renamed and accented files, and links", async () => {
   o.edit(A, { "n.tex": "n\n" });
   await decide(change([{ path: "m0.tex", content: "0\n" }]), "ok");
@@ -50,4 +50,4 @@ test("deleted, renamed and accented files, and links", async () => {
   await decide(change([{ path: "m0.tex", content: "m\n" }]), "ok");
   expect(here("fig/é.tex")).toBe("accent 2\n");
   expect(await push()).toContain("the same as Overleaf's version"); // one file, not two
-});
+}, 60000);

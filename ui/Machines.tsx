@@ -6,9 +6,10 @@ import { Btn, Empty, Menu, Seg, useOnce } from "./bits.tsx";
 import { Sheet } from "./Dialogs.tsx";
 import { ago, num, plural, span } from "./format.ts";
 import { Icon } from "./icons.tsx";
+import { AgentsThere } from "./Remote.tsx";
 import { Mon, Page } from "./Pages.tsx";
 import { Term, running } from "./Terminal.tsx";
-import { act, go, goBack, isPhone, machines, modal, rpc, systems, toast, watches } from "./store.ts";
+import { act, go, goBack, isPhone, machines, mayAct, modal, rpc, systems, toast, watches } from "./store.ts";
 
 const gb = (n: number) =>
   n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : n >= 1e10 ? `${Math.round(n / 1e9)} GB` : `${(n / 1e9).toFixed(1)} GB`;
@@ -476,7 +477,7 @@ function Shells({ m }: { m: Machine }) {
 export function MachineView({ id }: { id: string }) {
   useLook(id);
   const m = machines.value.find((x) => x.id === id),
-    [tab, set] = useState<"info" | "files" | "term">("info");
+    [tab, set] = useState<"info" | "files" | "term" | "agents">("info");
   if (!m)
     return (
       <main class="view">
@@ -484,9 +485,10 @@ export function MachineView({ id }: { id: string }) {
         <Empty icon="systems" title="This machine is no longer in the list" />
       </main>
     );
-  const tabs: ["info" | "files" | "term", string][] = [["info", "Overview"]];
+  const tabs: ["info" | "files" | "term" | "agents", string][] = [["info", "Overview"]];
   if (m.can.files) tabs.push(["files", "Files"]);
   if (m.can.shells.length) tabs.push(["term", "Terminal"]);
+  if (m.can.agents && !isPhone) tabs.push(["agents", "Agents"]);
   return (
     <main class="view mach">
       <header class="bar" data-drag>
@@ -528,16 +530,20 @@ export function MachineView({ id }: { id: string }) {
       </header>
       {tab === "files" ? (
         <Files m={m} />
+      ) : tab === "agents" ? (
+        <AgentsThere m={m} />
       ) : tab === "term" ? (
         <Shells m={m} />
       ) : (
         <div class="mbody">
           {m.state === "locked" ? (
             <Empty icon="lock" title="Waits for your login">
-              {isPhone ? (
-                "Log in on the Mac."
+              {!isPhone || (mayAct.value && m.can.login) ? (
+                <Btn kind="solid" onClick={() => (modal.value = { m: "login", id })}>
+                  Log in
+                </Btn>
               ) : (
-                <Btn onClick={() => act(rpc("machineLogin", { id }), "Type the password in Terminal")}>Log in</Btn>
+                "Log in on the Mac."
               )}
             </Empty>
           ) : m.state === "off" ? (

@@ -1,13 +1,18 @@
 // The Mac window's own door: only this Mac, only with the token of this start.
-import { existsSync, statSync } from "node:fs";
-import { extname, join } from "node:path";
+import { existsSync, rmSync, statSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 import { RUN, VERSION, clients, join_, leave, onlyOnce, rpc, safePath, serveRequest, stay, stop, type Client } from "./api.ts";
 import * as hub from "./hub.ts";
+import { deliver } from "./away.ts";
 import { door, openDoor } from "./connections/door.ts";
 import { watched } from "./machines/index.ts";
+import { keep } from "./notices.ts";
+import { fileOf } from "./pictures/index.ts";
+import * as priv from "./private.ts";
 import * as relay from "./relay.ts";
 import { blobs, mayShow } from "./tools.ts";
 import { DATA, log, now, rid, run, writeJson } from "./util.ts";
+import { forMac } from "./wording.ts";
 
 const TOKEN = process.env.BATON_TOKEN || rid(40);
 export const UI =
@@ -44,6 +49,22 @@ export function picture(u: URL): Response | null {
       ? new Response(Buffer.from(b.data, "base64"), { headers: { ...SAFE, "content-type": b.mime } })
       : new Response("Gone", { status: 404 });
   }
+  // A picture that was made here: /picture/<session>/<number>, and /s behind it for the small one.
+  const made = /^\/picture\/([^/]+)\/(\d{1,6})(\/s)?$/.exec(u.pathname);
+  if (made) {
+    const f = fileOf(decodeURIComponent(made[1]), +made[2], !!made[3]);
+    return f ? new Response(Bun.file(f), { headers: SAFE }) : new Response("Gone", { status: 404 });
+  }
+  // A file created inside a private session's temporary folder: /private-file/<uid>/<relative path>
+  const pf = /^\/private-file\/([^/]+)\/(.+)$/.exec(u.pathname);
+  if (pf) {
+    const uid = decodeURIComponent(pf[1]),
+      rel = decodeURIComponent(pf[2]),
+      f = hub.isPrivate(uid) ? priv.resolveFile(uid, rel) : null;
+    if (!f) return new Response("Gone", { status: 404, headers: SAFE });
+    const name = basename(f).replace(/["\\\r\n]/g, "_");
+    return new Response(Bun.file(f), { headers: { ...SAFE, "content-disposition": `attachment; filename="${name}"` } });
+  }
   if (u.pathname !== "/file") return null;
   try {
     const f = safePath(u.searchParams.get("path") || "");
@@ -51,17 +72,20 @@ export function picture(u: URL): Response | null {
   } catch {}
   return new Response("Not found", { status: 404 });
 }
+/** Any file that the owner attaches. It goes to the disk as it comes, not through memory. */
 export async function upload(req: Request, max: number): Promise<Response> {
-  const mime = req.headers.get("content-type") || "";
-  if (!/^image\/(png|jpeg|gif|webp)$/.test(mime))
-    return Response.json({ error: "Only PNG, JPEG, GIF and WebP images can be attached" }, { status: 415 });
-  const b = new Uint8Array(await req.arrayBuffer());
-  if (b.length > max) return Response.json({ error: "This image is too large" }, { status: 413 });
-  let name = "image";
+  const mime = (req.headers.get("content-type") || "application/octet-stream").split(";")[0].slice(0, 100),
+    big = () =>
+      Response.json({ error: `Larger than ${Math.round(max / 1e6)} MB. Write its path into the message instead` }, { status: 413 });
+  if (Number(req.headers.get("content-length") || 0) > max) return big();
+  let name = "file";
   try {
-    name = decodeURIComponent(req.headers.get("x-name") || name).slice(0, 120);
+    name = decodeURIComponent(req.headers.get("x-name") || name).slice(0, 200);
   } catch {}
-  return Response.json(hub.saveUpload(name, mime, b));
+  const f = await hub.saveUpload(name, mime, new Response(req.body), req.headers.get("x-private") === "1");
+  if (f.size <= max && f.size > 0) return Response.json(f);
+  rmSync(f.path!, { force: true });
+  return f.size ? big() : Response.json({ error: "This file is empty, or it is a folder" }, { status: 400 });
 }
 /** A file of the interface. */
 export function asset(path: string, headers: Record<string, string> = {}): Response {
@@ -78,7 +102,8 @@ export function serve() {
     lastClient = now();
   // Baton can work on without its window; the Mac app is then not there to show notifications.
   hub.onEvent((e) => {
-    if (e.t === "notify" && !e.seen && ![...clients].some((c) => c.kind === "shell") && !process.env.BATON_KEEP)
+    if (e.t === "notify" && !e.seen && ![...clients].some((c) => c.kind === "shell") && !process.env.BATON_KEEP) {
+      const w = forMac(e);
       run([
         "/usr/bin/osascript",
         "-e",
@@ -87,16 +112,20 @@ export function serve() {
         "display notification (item 2 of a) with title (item 1 of a) subtitle (item 3 of a)",
         "-e",
         "end run",
-        e.title,
-        e.body || "Open Baton to see it",
-        e.kind === "needs" ? "needs you" : e.kind === "job" ? e.body : "finished",
+        w.title,
+        w.body || "Open Baton to see it",
+        w.line,
       ]);
+    }
   });
   hub.onEvent((e) => {
     for (const c of clients) {
       if (c.kind === "phone") continue; // gateway.ts decides what those get
-      if (e.t === "notify" && e.seen) continue;
-      if ((e.t === "items" || e.t === "drop") && !c.subs.has(e.uid)) continue;
+      if (e.t === "notify") {
+        if (!e.seen) c.send({ ...e, mac: forMac(e) });
+        continue;
+      }
+      if ((e.t === "items" || e.t === "drop" || e.t === "pictures" || e.t === "recap") && !c.subs.has(e.uid)) continue;
       if (c.kind === "shell" && !["notify", "badge", "prefs"].includes(e.t)) continue;
       c.send(e);
     }
@@ -105,7 +134,7 @@ export function serve() {
     hostname: "127.0.0.1",
     port: Number(process.env.BATON_PORT || 0),
     idleTimeout: 120,
-    maxRequestBodySize: 40 << 20,
+    maxRequestBodySize: 310e6,
     ...PLAIN,
     async fetch(req, s) {
       const u = new URL(req.url),
@@ -121,7 +150,12 @@ export function serve() {
         return s.upgrade(req, { data: { c: { id: rid(), subs: new Set(), terms: new Set(), kind: "ui", send: () => {} } } })
           ? undefined
           : new Response("WebSocket expected", { status: 400 });
-      if (u.pathname === "/upload" && req.method === "POST") return upload(req, 40 << 20);
+      if (u.pathname === "/upload" && req.method === "POST") return upload(req, 300e6);
+      if (u.pathname === "/notify" && req.method === "POST") {
+        const m: any = await req.json().catch(() => null);
+        if (!m || typeof m !== "object") return new Response("One message as JSON", { status: 400 });
+        return Response.json({ phones: await deliver(keep(m)) });
+      }
       if (req.method !== "GET") return new Response("Not found", { status: 404 });
       const pic = picture(u);
       if (pic) return pic;
@@ -161,7 +195,7 @@ export function serve() {
   const grace = Number(process.env.BATON_GRACE) || 45_000;
   setInterval(
     () => {
-      if ([...clients].some((c) => c.kind !== "phone") || process.env.BATON_KEEP || keepsFor()) {
+      if ([...clients].some((c) => c.kind !== "phone") || process.env.BATON_KEEP || keeps.some((f) => f())) {
         lastClient = now();
         return;
       }
@@ -179,7 +213,7 @@ export function serve() {
   return srv;
 }
 /** Further reasons to stay, set by the parts that have them. */
-let keepsFor = () => false;
+const keeps: (() => boolean)[] = [];
 export const keepWhile = (f: () => boolean) => {
-  keepsFor = f;
+  keeps.push(f);
 };

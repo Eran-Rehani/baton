@@ -1,7 +1,7 @@
 # Baton
 
-A macOS app that watches, drives and coordinates AI coding agents: Claude Code (several accounts), Codex, Antigravity and OpenCode, with
-the computers they work on, the accounts they may use, and a phone for the time away from the desk.
+A macOS app that watches, drives and coordinates AI coding agents: Claude Code (several accounts), Codex, Antigravity, OpenCode and models on
+your own machines, with the computers they work on, the accounts they may use, and a phone for the time away from the desk.
 
 ![Now](docs/images/now.png)
 
@@ -11,25 +11,33 @@ the computers they work on, the accounts they may use, and a phone for the time 
 
 *The screenshots show a synthetic world: scripted agents, accounts and machines. Only the load of "This Mac" is real.*
 
+> **Linux, other agents, another person?** There is no port, but the core and the interface already run on Linux. Point your agent at
+> [PORTING.md](PORTING.md): it says what is tied to the Mac, what needs Claude, what is only my preference, and what to ask you first.
+
 ## What it does
 
 | | |
 |---|---|
 | **Watch** | All sessions of all accounts in one list with their live state, also those that run in Terminal, with the commands and timers inside them |
-| **Drive** | Start, continue, steer, stop and branch sessions; approve commands and edits with the diff in view; change model, effort and permission level while an agent runs |
-| **Coordinate** | Hand work to another agent. Have a result checked by another model family. Send one request to several agents, compare the answers and combine them |
-| **Schedule** | Send a message at a time, when an account's capacity resets, or after another session ends |
-| **Use the subscriptions** | What is left, when it resets, and which account to use first |
+| **Drive** | Start, continue, steer, stop and branch sessions; approve commands and edits with the diff in view; change model, effort and permission level while an agent runs; go back to an earlier message in a copy |
+| **Coordinate** | Hand work to another agent. Have a result checked by another model family. Send one request to several agents, compare the answers and combine them. Let an agent start others for parts of its task, each in a separate copy if you like |
+| **Keep order** | Folders, an archive, a bin, and several sessions merged into one that goes on with all of them |
+| **Schedule** | Send a message at a time, when an account's capacity resets, or after another session ends; once or on the days you choose |
+| **Look back** | Full-text search, a summary of a session at a button, a history of what was done, suggestions of what to go on with; tokens and API-equivalent cost by day, project and model |
+| **Ideas** | Pour out what is on your mind. A model sorts it, you talk it over, and what is ready becomes a project |
+| **Use the subscriptions** | What is left, when it resets, and which account to use first. Long conversations are shortened while that is cheap |
 | **Connections** | Gmail, Calendar, Drive, Docs, Sheets, GitHub, Overleaf, Notion and any other MCP server: connected once, usable by every agent. You see every change before it happens |
-| **Machines** | Load, disks, graphics, Slurm jobs with their output, files, terminals and screens of other computers over SSH |
-| **Phone** | Follow, answer, start and stop from an iPhone, with notifications when nobody is at the Mac |
-| **Look back** | Full-text search over conversations; tokens and API-equivalent cost by day, project and model |
+| **Local models** | Agents on Ollama, LM Studio and similar servers, in a sandbox; nothing leaves your machines |
+| **Pictures** | Made and changed by ComfyUI on a PC of your own, from any session. No agent sees them unless you show one |
+| **Private** | Sessions that leave nothing behind |
+| **Machines** | Load, disks, graphics, Slurm jobs with their output, files, terminals and screens of other computers over SSH. Claude can work on them |
+| **Phone** | Follow, answer, start and stop from an iPhone, with notifications |
 
 ## How it is built
 
 - **Core** in TypeScript on Bun: one process that knows the state of everything. Agents are reached only through their official
   interfaces (stream-json, app-server, Agent Client Protocol), so there is no scraping of terminals.
-- **Interface** in Preact. The Mac window and the phone load the same bundle.
+- **Interface** in Preact. The Mac window, a browser and the phone load the same bundle.
 - **Shell** in Swift: window, menus, global shortcut, notifications.
 - **Tests** run against scripted agents, a scripted cluster, scripted web services and a synthetic home folder. No model, network or real
   account is needed.
@@ -60,7 +68,7 @@ Needs macOS 14 on Apple silicon, [Bun](https://bun.sh) and the Command Line Tool
 
 ```sh
 scripts/build.sh      # dist/Baton.app, signed with a key that is made on your Mac
-scripts/test.sh       # all tests, about a minute
+scripts/test.sh       # all tests, about two minutes
 scripts/demo.sh       # the synthetic world of the screenshots, in a browser
 scripts/install.sh    # ~/Applications/Baton.app
 ```
@@ -74,7 +82,8 @@ your own. Capacity readings come from [AI Quota Bar](https://github.com/MuzzyBea
   command-line tools, and Anthropic does not allow offering claude.ai login in a product for others.
 - The Mac has to be awake for the phone to reach it.
 - A session in Terminal can be followed, branched or taken over, but not typed into.
-- Agents run on the Mac. Other machines offer jobs, files, terminals and screens, but no agents.
+- On other machines only Claude can work. The other agents run on the Mac.
+- It changes often. New versions come as new commits on `main`.
 
 ## License
 

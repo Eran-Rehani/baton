@@ -2,18 +2,40 @@ import { Fragment } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { DiffFile, Item, Session, Todo } from "../core/types.ts";
-import { Beat, Btn, openLink } from "./bits.tsx";
+import { ATTACHED, RULES_AT, TAG, TAG_IDEA } from "../core/wording.ts";
+import { Beat, Btn, State, openLink } from "./bits.tsx";
 import { model, plural, span, summary, tally, tilde, time } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { highlight, markdown } from "./markdown.ts";
-import { act, clock, modal, more, rpc, slow, toast, tr } from "./store.ts";
+import { PictureCard, picsOf, type Pic } from "./Pictures.tsx";
+import {
+  acc,
+  act,
+  askRecap,
+  beside,
+  clock,
+  dropRecap,
+  isPhone,
+  mayAct,
+  modal,
+  more,
+  recapOf,
+  rpc,
+  sessions,
+  setTr,
+  slow,
+  team,
+  toast,
+  trOf,
+} from "./store.ts";
 
 type Tool = Extract<Item, { k: "tool" }>;
 type Block =
   | { t: "user"; i: Extract<Item, { k: "user" }> }
   | { t: "text"; i: Extract<Item, { k: "text" }> }
   | { t: "work"; id: string; items: Item[] }
-  | { t: "note"; i: Extract<Item, { k: "note" }> };
+  | { t: "note"; i: Extract<Item, { k: "note" }> }
+  | { t: "pic"; i: Pic };
 export const copy = (s: string) =>
   navigator.clipboard.writeText(s).then(
     () => toast("Copied"),
@@ -137,10 +159,14 @@ const NOW: Record<string, string> = {
   mcp: "Using",
 };
 const Step = memo(function Step({ i, cwd, uid }: { i: Item; cwd: string; uid: string }) {
-  const [open, set] = useState(false);
+  const [open, set] = useState(false),
+    focus = trOf(uid)?.focus === i.id;
+  useEffect(() => {
+    if (focus) set(true);
+  }, [focus]);
   if (i.k === "think")
     return (
-      <div class="step think">
+      <div class="step think" data-id={i.id}>
         <button type="button" class="step-h" onClick={() => set(!open)}>
           <Icon n="think" s={14} />
           <span class="tt" dir="auto">
@@ -157,7 +183,7 @@ const Step = memo(function Step({ i, cwd, uid }: { i: Item; cwd: string; uid: st
     );
   if (i.k === "note")
     return (
-      <div class="step note">
+      <div class="step note" data-id={i.id}>
         <button type="button" class="step-h" onClick={() => i.body && set(!open)}>
           <Icon n={i.level === "info" ? "info" : "warn"} s={14} />
           <span class="tt">{i.text}</span>
@@ -174,9 +200,18 @@ const Step = memo(function Step({ i, cwd, uid }: { i: Item; cwd: string; uid: st
     has = !!(i.input || i.out || i.files?.length || i.todos?.length || i.images?.length || i.agent),
     add = i.files?.reduce((n, f) => n + f.add, 0) || 0,
     del = i.files?.reduce((n, f) => n + f.del, 0) || 0,
-    title = i.kind === "edit" || i.kind === "write" || i.kind === "read" ? short(i.title, cwd) : i.title;
+    title = i.kind === "edit" || i.kind === "write" || i.kind === "read" ? short(i.title, cwd) : i.title,
+    // An agent that was started here can be opened from here.
+    nick = i.kind === "agent" && /^Started (a\d+) /.exec(i.out || "")?.[1],
+    kid = nick ? team(uid).find((k) => k.nick === nick) : undefined;
   return (
-    <div class={`step ${i.status}`}>
+    <div class={`step ${i.status} ${kid ? "with-kid" : ""}`} data-id={i.id}>
+      {kid && (
+        <button type="button" class="kid" title="Open it beside" onClick={() => beside(kid.uid)}>
+          <State s={kid} />
+          <Icon n="columns" s={13} />
+        </button>
+      )}
       <button type="button" class="step-h" title={time(i.ts)} aria-expanded={open} disabled={!has} onClick={() => set(!open)}>
         <Icon n={i.kind} s={14} />
         <span class="sr">{(run ? NOW[i.kind] : VERB[i.kind]) ?? ""} </span>
@@ -215,7 +250,7 @@ const Step = memo(function Step({ i, cwd, uid }: { i: Item; cwd: string; uid: st
           )}
           {i.outCut && <span class="quiet">Shortened ({i.outCut.toLocaleString("en-US")} characters)</span>}
           {i.images?.map((m) => (
-            <img class="shot" src={m.path} onClick={() => (modal.value = { m: "image", src: m.path! })} />
+            <img class="shot" src={m.path} onClick={() => (modal.value = { m: "image", src: m.path!, uid })} />
           ))}
           {i.agent && (
             <Btn sm icon="agent" onClick={() => (modal.value = { m: "agent", uid, agent: i.agent!, title: i.title })}>
@@ -236,6 +271,12 @@ const Work = memo(
     const [open, set] = useState<boolean | null>(null),
       one = items.length === 1,
       shown = open ?? (live || one);
+    // Something in here is looked for: it opens, and stays open.
+    const asked = trOf(uid)?.focus,
+      hit = !!asked && items.some((i) => i.id === asked);
+    useEffect(() => {
+      if (hit) set(true);
+    }, [hit]);
     const last = shown && open === null && live && items.length > 6 ? items.slice(-5) : items,
       bad = items.filter((i) => i.k === "tool" && i.status === "err").length,
       end = Math.max(...items.map((i) => (i as any).end || i.ts)),
@@ -289,22 +330,93 @@ const Work = memo(
   },
   (a, b) => a.live === b.live && a.items.length === b.items.length && a.items.every((x, n) => x === b.items[n]),
 );
-const User = memo(function User({ i }: { i: Extract<Item, { k: "user" }> }) {
-  const long = i.text.length > 1400 || i.text.split("\n").length > 18,
+/** What another agent or Baton has written here. It is not the owner's word, so it does not look like it. */
+function Relayed({ i, what, text }: { i: Extract<Item, { k: "user" }>; what: string; text: string }) {
+  const idea = what === TAG_IDEA, // the entry stands next to it already
+    long = idea || text.length > 900 || text.split("\n").length > 14,
     [open, set] = useState(false);
   return (
-    <div class="user">
+    <div class={`relayed ${idea ? "own" : ""}`} data-id={i.id}>
+      <header>
+        <Icon n={idea ? "ideas" : "agent"} s={14} />
+        <b>{what.charAt(0).toUpperCase() + what.slice(1)}</b>
+        <time title={new Date(i.ts).toLocaleString("en-GB")}>{time(i.ts)}</time>
+      </header>
+      <div class={long && !open ? "ut cut" : ""}>
+        {/* Merged conversations can have half a million characters. Closed, only the first lines are seen. */}
+        <Md text={long && !open ? text.slice(0, 5000) : text} />
+      </div>
+      {long && (
+        <button type="button" class="more" onClick={() => set(!open)}>
+          {open ? "Less" : "More"}
+        </button>
+      )}
+    </div>
+  );
+}
+const User = memo(function User({ i, uid }: { i: Extract<Item, { k: "user" }>; uid?: string }) {
+  const said = TAG.exec(i.text);
+  return said ? <Relayed i={i} what={said[1]} text={i.text.slice(said[0].length).split(RULES_AT)[0]} /> : <Own i={i} uid={uid} />;
+});
+/** Agents whose program can end a copy of the conversation at an earlier point. */
+const goesBack = (uid: string) => /^(claude|codex)$/.test(acc(sessions.value.get(uid)?.account || "")?.provider || "");
+/** The files that were attached stand at the end of the text, because that is how the agent gets them. */
+function split(t: string): { text: string; files: { path: string; size: string }[] } {
+  const n = t.lastIndexOf(ATTACHED);
+  if (n < 0) return { text: t, files: [] };
+  const files = t
+    .slice(n + ATTACHED.length)
+    .trim()
+    .split("\n")
+    .map((l) => /^- (.+) \(([^()]+)\)$/.exec(l));
+  return files.length && files.every(Boolean)
+    ? { text: t.slice(0, n).trim(), files: files.map((m) => ({ path: m![1], size: m![2] })) }
+    : { text: t, files: [] };
+}
+/** Quotes at the beginning of a message stand apart from what was said about them. */
+function cites(t: string): { cited: string[]; rest: string } {
+  const cited: string[] = [];
+  let r = t;
+  for (let m = /^((?:>[^\n]*(?:\n|$))+)\n*/.exec(r); m; m = /^((?:>[^\n]*(?:\n|$))+)\n*/.exec(r)) {
+    cited.push(m[1].replace(/^> ?/gm, "").trim());
+    r = r.slice(m[0].length);
+  }
+  return { cited, rest: r };
+}
+const Own = memo(function Own({ i, uid }: { i: Extract<Item, { k: "user" }>; uid?: string }) {
+  const { text, files } = useMemo(() => split(i.text), [i.text]),
+    { cited, rest } = useMemo(() => cites(text), [text]),
+    long = rest.length > 1400 || rest.split("\n").length > 18,
+    [open, set] = useState(false);
+  return (
+    <div class="user" data-id={i.id}>
       <div class="bub" dir="auto">
         {i.images?.length ? (
           <div class="imgs">
             {i.images.map((m) =>
               m.path ? (
-                <img src={m.path} alt={m.name || "attachment"} onClick={() => (modal.value = { m: "image", src: m.path! })} />
+                <img src={m.path} alt={m.name || "attachment"} onClick={() => (modal.value = { m: "image", src: m.path!, uid })} />
               ) : null,
             )}
           </div>
         ) : null}
-        <div class={`ut ${long && !open ? "cut" : ""}`}>{i.text}</div>
+        {files.length > 0 && (
+          <div class="imgs">
+            {files.map((f) => (
+              <button type="button" class="fchip" title={f.path} disabled={isPhone} onClick={() => act(rpc("openPath", { path: f.path }))}>
+                <Icon n="read" s={15} />
+                <b dir="auto">{f.path.slice(f.path.lastIndexOf("/") + 1)}</b>
+                <small>{f.size}</small>
+              </button>
+            ))}
+          </div>
+        )}
+        {cited.map((q) => (
+          <blockquote class="cited" dir="auto" title={q}>
+            {q}
+          </blockquote>
+        ))}
+        {rest && <div class={`ut ${long && !open ? "cut" : ""}`}>{rest}</div>}
         {long && (
           <button type="button" class="more" onClick={() => set(!open)}>
             {open ? "Less" : "More"}
@@ -312,7 +424,16 @@ const User = memo(function User({ i }: { i: Extract<Item, { k: "user" }> }) {
         )}
       </div>
       <div class="um">
-        <button type="button" title="Copy" onClick={() => copy(i.text)}>
+        {uid && mayAct.value && goesBack(uid) && (
+          <button
+            type="button"
+            title="Go back to here: write this message anew in a copy"
+            onClick={() => (modal.value = { m: "back", uid, item: i.id, text: rest || text })}
+          >
+            <Icon n="undo" s={13} />
+          </button>
+        )}
+        <button type="button" title="Copy" onClick={() => copy(text)}>
           <Icon n="copy" s={13} />
         </button>
         <time title={new Date(i.ts).toLocaleString("en-GB")}>{time(i.ts)}</time>
@@ -333,7 +454,7 @@ const Text = memo(function Text({ i, cwd }: { i: Extract<Item, { k: "text" }>; c
 function Note({ i }: { i: Extract<Item, { k: "note" }> }) {
   const [open, set] = useState(false);
   return (
-    <div class={`nt ${i.level}`}>
+    <div class={`nt ${i.level}`} data-id={i.id}>
       <button type="button" disabled={!i.body} onClick={() => set(!open)}>
         <Icon n={i.level === "info" ? "info" : "warn"} s={14} />
         <span dir="auto">{i.text}</span>
@@ -344,10 +465,16 @@ function Note({ i }: { i: Extract<Item, { k: "note" }> }) {
   );
 }
 
-function blocks(items: Item[]): Block[] {
+/** `pics`: pictures of the session, by time. They are put between what was said, and are no part of it. */
+function blocks(items: Item[], pics: Pic[] = []): Block[] {
   const out: Block[] = [];
-  let w: Item[] | null = null;
+  let w: Item[] | null = null,
+    k = 0;
   for (const i of items) {
+    for (; pics[k]?.ts < i.ts; k++) {
+      w = null;
+      out.push({ t: "pic", i: pics[k] });
+    }
     if (i.k === "user") {
       w = null;
       out.push({ t: "user", i });
@@ -362,13 +489,14 @@ function blocks(items: Item[]): Block[] {
       else out.push({ t: "work", id: i.id, items: (w = [i]) });
     }
   }
-  return out;
+  return [...out, ...pics.slice(k).map((i): Block => ({ t: "pic", i }))];
 }
-/** A turn: one request and everything the agent did for it. */
+/** A turn: one request and everything the agent did for it. A picture stands alone. */
 function turns(b: Block[]) {
   const t: Block[][] = [];
   for (const x of b) {
-    if (x.t === "user" && !(t.at(-1)?.length && t.at(-1)!.every((y) => y.t === "user"))) t.push([x]);
+    if (x.t === "pic" || t.at(-1)?.[0].t === "pic") t.push([x]);
+    else if (x.t === "user" && !(t.at(-1)?.length && t.at(-1)!.every((y) => y.t === "user"))) t.push([x]);
     else if (t.length) t.at(-1)!.push(x);
     else t.push([x]);
   }
@@ -404,11 +532,13 @@ const Turn = memo(
       <section class="turn">
         {t.map((b, n) =>
           b.t === "user" ? (
-            <User key={b.i.id} i={b.i} />
+            <User key={b.i.id} i={b.i} uid={s.uid} />
           ) : b.t === "text" ? (
             <Text key={b.i.id} i={b.i} cwd={s.cwd} />
           ) : b.t === "note" ? (
             <Note key={b.i.id} i={b.i} />
+          ) : b.t === "pic" ? (
+            <PictureCard key={b.i.id} uid={s.uid} p={b.i} />
           ) : (
             <Work key={b.id} items={b.items} live={live && n === t.length - 1} cwd={s.cwd} uid={s.uid} />
           ),
@@ -424,7 +554,11 @@ const Turn = memo(
                   <button type="button" title="Cross-check with another agent" onClick={() => (modal.value = { m: "check", uid: s.uid })}>
                     <Icon n="shield" s={14} />
                   </button>
-                  <button type="button" title="Hand off to another agent" onClick={() => (modal.value = { m: "handoff", uid: s.uid })}>
+                  <button
+                    type="button"
+                    title="Hand off to another agent or a new session"
+                    onClick={() => (modal.value = { m: "handoff", uid: s.uid })}
+                  >
                     <Icon n="handoff" s={14} />
                   </button>
                 </>
@@ -453,25 +587,55 @@ const Turn = memo(
 );
 
 export function Transcript({ s }: { s: Session }) {
-  const t = tr.value,
+  const t = trOf(s.uid),
     ref = useRef<HTMLDivElement>(null),
     stick = useRef(true),
     [far, setFar] = useState(false),
     busy = useRef(false),
     height = useRef(0),
     live = s.status === "working" || s.status === "waiting";
-  const ts = useMemo(() => turns(blocks(t?.items || [])), [t?.items]);
+  const pics = picsOf(s.uid),
+    ts = useMemo(() => {
+      // Those from before the part that is loaded come with it.
+      const l = t?.items || [],
+        from = t?.more ? (l[0]?.ts ?? 0) : 0;
+      return turns(
+        blocks(
+          l,
+          pics.filter((p) => p.ts >= from).sort((a, b) => a.ts - b.ts),
+        ),
+      );
+    }, [t?.items, pics]),
+    /** The last turn of the agent. Pictures may stand after it. */ said = ts.findLastIndex((x) => x[0].t !== "pic"),
+    recap = recapOf(s.uid);
+  const had = useRef<number | null>(null),
+    hadRecap = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
+    // A picture that was just asked for is what one wants to see now.
+    if (had.current !== null && pics.length > had.current) stick.current = true;
+    had.current = pics.length || had.current;
+    // Clicking Summarize scrolls down so the box below the last message comes into view.
+    if (recap && recap.at !== hadRecap.current) stick.current = true;
+    hadRecap.current = recap?.at;
     const e = ref.current;
     if (!e || !t || t.loading) return;
     if (t.focus) {
-      const x = e.querySelector(`[data-id="${CSS.escape(t.focus)}"]`);
+      const f = t.focus,
+        x = e.querySelector(`[data-id="${CSS.escape(f)}"]`);
+      if (!x) {
+        // It may stand in a group of steps that opens only now. If it is not there then, it is nowhere.
+        const again = setTimeout(() => {
+          const c = trOf(s.uid);
+          if (c?.focus === f) setTr({ ...c, items: [...c.items], focus: e.querySelector(`[data-id="${CSS.escape(f)}"]`) ? f : undefined });
+        }, 90);
+        return () => clearTimeout(again);
+      }
       if (x) {
         stick.current = false;
         x.scrollIntoView({ block: "center" });
         x.classList.add("hit");
         setTimeout(() => x.classList.remove("hit"), 2200);
-        tr.value = { ...t, focus: undefined };
+        setTr({ ...t, focus: undefined });
         return;
       }
     }
@@ -480,7 +644,7 @@ export function Transcript({ s }: { s: Session }) {
       busy.current = false;
     } else if (stick.current) e.scrollTop = e.scrollHeight;
     height.current = e.scrollHeight;
-  }, [t?.items, t?.loading, s.pending.length, s.status]);
+  }, [t?.items, t?.loading, t?.focus, s.pending.length, s.status, pics, recap]);
   useEffect(() => {
     stick.current = true;
     setFar(false);
@@ -499,19 +663,20 @@ export function Transcript({ s }: { s: Session }) {
   }, [s.uid, t?.loading]);
   const load = async () => {
     const e = ref.current;
-    if (busy.current || !e || !tr.value?.more) return;
+    if (busy.current || !e || !trOf(s.uid)?.more) return;
     busy.current = true;
     height.current = e.scrollHeight;
-    await act(more());
+    await act(more(s.uid));
   };
   const onScroll = () => {
-    const e = ref.current!,
-      d = e.scrollHeight - e.scrollTop - e.clientHeight;
+    const e = ref.current;
+    if (!e) return; // the last scrolling is reported after the session was left
+    const d = e.scrollHeight - e.scrollTop - e.clientHeight;
     stick.current = d < 60;
     setFar(d > 700);
     if (e.scrollTop < 500 && t?.more) load();
   };
-  if (!t || t.uid !== s.uid || t.loading)
+  if (!t || t.loading)
     return (
       <div class="scroll">
         <div class="col">
@@ -540,18 +705,19 @@ export function Transcript({ s }: { s: Session }) {
               Earlier
             </button>
           )}
-          {!t.items.length && !t.error && !live && <p class="quiet pad">Nothing is stored for this session</p>}
+          {!t.items.length && !pics.length && !t.error && !live && <p class="quiet pad">Nothing is stored for this session</p>}
           {ts.map((x, n) => {
             const key = x[0].t === "work" ? x[0].id : x[0].i.id,
               at = range(x)[0];
             return (
               <Fragment key={key}>
                 {(n ? day(at) !== day(range(ts[n - 1])[0]) : day(at) !== day(slow.value)) && <div class="say-d">{day(at)}</div>}
-                <Turn t={x} live={live && n === ts.length - 1} last={n === ts.length - 1} s={s} />
+                <Turn t={x} live={live && n === said} last={n === said} s={s} />
               </Fragment>
             );
           })}
           {live && s.status === "working" && <Live s={s} />}
+          <RecapBox uid={s.uid} cwd={s.cwd} />
         </div>
       </div>
       {far && (
@@ -579,6 +745,41 @@ const Live = ({ s }: { s: Session }) => (
     {s.since ? <span class="ms">{span(clock.value - s.since)}</span> : null}
   </div>
 );
+function RecapBox({ uid, cwd }: { uid: string; cwd: string }) {
+  const r = recapOf(uid);
+  if (!r) return null;
+  const busy = r.state === "busy";
+  return (
+    <aside class={`recap ${r.state}`} aria-label="Summary">
+      <header>
+        <Icon n="spark" s={12} />
+        <b>Summary</b>
+        {busy ? (
+          <span class="recap-m">
+            <span class="spin" /> Summarizing…
+          </span>
+        ) : (
+          <span class="recap-m">{[r.by, time(r.at)].filter(Boolean).join(" · ")}</span>
+        )}
+        {mayAct.value && (
+          <span class="recap-a">
+            <Btn sm kind="quiet" icon="refresh" title="Refresh summary" disabled={busy} onClick={() => askRecap(uid)} />
+            <Btn sm kind="quiet" icon="x" title="Hide summary" onClick={() => dropRecap(uid)} />
+          </span>
+        )}
+      </header>
+      {r.state === "err" ? (
+        <p class="recap-e">{r.error || "Summary failed"}</p>
+      ) : r.text ? (
+        <div class={`recap-b ${busy ? "dim" : ""}`}>
+          <Md text={r.text} cwd={cwd} />
+        </div>
+      ) : (
+        <p class="recap-q">Reading everything since your last message…</p>
+      )}
+    </aside>
+  );
+}
 export function AgentTranscript({ uid, agent }: { uid: string; agent: string }) {
   const [items, set] = useState<Item[] | null>(null),
     [e, err] = useState("");
@@ -604,7 +805,7 @@ export function AgentTranscript({ uid, agent }: { uid: string; agent: string }) 
               <Text i={b.i} cwd="" />
             ) : b.t === "note" ? (
               <Note i={b.i} />
-            ) : (
+            ) : b.t === "pic" ? null : (
               <Work items={b.items} live={false} cwd="" uid={uid} />
             ),
           )}

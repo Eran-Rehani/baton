@@ -59,6 +59,7 @@ test("busy: agents that work, agents that wait for a timer of their own, open te
   expect(await busy([{ ...WORK, working: [{ uid: "a" }, { uid: "b" }], timers: 1 }])).toMatchObject({ code: 1, out: ["2 agents working"] });
   // The timer lives in the agent's process: ending Baton would lose it without a word.
   expect(await busy([{ ...FREE, timers: 1 }])).toMatchObject({ code: 1, out: ["1 agent waiting for a timer"] });
+  expect(await busy([{ ...FREE, paints: 2 }])).toMatchObject({ code: 1, out: ["2 pictures being made"] });
   expect(await busy([{ ...FREE, terms: 2 }])).toMatchObject({ code: 1, out: ["2 terminals open"] });
 });
 test("a core that listens and does not answer is busy, not off", async () => {

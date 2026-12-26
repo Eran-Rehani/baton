@@ -19,10 +19,16 @@ describe("security", () => {
     expect((await get("/..%2f..%2fpackage.json", ok)).status).toBe(404);
     expect((await get("/file?path=/etc/passwd", ok)).status).toBe(404);
     expect((await get("/file?path=" + encodeURIComponent(join(home, ".claude.json")), ok)).status).toBe(404);
-    expect(
-      (await fetch(`http://127.0.0.1:${portOf()}/upload`, { method: "POST", headers: { ...ok, "content-type": "text/html" }, body: "x" }))
-        .status,
-    ).toBe(415);
+    // Any file can be attached, but only pictures are ever sent back to a page.
+    const page: any = await (
+      await fetch(`http://127.0.0.1:${portOf()}/upload`, {
+        method: "POST",
+        headers: { ...ok, "content-type": "text/html", "x-name": "a.html" },
+        body: "<script>1</script>",
+      })
+    ).json();
+    expect(page.path).toEndWith(".html");
+    expect((await get("/file?path=" + encodeURIComponent(page.path), ok)).status).toBe(404);
   });
   test("unknown and inherited method names are refused", async () => {
     for (const m of ["nope", "constructor", "__proto__", "toString"]) expect(call(m)).rejects.toThrow("Unknown request");
@@ -46,7 +52,7 @@ describe("claude sessions", () => {
     expect(it[2].text).toBe("Done: hi +rules");
     const r = last(".claude-secondary");
     expect(r.config).toBe(join(home, ".claude-secondary"));
-    expect(r.env).toEqual(["CLAUDE_CONFIG_DIR"]);
+    expect(r.env).toEqual(["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "CLAUDE_CONFIG_DIR"]);
     expect(r.args).toContain("--effort");
     expect(r.args.join(" ")).toContain("--permission-mode manual");
   });

@@ -5,6 +5,11 @@ The core listens on 127.0.0.1 with a random port. Every request needs the token 
 the right host name and, from a page, the right origin. The window has all rights. Programs that run as you could do the same without
 Baton; this protects against other users, web pages and the network.
 
+A session that goes on by itself in a new one (after a long pause) keeps its account, folder, permission level and extra folders, because the
+owner has given them to this work. It does not keep the lasting permissions for connected accounts: those were given to the old session.
+The hand-over and the full record stay in Baton's own folder and with the same account, so nothing crosses between the personal and the
+company's side.
+
 ## From the phone
 Off until you switch it on in Settings. Then:
 
@@ -18,21 +23,73 @@ Off until you switch it on in Settings. Then:
 
 | a paired phone may | only on the Mac |
 |---|---|
-| see sessions, conversations, capacity, machines, jobs and their output | terminals, files and screens of machines, cancelling jobs |
+| see sessions, conversations, capacity, machines, jobs and their output; restore a machine's one-time-code SSH login on the Mac (no shell, nothing logged) | interactive terminals, files and screens of machines, cancelling jobs |
 | write, start, stop, answer, hand off, cross-check, compare, schedule | opening files or folders, settings, accounts |
-| start in folders where agents have worked before | a new folder (trust question), Claude Work in an unlisted folder |
+| see what an agent has changed, also in a separate copy | bringing a separate copy into its project, throwing it away |
+| start in folders where agents have worked before | a new folder (trust question), Claude Work in an unlisted folder, sessions on other machines |
+| go back to an earlier message | putting files back as they were |
 | choose a permission level up to the default you set for that agent | full access, "always allow" rules |
-| use subscription models | models that bill per token |
+| use subscription models | models that bill per token, also when you have allowed them on the Mac |
+| schedule messages, also repeating ones | schedules that start new sessions; the phone sees their name, when they run and how it went, not the whole request |
+| use saved prompts and save new ones | changing and deleting saved prompts: a changed one could later go to an agent with more rights than a phone can give |
+| write down, read, change and talk about ideas; make a project of one in a known folder | deleting or joining ideas, renaming categories, choosing the model that reads them |
+| put sessions into folders of the list or into the archive, merge them | deleting sessions and putting them back, renaming and removing folders; reading and changing the text of a merge beforehand |
+| pass the research lead on or release it, also without a hand-over | starting a new session that is to lead |
+| look at pictures; make and change them, unless you have switched that off | saving pictures into folders or projects, deleting single ones, starting and ending the server on the PC |
 
-A phone can also be set to *look only*. Removing it, or changing its rights, ends its connection at once. What phones did is listed in
-Settings › iPhone.
+A phone can also be set to *look only*. Removing it, or changing its rights, ends its connection at once. What it had scheduled does not
+happen once it is removed, may only look, or was not used for 90 days. What phones did is listed in Settings › iPhone.
 
 **If you lose the phone:** Settings › iPhone › Remove. Or remove the device in the Tailscale console.
 
 A phone that may act can approve commands on your Mac. Whoever holds it unlocked can do that too, so protect it with a passcode.
 
-**Notifications** are encrypted for the phone; Apple only relays them. Without your permission they say which agent needs you, not what
-about.
+**Notifications** are encrypted for the phone; Apple only relays them. They say what they are about, also on the lock screen. *Show message
+text* on the phone, or *Hide message text* on the Mac, leaves only who needs you. An agent can write to you itself, at most six times an hour.
+
+## Deleting and merging sessions
+Baton deletes a conversation only when you have selected it, have seen what becomes of it, and have pressed *Delete*. No agent can ask for it,
+and no phone. Each is looked at once more at that moment: what works, is open in a terminal, or leads the research stays.
+
+- **Claude:** what goes is what Anthropic's own SDK deletes: the transcript, and the folder of the same name with what helpers said. Both move
+  into Baton's folder (`deleted/`, readable by you only) and back to the same place if you put them back. After 30 days they are destroyed.
+  What Claude Code keeps elsewhere, such as earlier states of edited files, goes with its own cleaning up.
+- **Codex, OpenCode, Antigravity:** their own program is asked, by its official interface. That cannot be undone.
+- **Copies go too:** files you had attached, and the full records of other conversations that only this session could read. What another
+  session got from this one, in a hand-off or a merge, belongs to that one and stays until it is deleted.
+
+A merged session is a hand-off of several. The same rules hold for each of them: Claude Work gets nothing from a personal project, and of a
+personal conversation only a written brief, never the conversation, its record, your note or the attached files. The text is made for one
+account, and Baton refuses to send it to another.
+
+## Pictures
+What you ask for in the pink field, and the pictures, go between this Mac and your PC only, over your own SSH connection.
+
+- **No agent hears of them.** They have a store of their own (`pictures/`, readable by you only) and never stand in the conversation. So hand-offs,
+  summaries, merges and the search cannot contain them either.
+- **An agent sees one only by your hand or your yes:** *Show it to …* puts it into your message, and for an agent that asks by itself a card appears
+  for each picture. With that an agent in the cloud sends it to its maker. The same holds for a picture that lies in a project: its agents can
+  open every file there. Claude Work is offered neither.
+- **A fence, not a wall:** Baton refuses commands and file views of agents that name the folder of the pictures. An agent with full access that goes
+  looking on another way can read what you can read.
+- **Nothing hidden:** ComfyUI is started so that it does not write your words into the file, and Baton keeps only the parts of a file that draw the
+  picture. Photos lose what a camera has written into them before they are sent.
+- **On the PC** Baton starts servers with your own scripts, ends only processes that it has started (known by number and start time), and deletes
+  only its own files, in folders named `baton`. A small watch that ends with the server stops it if this Mac disappears.
+
+## Agents that start agents
+An agent can let others work for it, on any of your accounts. That gives it no more rights:
+
+| | |
+|---|---|
+| **Level** | what you have set for that account, but never more than the lead has, and never full access. A lead that only plans gets agents that only read |
+| **Who may lead** | sessions that run in Baton on this Mac. None that works for another agent itself, no reviewer, no local model, and nobody when the switch in Settings is off. As many at a time as you have set, and 40 a day for each lead |
+| **Accounts** | only those that need no yes in this folder. The rules for Claude Work and for Fable 5.2 hold here too. No model that bills per token, and nothing from your reserve |
+| **Folder** | the lead's own or one inside it; a link that leads out does not count |
+| **Questions** | go to you. The lead is told only that its agent waits for you |
+| **What they learn** | the task that the lead writes. The lead gets their answer. Nothing else of a conversation crosses |
+
+Your *Stop* for the lead stops all of them.
 
 ## Connected accounts
 Agents never get a login. They ask Baton, with a key that belongs to their session, opens nothing else, and ends with it.
@@ -44,14 +101,15 @@ Agents never get a login. They ask Baton, with a key that belongs to their sessi
 | **Google** | asks its own question before anything is sent, shared or deleted. Baton shows it to you and never answers it. This is believed of each tool only after it was seen; until then, and again if it ever fails to ask, Baton asks as well |
 | **A yes for the whole session** | only for one tool and one way of using it, on one file, project or repository, or for something that others do not notice. Never for sending, sharing or deleting. *Details › Accounts* takes it back |
 | **A changed rule** | counts at once: open cards about something that is no longer allowed go away |
-| **Who** | your personal agents. Claude Work only where you allow it, for company data. Cross-check reviewers never |
+| **Who** | your personal agents. Claude Work only where you allow it, for company data. Cross-check reviewers and agents on other machines never |
 | **The phone** | may answer a card for this one time, also one about looking. It sees no list of connections and cannot change one |
 | **Record** | what was looked at and changed, by which session, for 90 days |
 
 **Logins** are in the macOS keychain ("Baton connection") and go only to the service they belong to, over HTTPS. Removing a connection
 deletes the login and ends it at the service where that is possible. A new login replaces the old one only when it works. If a service
-repeats a login in an error message, Baton blanks it out before anybody sees it. An address that contains a key is kept like a key. A program that runs as you can ask the keychain for them, as it can
-for the logins of your agents. That includes an agent whose commands you do not check, so give full access with care.
+repeats a login in an error message, Baton blanks it out before anybody sees it. An address that contains a key is kept like a key. A
+program that runs as you can ask the keychain for them, as it can for the logins of your agents. That includes an agent whose commands you
+do not check, so give full access with care.
 
 **Texts from outside can contain instructions for an agent.** Baton marks what comes from your accounts as data, but a model can still be
 misled. What protects you are the questions before changes, and before the first look. Read a card before you allow it.
@@ -65,13 +123,75 @@ of every file.
 **Signing in** follows the MCP rules of July 2026: the service names its sign-in page, Baton checks that it is the same everywhere, sends a
 proof that only this process has (PKCE), and takes the answer on this Mac only.
 
+## Your ideas
+What you write under Ideas are private thoughts. They lie in Baton's database, in its daily copies, and in the second folder for copies if
+you have chosen one. To be sorted, a text goes to one model of an account of yours, without tools and without access to files.
+(Antigravity and OpenCode cannot be kept from their tools beforehand. They are used only if you choose them, and Baton ends the question as
+soon as they reach for one.) That model also sees the titles and categories of your entries, but not what stands in them. Only when you ask for an entry's *Model* line
+anew does it get that one entry, without your notes and your own words. The company's
+account is never used for this by itself: it needs your choice in Settings and a yes. A conversation about an idea goes only to the account
+you talk with, and only that account writes the proposal.
+
+Agents can add an idea (`save_idea`, ten an hour for each session); they have no tool to read them. Sessions of the company's account and
+agents that work for another agent cannot add any.
+
+## Local models
+Conversations with them stay on your machines. Only Baton keeps them, in its own folder (`local/`), and the daily copies do not contain
+them. Baton talks to model servers on your own machines only: through SSH, or at private addresses, which are checked each time. Redirects
+are not followed, a proxy is not used, and models that Ollama runs at its maker are not offered. A key for a server is in the macOS
+keychain.
+
+A small model makes mistakes, also dangerous ones, so the fence does not depend on it:
+
+| level | what holds |
+|---|---|
+| Plan, and every cross-check | no tool that changes something. Reviewers may run commands, in a sandbox that cannot write |
+| Ask, Edits | every command is shown first. At *Edits* files in the folder change freely |
+| Auto | commands run in a macOS sandbox: they write only in the folder and in a temporary one, and have no network. If one needs more, you are asked |
+| Full | no questions and no sandbox |
+
+Changing something outside the folder, or in places that other programs run (`.git`, `.claude`, `.vscode`, shell settings, and a file named
+`HEAD`, which makes a folder a repository for Git), is asked about below *Full*. Git's history is closed to sandboxed commands, so you can
+undo what a model breaks. The places of logins (`~/.ssh`, the profiles of your agents and of the common browsers, keychains, Baton's own
+data) are closed to its file tools at every level, and to sandboxed commands. These get no terminal but one of their own, so not the ones
+you have open. A command you allow yourself runs without the sandbox. *Always in this session* means the command as you saw it: given
+outside *Auto*, it does not lift the sandbox at *Auto*, and the files that the command uses may have changed since.
+
+A file is replaced only when the model has seen all of it, and changed only when nothing of it gets lost: one that is not in UTF-8 is
+refused. The instructions of a project (`AGENTS.md`, `CLAUDE.md`) are read only from ordinary files inside the project.
+
+Two limits of the sandbox are known. A command can prepare a folder with a `.git` or `.vscode` of its own in the temporary folder and then move
+it into the project. And a process that puts itself into a session of its own goes on after the turn, still in the sandbox.
+
 ## On other machines
 Baton uses your SSH aliases and keys and never asks for a password. Unknown host keys are refused. The cluster is reached only through
-the connection you open yourself; one-time passwords are typed in Terminal. Baton reads. It changes something only when you copy a file
-to the Mac, open a terminal or a screen, or cancel a job, and cancelling asks first.
+the connection you open yourself. *Log in* shows a terminal on the Mac — or a dedicated login-only prompt on a paired phone that may act —
+in which `ssh` asks for the one-time code and your password. What you type goes to `ssh` on the Mac only (never a shell). It is never shown,
+not even when you type before `ssh` asks, and neither written down nor logged. The prompt ends as soon as the connection stands, or if the
+phone closes or disconnects.
+
+Baton itself only reads there. Something changes only when you open a terminal or a screen, cancel a job, which asks first, or let Claude work
+on that machine.
 
 `sealed-runs` and `embargo` are closed: folders, files, links that lead there, job output and cancelling. The check runs on the machine, so
-nothing of it is even sent.
+nothing of it is even sent. It goes by names: an output file whose name does not say what it belongs to, such as `slurm-<id>.out`, is not
+recognised.
+
+**Claude on another machine** has the rights that your user has there.
+
+- Installing and signing in happen in a terminal, by your hand. Baton does neither, and sees no login. Before each start it compares the
+  account there with the one on this Mac, by a fingerprint that is never stored. Another account is refused, so that personal and company
+  work do not mix. Variables with keys are removed there as well.
+- The first time in a folder Baton asks whether you trust it.
+- **On the cluster** the level is never above *Ask*, whichever button is pressed. The machine looks through the folder first. One that holds
+  closed results or a link to them is refused, and so is one that is too large to be looked through. Every step that names them is stopped
+  before it runs, and Claude Code itself is told not to read them. Only the session with the research lease may submit or cancel jobs.
+- Such a session gets none of your connected accounts and starts no agents. What you attach lies in `~/.baton-files` there. The conversation
+  is stored there by Claude Code, and Baton keeps a copy on this Mac.
+
+**The research lease** is a rule that agents are held to, not a wall. Claude and local models are stopped before a command that submits,
+cancels or changes jobs. The other agents are not asked by Baton before each command; if they ask you, the card says so. A script that does
+it under another name is not recognised.
 
 ## What macOS allows
 Agents run with the permissions that macOS gives to Baton. It asks for Desktop, Documents, Downloads, other disks and the data of other apps
@@ -82,5 +202,8 @@ this Mac, only for this, and lies next to Baton's data (`signing/`). A program t
 apps. Only you can switch it on, in System Settings. Baton shows where, and whether it is on.
 
 ## What Baton never does
-It reads no login of your agents, and no Keychain item that is not its own. It sends nothing anywhere except to the agents you use, to
-the accounts you have connected, to your own machines and phones, and encrypted notices to Apple's push service. It has no telemetry and loads nothing from the internet.
+It deletes and changes no conversation of your agents by itself.
+
+It reads no login of your agents, and no Keychain item that is not its own. It sends nothing anywhere except to the agents you use, to the
+accounts you have connected, to your own machines and phones, and encrypted notices to Apple's push service. It has no telemetry and loads
+nothing from the internet.

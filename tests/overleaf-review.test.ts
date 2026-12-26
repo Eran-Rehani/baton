@@ -49,11 +49,11 @@ describe("the card shows what is sent", () => {
   });
   test("the message in Overleaf's history is the one on the card", async () => {
     const message = "Why " + "so ".repeat(200) + "\nsecond line",
-      r = use(u, "overleaf", "change_files", { project: "Flows", message, changes: [{ path: "m.tex", content: "2\n" }] }, 20000),
+      r = use(u, "overleaf", "change_files", { project: "Winds", message, changes: [{ path: "m.tex", content: "2\n" }] }, 20000),
       p = await card(u);
     await say(u, p, "ok");
     await r;
-    expect(p.title).toBe("Flows: " + o.log(A)[0].split("|")[1]);
+    expect(p.title).toBe("Winds: " + o.log(A)[0].split("|")[1]);
   });
 });
 
@@ -61,7 +61,7 @@ describe("the folder is files and nothing else", () => {
   test("Git settings that somebody puts there do nothing", async () => {
     const seen: string[] = [],
       proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (q) => (seen.push(q.url), new Response("", { status: 500 })) }),
-      git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: join(root, "Flows"), env: { PATH: process.env.PATH!, HOME: home } });
+      git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: join(root, "Winds"), env: { PATH: process.env.PATH!, HOME: home } });
     git("init", "-q");
     git("remote", "add", "origin", o.url + B);
     git("config", "http.proxy", `http://127.0.0.1:${proxy.port}`);

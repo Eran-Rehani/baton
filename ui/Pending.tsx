@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Pending, Session } from "../core/types.ts";
 import { Btn } from "./bits.tsx";
+import { LateNote } from "./Cost.tsx";
 import { Icon } from "./icons.tsx";
 import { highlight } from "./markdown.ts";
 import { act, asks, guarded, mayAct, modal, palette, rpc } from "./store.ts";
@@ -115,6 +116,7 @@ export function PendingCard({ s, p, keys }: { s: Session; p: Pending; keys?: boo
           ))}
         </>
       )}
+      <LateNote s={s} />
       {p.type === "plan" && (
         <div class="plan">
           <Md text={p.plan || ""} cwd={s.cwd} />

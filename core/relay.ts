@@ -2,10 +2,14 @@
 import { cpSync, constants, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { account, prefs, profileDir } from "./config.ts";
-import { db } from "./db.ts";
-import { changes } from "./git.ts";
+import { homeOf } from "./copy-notes.ts";
+import { db, kv } from "./db.ts";
+import { changes, changesThere } from "./git.ts";
 import * as hub from "./hub.ts";
+import { along } from "./pictures/index.ts";
 import { usableAt } from "./advice.ts";
+import { manner, pass } from "./anew.ts";
+import { AGAIN, changed, framed, lastAnswer } from "./digest.ts";
 import { canBrief, canMove, crosses, folderVerdict, isMetered } from "./policy.ts";
 import { quotaOf, reserved } from "./quota.ts";
 import type { Ensemble, Item, Link, StartSpec, Trigger, TriggerDo, TriggerWhen } from "./types.ts";
@@ -23,28 +27,24 @@ export const links = (): Link[] =>
   }));
 export function link(kind: Link["kind"], from: string, to: string, data?: any) {
   db.query("INSERT INTO links VALUES(?,?,?,?,?,?)").run(rid(), kind, from, to, now(), data ? JSON.stringify(data) : null);
+  if (kind !== "team" && kind !== "merge") hub.together(from, to); // an agent of an agent stands with its lead
+  if (kind === "branch" || kind === "goOn" || kind === "move") along(from, to);
   hub.emit({ t: "links", list: links() });
 }
 
 // ---------------------------------------------------------------- briefs
-const lastAnswer = (l: Item[]) => {
-  const out: string[] = [];
-  for (let i = l.length - 1; i >= 0; i--) {
-    const x = l[i];
-    if (x.k === "text") out.unshift(x.text);
-    else if (x.k === "user") break;
-    else if (x.k === "tool" && out.length) break;
-  }
-  return out.join("\n\n");
-};
 /** The last answer of a session, without subscribing to it. */
 export const resultOf = async (uid: string) => lastAnswer((await hub.transcript(uid, true)).items);
 export async function exportMarkdown(uid: string): Promise<string> {
   const s = hub.view(uid)!,
     t = await hub.transcript(uid),
-    a = account(s.account)!,
-    out = [`# ${s.title}`, "", `${a.label} · ${s.model} · ${tilde(s.cwd)} · session ${s.id}`, ""];
-  for (const x of t.items) {
+    a = account(s.account)!;
+  return `# ${s.title}\n\n${a.label} · ${s.model} · ${tilde(s.cwd)} · session ${s.id}\n${markdown(t.items)}`;
+}
+/** A conversation as a text, with its steps and the beginning of what they have printed. */
+export function markdown(items: Item[]): string {
+  const out = [""];
+  for (const x of items) {
     if (x.k === "user") out.push(`\n## User (${new Date(x.ts).toLocaleString("en-GB")})\n`, x.text);
     else if (x.k === "text") out.push("\n### Agent\n", x.text);
     else if (x.k === "tool") {
@@ -56,10 +56,12 @@ export async function exportMarkdown(uid: string): Promise<string> {
   }
   return out.join("\n") + "\n";
 }
-const RECORDS = join(DATA, "handoffs"),
-  RECORD = "## Full record";
+export const RECORDS = join(DATA, "handoffs");
+const RECORD = "## Full record";
+/** Where the full record of a hand-over will lie. */
+export const newRecord = () => join(RECORDS, `${new Date().toISOString().slice(0, 10)}-${rid(5)}`, "transcript.md");
 /** The record is written when it is really handed over, and never for an account that must not have it. */
-async function record(uid: string, to: string, file?: string): Promise<string[] | undefined> {
+export async function record(uid: string, to: string, file?: string): Promise<string[] | undefined> {
   if (!file || !within(file, RECORDS) || file.includes("..") || crosses(account(hub.view(uid)!.account)!, account(to)!)) return undefined;
   ensureDir(dirname(file));
   writeFileSync(file, await exportMarkdown(uid), { mode: 0o600 });
@@ -73,24 +75,17 @@ export async function brief(uid: string, target?: string): Promise<{ text: strin
     to = target ? account(target) : undefined,
     keep = !!to && crosses(a, to),
     users = t.items.filter((x) => x.k === "user") as any[],
-    files = new Map<string, [number, number]>();
+    files = changed(t.items);
   let todos: any[] = [];
-  for (const x of t.items)
-    if (x.k === "tool") {
-      if (x.status === "ok")
-        for (const f of x.files || []) {
-          const c = files.get(f.path) || [0, 0];
-          files.set(f.path, [c[0] + f.add, c[1] + f.del]);
-        }
-      if (x.todos) todos = x.todos;
-    }
-  const file = keep ? undefined : join(RECORDS, `${new Date().toISOString().slice(0, 10)}-${rid(5)}`, "transcript.md");
-  const g = await changes(s.cwd),
+  for (const x of t.items) if (x.k === "tool" && x.todos) todos = x.todos;
+  const file = keep ? undefined : newRecord();
+  const g = await (s.place ? changesThere(s.place, s.cwd) : changes(s.cwd)),
     out: string[] = [
-      `This continues work that another agent (${a.label}, ${s.model || "model unknown"}) did in this folder. Treat its statements as claims to check, not as facts.`,
+      `This continues work that another agent (${a.label}, ${s.model || "model unknown"}) did in ${s.copy?.gone ? "a separate copy of this project" : "this folder"}. Treat its statements as claims to check, not as facts.`,
+      ...(s.copy?.gone ? [`${s.copy.gone}. What it changed is only here if it had been brought in.`] : []),
       "",
       "## Original request",
-      clip(users[0]?.text || s.firstPrompt || s.title, 3000),
+      clip(framed(users[0]?.text || s.firstPrompt || s.title), 3000),
     ];
   const later = users.slice(1).slice(-6);
   if (later.length)
@@ -111,7 +106,12 @@ export async function brief(uid: string, target?: string): Promise<{ text: strin
   if (file) out.push("", RECORD, `Readable transcript (only if you need details): ${file}`);
   return { text: out.join("\n"), file };
 }
-/** mode move: same conversation on another Claude account. mode brief: a new session that starts from a written summary. */
+/** The name of a session that goes on with the same account: next to the old one it has to be told apart. */
+const onward = (title: string) => {
+  const m = / \(continued(?: (\d+))?\)$/.exec(title);
+  return m ? `${title.slice(0, m.index)} (continued ${+(m[1] || 1) + 1})` : `${title} (continued)`;
+};
+/** mode move: same conversation on another Claude account. mode brief: a new session that starts from a written summary, also with the same. */
 export async function handoff(
   uid: string,
   o: {
@@ -134,6 +134,7 @@ export async function handoff(
     const no = canMove(from, to);
     if (no) throw new Error(no);
     if (s.status === "working" || s.status === "waiting") throw new Error("Wait for the current turn to finish, or stop it first.");
+    if (s.place) throw new Error("The conversation is stored on another machine. Hand it over with a written brief.");
     const v = folderVerdict(to, s.cwd);
     if (v === "deny") throw new Error(`${to.label} may not be used in this folder.`);
     if (!s.path || !existsSync(s.path)) throw new Error("The stored conversation was not found.");
@@ -165,25 +166,35 @@ export async function handoff(
   if (no) throw new Error(no);
   const b = o.text ? { text: o.text, file: o.file } : await brief(uid, to.id);
   if (crosses(from, to)) b.text = b.text.replace(new RegExp(`\\n+${RECORD}[\\s\\S]*$`), "");
-  if (hub.view(uid)!.cwd && !existsSync(s.cwd)) throw new Error("The folder of this session no longer exists");
-  const dirs = await record(uid, to.id, b.file);
+  if (s.place && to.provider !== "claude")
+    throw new Error(`This session works on another machine, where ${to.label} cannot go on. Choose a Claude account.`);
+  // When its separate copy is gone, the work goes on in the project.
+  let cwd = s.cwd;
+  if (!s.place) {
+    for (let h; !existsSync(cwd) && (h = homeOf(cwd));) cwd = h;
+    if (cwd && !existsSync(cwd)) throw new Error("The folder of this session no longer exists");
+  }
+  const dirs = await record(uid, to.id, b.file),
+    title = from.id === to.id ? onward(s.title) : s.title;
   const nu = await hub.start({
     account: to.id,
-    cwd: s.cwd,
+    cwd,
     prompt: `${b.text}\n\n## Your task\n${o.instruction?.trim() || "Continue from here. First check the current state yourself, then carry on with the open work."}`,
-    title: s.title,
+    title,
     model: o.model,
     effort: o.effort,
     access: o.access,
     confirm: o.confirm,
-    addDirs: dirs,
+    place: s.place,
+    addDirs: s.place ? undefined : dirs,
   });
+  hub.rename(nu, title); // otherwise the list would show the first line of the brief until the agent has stored a name
   link("handoff", uid, nu);
   stay(uid);
   return nu;
 }
 /** The level at which each agent only reads: Claude in a write-blocked sandbox without connectors (there its auto mode is safe and does not interrupt), Codex in its read-only one, OpenCode as its plan agent. Antigravity has none and asks before every change. */
-const reads = (a: ReturnType<typeof account>) =>
+export const reads = (a: ReturnType<typeof account>) =>
   (a?.provider === "codex" || a?.history === "opencode-db" ? "plan" : a?.provider === "claude" ? "auto" : "ask") as "plan" | "ask" | "auto";
 /** An independent second opinion, normally from another model family. The reviewer gets no edit tools. */
 export async function crosscheck(
@@ -194,6 +205,7 @@ export async function crosscheck(
     to = account(o.account)!,
     no = canBrief(to, s.cwd);
   if (no) throw new Error(no);
+  if (s.place) throw new Error("Cross-checks run on this Mac only, and the files of this session lie on another machine.");
   const t = await hub.transcript(uid),
     b = await brief(uid, to.id),
     dirs = await record(uid, to.id, b.file),
@@ -239,14 +251,11 @@ export async function sendBack(uid: string, confirm?: string[]) {
   if (!l) throw new Error("This session is not a cross-check");
   const t = await hub.transcript(uid),
     a = account(hub.view(uid)!.account)!;
-  await hub.send(
+  return pass(
     l.from,
     `An independent reviewer (${a.label}, ${hub.view(uid)!.model}) checked your last result. Assess each point on its merits: verify it, fix what is right, and say why where you disagree.\n\n${clip(lastAnswer(t.items), 14000)}`,
-    undefined,
-    "steer",
-    confirm,
+    { confirm, byHand: true },
   );
-  return l.from;
 }
 
 // ---------------------------------------------------------------- ensembles
@@ -325,7 +334,7 @@ export async function synthesize(
     if (no) throw new Error(no);
     const t = await hub.transcript(m);
     parts.push(
-      `### Answer ${String.fromCharCode(65 + n++)}\n${clip(lastAnswer(t.items) || "(no answer)", 14000)}${e.isolated ? `\n(Its working copy: ${s.cwd})` : ""}`,
+      `### Answer ${String.fromCharCode(65 + n++)}\n${clip(lastAnswer(t.items) || "(no answer)", 14000)}${e.isolated && !s.copy?.gone ? `\n(Its working copy: ${s.cwd})` : ""}`,
     );
   }
   const nu = await hub.start({
@@ -360,13 +369,13 @@ export const triggers = (): Trigger[] =>
   (
     db
       .query(
-        "SELECT data FROM triggers WHERE state IN ('armed','missed') UNION ALL SELECT * FROM (SELECT data FROM triggers WHERE state NOT IN ('armed','missed') ORDER BY at DESC LIMIT 60)",
+        "SELECT data FROM triggers WHERE state IN ('armed','missed','paused') UNION ALL SELECT * FROM (SELECT data FROM triggers WHERE state NOT IN ('armed','missed','paused') ORDER BY at DESC LIMIT 60)",
       )
       .all() as any[]
   )
     .map((r) => JSON.parse(r.data))
     .sort((a, b) => b.at - a.at);
-const saveTrig = (t: Trigger) => {
+export const saveTrig = (t: Trigger) => {
   db.query("INSERT INTO triggers VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,data=excluded.data").run(
     t.id,
     t.at,
@@ -384,35 +393,56 @@ function due(w: TriggerWhen): number | null {
   }
   return null;
 }
+let planned = 0;
 export function addTrigger(when: TriggerWhen, act: TriggerDo, label: string, by?: string, goOn?: true): Trigger {
   const d = due(when);
   if (when.type === "quota" && !d) throw new Error("The reset time of this window is not known right now. Refresh capacity and try again.");
   if (when.type === "time" && !Number.isFinite(when.at)) throw new Error("Choose a date and time");
   if (when.type === "time" && when.at < now() - 60_000) throw new Error("That time has passed");
   if (armed().length >= 200) throw new Error("Too many messages are waiting already");
-  const t: Trigger = { id: rid(), when, do: act, state: "armed", at: now(), label, dueAt: d, by, goOn };
+  // Never two at the same moment: what was planned first is sent first.
+  const t: Trigger = { id: rid(), when, do: act, state: "armed", at: (planned = Math.max(now(), planned + 1)), label, dueAt: d, by, goOn };
   saveTrig(t);
   return t;
 }
 export function cancelTrigger(id: string) {
   const t = triggers().find((x) => x.id === id);
   if (t) {
-    if (t.state === "armed" || t.state === "missed") {
+    if (!t.repeat && (t.state === "armed" || t.state === "missed")) {
       t.state = "cancelled";
       saveTrig(t);
-    } else {
-      db.query("DELETE FROM triggers WHERE id=?").run(id);
-      hub.emit({ t: "triggers", list: triggers() });
-    }
+    } else dropTrigger(id);
   }
+}
+export function dropTrigger(id: string) {
+  db.query("DELETE FROM triggers WHERE id=?").run(id);
+  hub.emit({ t: "triggers", list: triggers() });
+}
+/** Tells the owner about a schedule, on the Mac or on the phone, also when no window is open. A click leads to the Relay page. */
+export function tell(t: Trigger, line: string, text: string) {
+  if (!prefs.notify.needs) return;
+  hub.tell({ title: t.label, sub: "A schedule", line, body: prefs.privacy ? "" : clip(text, 180), uid: `relay:${t.id}` });
 }
 // ---------------------------------------------------------------- going on after a reset
 /** As in Claude Code's own window, which its machine interface leaves to the program around it: not when the reset is further away than a
  * day, not more than three times in a row, and never against the owner, who can send something, cancel it, or switch it off. */
 const FAR = 24 * 3600_000,
   TIMES = 3,
-  GRACE = Number(process.env.BATON_GRACE) || 60_000, // shorter in tests
-  went = new Map<string, number>();
+  GRACE = Number(process.env.BATON_GRACE) || 60_000; // shorter in tests
+/** How often a session has gone on by itself in a row. Kept, because a restart of Baton is no word of the owner. */
+const went = {
+  all: () => kv.get<Record<string, number>>("went") || {},
+  get: (uid: string) => went.all()[uid] || 0,
+  set: (uid: string, n: number) => kv.set("went", { ...went.all(), [uid]: n }),
+  delete(uid: string) {
+    const { [uid]: had, ...rest } = went.all();
+    if (had !== undefined) kv.set("went", rest);
+  },
+};
+/** Has somebody written in this conversation since then, for example in a terminal that is closed again? Then it has gone on already. */
+const movedOn = async (uid: string, since: number) =>
+  (await hub.transcript(uid, true)).items.some((i) => i.k === "user" && i.ts > since + 1500);
+const looking = new Set<string>();
 let firing = "";
 /** Also what was missed while the Mac slept: once the owner has gone on, that offer is over as well. */
 const going = (uid: string) =>
@@ -423,7 +453,7 @@ const later = (acc: string | undefined, uid: string) => {
     u = q ? usableAt(q, hub.modelOf(uid)) : null;
   return u && u > now() ? u : null;
 };
-function goOn(uid: string, until?: number | null): number | null {
+function goOn(uid: string, until?: number | null): { at: number; how: string } | null {
   const s = hub.view(uid),
     a = s && account(s.account);
   if (!prefs.goOn || !a || isMetered(a, hub.modelOf(uid))) return null;
@@ -436,22 +466,47 @@ function goOn(uid: string, until?: number | null): number | null {
     return null;
   }
   for (const t of going(uid)) cancelTrigger(t.id);
-  const t = addTrigger(
-    { type: "time", at: at + GRACE },
-    { type: "send", uid, text: "The usage limit has reset. Continue where you stopped." },
-    "Goes on after the reset",
-    undefined,
-    true,
-  );
-  return t.dueAt!;
+  const t = addTrigger({ type: "time", at: at + GRACE }, { type: "send", uid, text: AGAIN }, "Goes on after the reset", undefined, true);
+  return { at: t.dueAt!, how: manner(uid, t.dueAt!) };
+}
+/** What was planned for a session that has gone on in a new one is meant for that one. */
+export function retarget(old: string, nu: string) {
+  for (const t of triggers()) {
+    if (t.state !== "armed" && t.state !== "missed" && t.state !== "paused") continue;
+    const mine = t.do.type === "send" && t.do.uid === old,
+      after = t.when.type === "session" && t.when.uid === old;
+    if (!mine && !after) continue;
+    // The old one has just been continued: what would continue it is done.
+    if (mine && t.goOn) {
+      cancelTrigger(t.id);
+      continue;
+    }
+    if (mine) t.do = { ...(t.do as Extract<TriggerDo, { type: "send" }>), uid: nu };
+    if (after) t.when = { ...(t.when as Extract<TriggerWhen, { type: "session" }>), uid: nu };
+    saveTrig(t);
+  }
+}
+/** In which way a planned message is to go into a long conversation. */
+export function setWay(id: string, way?: "here" | "new") {
+  const t = triggers().find((x) => x.id === id && ["armed", "missed", "paused"].includes(x.state));
+  if (t?.do.type !== "send") throw new Error("This message is no longer waiting");
+  t.way = way === "here" || way === "new" ? way : undefined;
+  saveTrig(t);
 }
 /** "Not when the reset is further away than a day" holds as well for what was planned and has to wait longer after all. */
 function far(t: Trigger) {
   cancelTrigger(t.id);
   if (t.do.type === "send") hub.note(t.do.uid, "info", "The limit ends more than a day from now, so this does not go on by itself.");
 }
+/** Sends something that was planned or that another agent says. It does not count as the owner going on. */
+export async function sendPlanned(uid: string, text: string, confirm?: string[], relayed = false, mode: "queue" | "steer" = "queue") {
+  firing = uid;
+  const sent = hub.send(uid, text, undefined, mode, confirm, relayed, true); // asks `stay` before it waits for anything
+  firing = "";
+  await sent;
+}
 /** The owner has gone on already, here or with another agent, or has stopped it. Scheduled messages do not count as that. */
-function stay(uid: string) {
+export function stay(uid: string) {
   if (firing === uid) return;
   went.delete(uid);
   for (const t of going(uid)) cancelTrigger(t.id);
@@ -471,6 +526,16 @@ export async function fire(id: string, auto = false, confirm?: string[]) {
       t.when = { type: "time", at: t.dueAt };
       return saveTrig(t);
     }
+    if (looking.has(id)) return;
+    looking.add(id);
+    try {
+      if (await movedOn(t.do.uid, t.at)) return cancelTrigger(id);
+    } catch {
+      // Its history cannot be read just now. That is no reason to stay silent.
+    } finally {
+      looking.delete(id);
+    }
+    if (triggers().find((x) => x.id === id)?.state !== "armed") return; // the owner was faster
   }
   try {
     const hold = auto && acc ? reserved(acc) : [];
@@ -485,13 +550,16 @@ export async function fire(id: string, auto = false, confirm?: string[]) {
     t.firedAt = now();
     saveTrig(t);
     if (t.do.type === "send") {
-      if (t.goOn) went.set(t.do.uid, (went.get(t.do.uid) || 0) + (auto ? 1 : 0));
-      firing = t.do.uid;
-      const sent = hub.send(t.do.uid, t.do.text, undefined, "queue", confirm); // asks `stay` before it waits for anything
-      firing = "";
-      await sent;
-    } else if (t.do.type === "start") await hub.start({ ...t.do.spec, confirm: [...(t.do.spec.confirm || []), ...(confirm || [])] });
-    else await crosscheck(t.do.uid, { ...t.do.spec, confirm: [...(t.do.spec.confirm || []), ...(confirm || [])] });
+      const times = (went.get(t.do.uid) || 0) + (auto ? 1 : 0);
+      if (t.goOn) went.set(t.do.uid, times);
+      const at = await pass(t.do.uid, t.do.text, { confirm, way: t.way });
+      // Also in a new session it goes on by itself three times in a row and no more.
+      if (at !== t.do.uid && t.goOn) went.set(at, times);
+    } else if (t.do.type === "start") {
+      const uid = await hub.start({ ...t.do.spec, confirm: [...(t.do.spec.confirm || []), ...(confirm || [])] });
+      t.last = { at: now(), uid, state: "running" };
+      saveTrig(t);
+    } else await crosscheck(t.do.uid, { ...t.do.spec, confirm: [...(t.do.spec.confirm || []), ...(confirm || [])] });
   } catch (e: any) {
     if (!auto && e instanceof hub.Refused && e.verdict.confirm) {
       // Someone is there to answer: ask, and leave it scheduled until they have.
@@ -507,18 +575,51 @@ export async function fire(id: string, auto = false, confirm?: string[]) {
     );
     saveTrig(t);
     hub.emit({ t: "toast", level: "error", text: `Scheduled step failed: ${t.error}` });
+    if (auto && t.do.type === "start") tell(t, "could not start", t.error);
   }
 }
-/** What a removed phone had planned does not happen. */
+/** What a phone had planned does not happen once it is removed or may only look. */
 export function forget(device: string) {
-  const l = armed().filter((t) => t.by === device);
+  const l = triggers().filter((t) => t.by === device && (t.state === "armed" || t.state === "paused"));
   for (const t of l) cancelTrigger(t.id);
   if (l.length)
     hub.emit({
       t: "toast",
       level: "warn",
-      text: `${l.length} scheduled ${l.length === 1 ? "message" : "messages"} of the removed phone cancelled`,
+      text: `${l.length} scheduled ${l.length === 1 ? "message" : "messages"} of this phone cancelled`,
     });
+}
+let sleepHold = () => false;
+export const setRelaySleepHold = (f: () => boolean) => {
+  sleepHold = f;
+};
+/** Fires one-shot reminders/triggers whose time passed during sleep once the Mac wakes and network returns. */
+export function catchUpAfterSleep(since: number): number {
+  const n = now(),
+    dueList = triggers()
+      .filter(
+        (t) =>
+          !t.repeat &&
+          t.when.type !== "session" &&
+          (t.state === "armed" || (t.state === "missed" && !!t.dueAt && t.dueAt >= since - 60_000)),
+      )
+      .reverse();
+  let count = 0;
+  for (const t of dueList) {
+    if (!t.dueAt) {
+      t.dueAt = due(t.when);
+      if (t.dueAt) saveTrig(t);
+    }
+    if (t.dueAt && t.dueAt <= n) {
+      if (t.state === "missed") {
+        t.state = "armed";
+        saveTrig(t);
+      }
+      count++;
+      fire(t.id, true);
+    }
+  }
+  return count;
 }
 export function beginRelay() {
   hub.setPlan({ goOn, drop: stay });
@@ -528,7 +629,7 @@ export function beginRelay() {
   });
   // Baton was closed or the Mac slept through it: ask, do not surprise.
   const late = (t: Trigger) => {
-    if (!t.dueAt || t.dueAt > now() - (t.goOn ? 30 : 15) * 60_000) return false;
+    if (t.repeat || !t.dueAt || t.dueAt > now() - (t.goOn ? 30 : 15) * 60_000) return false;
     t.state = "missed";
     saveTrig(t);
     hub.emit({ t: "toast", level: "warn", text: `Missed while the Mac was asleep or Baton was closed: ${clip(t.label, 80)}` });
@@ -537,9 +638,10 @@ export function beginRelay() {
   armed().forEach(late);
   setInterval(
     () => {
+      if (sleepHold()) return;
       // In the order in which they were planned: what goes on after a reset comes before what was meant to follow it.
       for (const t of armed().reverse())
-        if (t.when.type !== "session") {
+        if (t.when.type !== "session" && !t.repeat) {
           if (!t.dueAt) {
             t.dueAt = due(t.when);
             if (t.dueAt) saveTrig(t);

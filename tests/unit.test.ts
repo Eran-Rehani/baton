@@ -419,3 +419,11 @@ describe("Baton's own tools in a transcript", () => {
     });
   });
 });
+test("a terminal on another machine uses the shared connection, but never opens it", async () => {
+  const { interactive, options } = await import("../core/machines/ssh.ts"),
+    p = { id: "far", name: "Far", kind: "linux", ssh: ["far"] } as any,
+    first = (a: string[]) => a.find((x) => x.startsWith("ControlMaster=")); // ssh takes the first of two values
+  expect(first(interactive(p, ""))).toBe("ControlMaster=no");
+  expect(interactive(p, "").some((x) => x.startsWith("ControlPath="))).toBe(true);
+  expect(first(options(p))).toBe("ControlMaster=auto"); // questions and agents do
+});

@@ -1,11 +1,37 @@
 import type { DiffFile } from "./types.ts";
 import { countDiff, makeDiff } from "./tools.ts";
-import { run } from "./util.ts";
+import { there } from "./machines/agents.ts";
+import { placeOf } from "./machines/index.ts";
+import { isClosed } from "./machines/probe.ts";
+import { b64 } from "./machines/ssh.ts";
+import { WARY, run } from "./util.ts";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 const MAX = 3_000_000;
-const git = (cwd: string, a: string[], timeout = 12000) =>
-  run(["git", "--no-optional-locks", "-c", "core.quotePath=false", "-C", cwd, ...a], { timeout, max: MAX });
+type Git = (cwd: string, a: string[], timeout?: number) => Promise<{ out: string; code: number | null; cut?: boolean }>;
+const git: Git = (cwd, a, timeout = 12000) =>
+  run(["git", "--no-optional-locks", "-c", "core.quotePath=false", ...WARY, "-C", cwd, ...a], { timeout, max: MAX });
+/** The same questions, asked on another machine. */
+const gitAt =
+  (place: string): Git =>
+  async (cwd, a, timeout = 20_000) => {
+    const q = (s: string) => `"$(echo ${b64(s)} | base64 -d)"`,
+      r = await there(
+        placeOf(place),
+        `git --no-optional-locks -c core.quotePath=false ${WARY.join(" ")} -C ${[cwd, ...a].map(q).join(" ")}\n`,
+        {
+          timeout,
+          max: MAX,
+        },
+      );
+    return { out: r.out, code: r.ok ? 0 : 1 };
+  };
+/** What has changed on another machine, without the names and contents of results that stay closed. */
+export async function changesThere(place: string, cwd: string): Promise<Changes> {
+  const p = placeOf(place),
+    c = await changes(cwd, undefined, gitAt(place), true);
+  return { ...c, files: c.files.filter((f) => !isClosed(p, f.path)) };
+}
 export interface Changes {
   repo: string | null;
   branch?: string;
@@ -14,15 +40,39 @@ export interface Changes {
   files: (DiffFile & { status: string })[];
   more?: number;
   /** The diff was too large to read completely; some files are listed without it. */ cut?: boolean;
+  /** How many of the files are not committed. */ dirty?: number;
+  /** In a separate copy: everything since it started, committed or not. */ copy?: {
+    project: string;
+    onto: string | null;
+    commits: number;
+  };
 }
-/** Uncommitted work of the repository around a session. Read-only. */
-export async function changes(cwd: string): Promise<Changes> {
-  if (!existsSync(cwd)) return { repo: null, files: [] };
-  const top = (await git(cwd, ["rev-parse", "--show-toplevel"])).out.trim();
+/** Every worktree of the repository around a folder, with what is not committed there. Read-only. */
+export async function trees(cwd: string): Promise<{ path: string; branch: string; open: number; last: string }[]> {
+  const l = (await git(cwd, ["worktree", "list", "--porcelain"])).out
+    .split("\n\n")
+    .map((b) => ({ path: /^worktree (.+)$/m.exec(b)?.[1] || "", branch: /^branch refs\/heads\/(.+)$/m.exec(b)?.[1] || "" }))
+    .filter((x) => x.path && existsSync(x.path))
+    .slice(0, 30);
+  return Promise.all(
+    l.map(async (x) => {
+      const [st, lg] = await Promise.all([
+        git(x.path, ["status", "--porcelain", "--untracked-files=normal"]),
+        git(x.path, ["log", "-1", "--format=%s"]),
+      ]);
+      return { ...x, open: st.out.split("\n").filter(Boolean).length, last: lg.out.trim() };
+    }),
+  );
+}
+/** Uncommitted work of the repository around a session; from a commit on, if one is given, what has been committed since as well. Read-only. */
+export async function changes(cwd: string, base?: string, git_: Git = git, away = false): Promise<Changes> {
+  if (!away && !existsSync(cwd)) return { repo: null, files: [] };
+  const top = (await git_(cwd, ["rev-parse", "--show-toplevel"])).out.trim();
   if (!top) return { repo: null, files: [] };
-  const [st, df] = await Promise.all([
-    git(top, ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]),
-    git(top, ["diff", "HEAD", "--no-color", "--no-ext-diff", "-U3"], 20000),
+  const [st, df, nm] = await Promise.all([
+    git_(top, ["status", "--porcelain=v2", "--branch", `--untracked-files=${base ? "all" : "normal"}`]),
+    git_(top, ["diff", base || "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"], 20000),
+    base ? git_(top, ["diff", base, "--name-status", "--no-ext-diff"]) : null,
   ]);
   let branch = "",
     ahead = 0,
@@ -43,6 +93,14 @@ export async function changes(cwd: string): Promise<Changes> {
       status.set(p.slice(9).join(" ").split("\t")[0], "R");
     } else if (l[0] === "?") fresh.push(l.slice(2));
   }
+  const dirty = status.size + fresh.length;
+  if (nm) {
+    status.clear();
+    for (const l of nm.out.split("\n")) {
+      const p = l.split("\t"); // a renamed file has both names, the new one last
+      if (p.length > 1) status.set(p.at(-1)!, p[0][0]);
+    }
+  }
   const files: Changes["files"] = [];
   for (const b of df.out.split(/^(?=diff --git )/m)) {
     if (!b.startsWith("diff --git")) continue;
@@ -54,7 +112,9 @@ export async function changes(cwd: string): Promise<Changes> {
   for (const f of fresh.slice(0, 60)) {
     const p = join(top, f);
     let d: DiffFile = { path: f, diff: "", add: 0, del: 0 };
+    // New files of another machine are named, not fetched.
     try {
+      if (away) throw 0;
       const s = lstatSync(p); // a link may lead out of the repository; its target is not shown
       if (s.isFile() && s.size < 200_000) {
         const x = readFileSync(p);
@@ -69,11 +129,33 @@ export async function changes(cwd: string): Promise<Changes> {
     ahead,
     behind,
     cut: df.cut || undefined,
+    dirty,
     files: files.slice(0, 200),
     more: Math.max(0, files.length + Math.max(0, fresh.length - 60) - 200),
   };
 }
 const cache = new Map<string, { at: number; list: string[] }>();
+/** The same for a folder on another machine. */
+export async function findFilesThere(place: string, cwd: string, q: string): Promise<string[]> {
+  const key = `${place}:${cwd}`;
+  if (Date.now() - (cache.get(key)?.at || 0) > 60_000) {
+    const d = `"$(echo ${b64(cwd)} | base64 -d)"`,
+      r = await there(
+        placeOf(place),
+        `cd ${d} || exit 1\ngit ls-files --cached --others --exclude-standard 2>/dev/null || find . -maxdepth 4 -type f -not -path '*/.*' | head -20000\n`,
+      );
+    cache.set(key, {
+      at: Date.now(),
+      list: r.out
+        .split("\n")
+        .filter(Boolean)
+        .map((x) => x.replace(/^\.\//, ""))
+        .filter((x) => !isClosed(placeOf(place), x))
+        .slice(0, 40000),
+    });
+  }
+  return findFiles(key, q);
+}
 /** Files for @-mentions. */
 export async function findFiles(cwd: string, q: string): Promise<string[]> {
   let c = cache.get(cwd);

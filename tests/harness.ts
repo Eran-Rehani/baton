@@ -88,6 +88,15 @@ export async function up() {
   for (let i = 0; i < 80 && (await call("boot")).indexing; i++) await Bun.sleep(100);
   for (const s of (await call("boot")).sessions) S.set(s.uid, s);
 }
+/** Baton ends and starts again, as after an update. */
+export async function restart() {
+  ws.close();
+  core.kill();
+  await core.exited;
+  rmSync(join(data, "core.json"), { force: true });
+  S.clear();
+  await up();
+}
 export const down = async () => {
   ws?.close();
   core?.kill();

@@ -4,9 +4,16 @@ import { dirname, join } from "node:path";
 
 export const HOME = homedir();
 export const DATA = process.env.BATON_DATA || join(HOME, "Library/Application Support/Baton");
+/** Where conversations about ideas have their folders, the empty folder of single questions, and ephemeral private sessions. */
+export const IDEAS = join(DATA, "ideas"),
+  QUIET = join(DATA, "quiet"),
+  PRIVATE = join(DATA, "private");
 export const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME, p.slice(2)) : p);
 export const tilde = (p: string) => (p === HOME ? "~" : p.startsWith(HOME + "/") ? "~" + p.slice(HOME.length) : p);
 export const now = () => Date.now();
+/** For every Git call in a folder that an agent may have written: files that only look like a repository are not taken for one, and no program
+ * is run that a repository names as its monitor. */
+export const WARY = ["-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false"];
 export const rid = (n = 10) =>
   Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b & 31]).join("");
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

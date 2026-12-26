@@ -70,14 +70,36 @@ test("money: a session on a paid model is continued on the Mac only", async () =
   const m = await start("opencode", "paid by the owner", { model: "paid/big", confirm: ["metered:paid/big"] });
   await sleep(m);
   expect(await said(p.ask("send", { uid: m, text: "go on" }))).toContain("bills per token");
-  expect(await said(p.ask("branch", { uid: m, prompt: "go on" }))).toContain(mac);
+  expect(await said(p.ask("branch", { uid: m, prompt: "go on" }))).toContain("bills per token");
   expect(await said(p.ask("start", { account: "opencode", cwd: th, prompt: "x", model: "paid/big" }))).toContain("bills per token");
+  // That the owner has allowed such models holds on the Mac. A phone that names none would get the one that is set there.
+  await call("prefs", { allowMetered: true, defaults: { opencode: { model: "paid/big" } } });
+  try {
+    for (const [m, x] of [
+      ["start", { cwd: th, prompt: "x" }],
+      ["handoff", { uid: await start("claude-1", "hello"), mode: "brief", text: "x" }],
+      ["crosscheck", { uid: await start("claude-2", "hello") }],
+    ] as const)
+      expect(await said(p.ask(m, { account: "opencode", ...x }))).toContain("bills per token");
+    expect(await said(p.ask("branch", { uid: m, prompt: "go on" }))).toContain("bills per token");
+  } finally {
+    await call("prefs", { allowMetered: false, defaults: {} });
+  }
+});
+test("a yes is remembered for the folder that was asked about, whatever else comes along with it", async () => {
+  const other = join(home, "never-asked"),
+    before = (await call("boot")).prefs.policyOk;
+  await start("claude-1", "hello", { confirm: [`trust:${other}`, `folder:claude-work|${other}`] });
+  expect((await call("boot")).prefs.policyOk).toEqual(before);
 });
 test("trust: a folder nobody has vouched for is asked about on every way into it", async () => {
+  const first = (await call("open", { uid: automated })).items.find((i: any) => i.k === "user").id;
   for (const [m, a] of [
     ["start", { account: "claude-1", cwd: auto, prompt: "x" }],
     ["branch", { uid: automated, prompt: "x" }],
     ["send", { uid: automated, text: "x" }],
+    ["carryOn", { uid: automated, text: "x" }],
+    ["backTo", { uid: automated, item: first }],
   ] as const)
     expect(await said(p.ask(m, { ...a, confirm: [`trust:${auto}`] }))).toContain(mac);
   // on the Mac the question can be answered, once
@@ -188,6 +210,13 @@ test("the phone rings only for what is still open, and names no job without perm
   const sub = { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: "BK", auth: "a" } };
   await post("/push", { sub }, { cookie });
   await p.ask("presence", { uid: null, focused: false });
+  await post("/push", { details: false }, { cookie });
+  // By default the phone rings at once, also when somebody is at the Mac.
+  const w = await start("claude-2", "question zero");
+  await until(() => rang().some((x: any) => x.uid === w));
+  await until(() => S.get(w)?.pending.length);
+  await call("answer", { uid: w, id: S.get(w).pending[0].id, answer: { choice: "deny" } });
+  await call("prefs", { ring: "away" });
   // answered at the Mac within the minute: no ring
   const u = await start("claude-2", "question one");
   await until(() => S.get(u)?.pending.length);
@@ -200,6 +229,7 @@ test("the phone rings only for what is still open, and names no job without perm
   await call("answer", { uid: v, id: S.get(v).pending[0].id, answer: { choice: "deny" } });
   // a job ends while nobody is at the desk … (the scripted owner is always there, so the notice is made by hand)
   expect(rang().every((x: any) => x.body === "")).toBe(true);
+  await call("prefs", { ring: "always" });
 }, 15000);
 test("the page itself: no debug pages, no folders, one address per file", async () => {
   for (const path of ["/fonts", "/fonts/", "//app.js", "/./app.js", "/fonts/../app.js/"]) {

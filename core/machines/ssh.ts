@@ -1,7 +1,7 @@
 // The only way to another machine. Uses the owner's SSH setup as it is, never asks for a password, never accepts an unknown host key, and
 // for a machine that needs a one-time password uses nothing but the connection the owner has opened.
 import { lstatSync, mkdirSync } from "node:fs";
-import { run } from "../util.ts";
+import { agentEnv, run, sleep } from "../util.ts";
 import type { Place } from "./types.ts";
 
 const SSH = () => process.env.BATON_SSH || "/usr/bin/ssh";
@@ -90,6 +90,11 @@ export async function ask(p: Place, script: string, o: { timeout?: number; max?:
   }
   return last;
 }
+/** Finds the address that answers, when several lead to the machine and none has been tried yet. */
+export async function reach(p: Place, again = false) {
+  if (again) good.delete(p.id);
+  if ((p.ssh?.length || 0) > 1 && !good.has(p.id)) await ask(p, "exit 0", { timeout: 9000 });
+}
 /** Values travel as Base64 and are never part of a command. */
 export const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 export const scp = (p: Place, from: string, to: string): string[] => [
@@ -99,4 +104,75 @@ export const scp = (p: Place, from: string, to: string): string[] => [
   `${alias(p)}:${from}`,
   to,
 ];
-export const interactive = (p: Place, command: string): string[] => [SSH(), ...options(p), "-t", alias(p), ...(command ? [command] : [])];
+/**
+ * For a terminal. It uses the shared connection when there is one, but never opens it: behind a gateway, the second ssh that leads through it
+ * belongs to the terminal, so closing that would cut off an agent that works on the same machine. (ssh takes the first of two values.)
+ */
+export const interactive = (p: Place, command: string): string[] => [
+  SSH(),
+  "-o",
+  "ControlMaster=no",
+  ...options(p),
+  "-t",
+  alias(p),
+  ...(command ? [command] : []),
+];
+/** Brings one port of the machine here, in the background. */
+export const behind = (p: Place, way: string): string[] => [SSH(), ...options(p), "-f", "-N", "-L", way, alias(p)];
+
+/** Ports of a machine that only the machine itself can use, brought here: its port → the one on this side. */
+export interface Tunnel {
+  ports: Map<number, number>;
+  /** Settles when the connection is over, whoever ended it. */ ended: Promise<void>;
+  close(): void;
+}
+const freePort = () => {
+  const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }),
+    p = l.port;
+  l.stop(true);
+  return p;
+};
+const opt = (x: string) => ["-o", x];
+/**
+ * A shell around ssh, so that the connection never outlives Baton, not even when Baton is killed: it ends ssh as soon as nobody holds the
+ * other end of its input any more. When ssh ends by itself, so does the shell.
+ */
+const TIED =
+  'exec 3<&0; "$@" </dev/null 3<&- & p=$!; { read x; kill $p; } <&3 >/dev/null 2>&1 & w=$!; exec 3<&-; wait $p; r=$?; kill $w 2>/dev/null; exit $r';
+/**
+ * Opens a connection of its own for some ports. Never through a machine with one-time passwords. ssh says itself when the ports stand: its
+ * local command runs after they are bound, so no other program can sit behind them.
+ */
+export async function forward(p: Place, wanted: number[]): Promise<Tunnel> {
+  if (!p.ssh || p.socket || p.kind === "slurm") throw new Error(`${p.name} cannot be used for this`);
+  const first = alias(p);
+  let why = "Not reachable";
+  for (const a of [first, ...p.ssh.filter((x) => x !== first)])
+    for (let n = 0; n < 3; n++) {
+      const ports = new Map(wanted.map((x) => [x, freePort()])),
+        args = [
+          ...opt("ConnectTimeout=10"), // a private network that has slept needs a moment for the first connection
+          ...STRICT,
+          ...["ServerAliveInterval=15", "ServerAliveCountMax=3", "ExitOnForwardFailure=yes"].flatMap(opt),
+          ...["ControlMaster=no", "ControlPath=none", "PermitLocalCommand=yes", "LocalCommand=echo up"].flatMap(opt),
+          "-N",
+          ...[...ports].flatMap(([there, here]) => ["-L", `127.0.0.1:${here}:127.0.0.1:${there}`]),
+          a,
+        ],
+        t = Bun.spawn(["/bin/sh", "-c", TIED, "sh", SSH(), ...args], { env: agentEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" }),
+        said = new Response(t.stderr).text().catch(() => ""),
+        close = () => void t.stdin.end(),
+        // Its output says no more than "up", and can end long before the connection does.
+        first_ = t.stdout.getReader().read(),
+        up = await Promise.race([first_.then((x) => !x.done), sleep(15_000).then(() => null)]);
+      if (up) {
+        good.set(p.id, a);
+        return { ports, ended: t.exited.then(close), close };
+      }
+      close();
+      const err = up === null ? "" : await said;
+      why = reason(err, up === null);
+      if (!/address already in use|cannot listen/i.test(err)) break; // somebody was faster with the port: another one
+    }
+  throw new Error(why);
+}

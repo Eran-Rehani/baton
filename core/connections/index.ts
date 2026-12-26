@@ -61,6 +61,8 @@ export interface Caller {
 }
 /** A refusal, in words for the agent. */
 export class No extends Error {}
+/** The owner has pressed Stop, or the agent has ended, while the card was open. That is no answer to the card. */
+class Halted extends No {}
 
 // ---------------------------------------------------------------- what is connected
 const conns = new Map<string, Connection>();
@@ -426,7 +428,9 @@ export async function use(
       const me: Asked = { fits, stop: new AbortController(), part: name };
       cards.add(me);
       try {
-        return await hub.askOwner(who.uid, x, AbortSignal.any([signal, me.stop.signal]));
+        const a = await hub.askOwner(who.uid, x, AbortSignal.any([signal, me.stop.signal]));
+        if (a.choice === "cancel") throw new Halted("The user has stopped this.");
+        return a;
       } finally {
         cards.delete(me);
       }
@@ -481,7 +485,7 @@ export async function use(
     signal.throwIfAborted();
     if (!fits()) throw changed(name);
   } catch (e) {
-    done(e instanceof No ? "declined" : signal.aborted ? "stopped" : "error");
+    done(e instanceof Halted ? "stopped" : e instanceof No ? "declined" : signal.aborted ? "stopped" : "error");
     if (e instanceof Http) throw new No(`${name}: ${e.message}`);
     throw e;
   }
@@ -527,7 +531,7 @@ export async function use(
     if (r.isError) throw new No(`${name}: ${out.map((x) => x.text || "").join("\n") || "the service reported an error"}`);
     return look ? [from, ...out] : out.length ? out : [{ type: "text", text: "Done." }];
   } catch (e) {
-    if (e === refused) done("declined");
+    if (e === refused) done((refused as No | null) instanceof Halted ? "stopped" : "declined");
     if (e instanceof No) throw e;
     if (refused) {
       done("declined");

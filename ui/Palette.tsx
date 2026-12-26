@@ -1,20 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Badge, Btn, State } from "./bits.tsx";
 import { ago, project } from "./format.ts";
+import { inGuide, loadGuide } from "./Help.tsx";
 import { Icon } from "./icons.tsx";
+import { findIdeas, wantIdeas } from "./Ideas.tsx";
+import { find } from "../core/prompt.ts";
+import { archived, showAway } from "./list.ts";
+import { begins } from "./Prompts.tsx";
+import { select } from "./Select.tsx";
 import {
   acc,
   accounts,
   act,
+  beside,
+  choosing,
   commands,
   connections,
   go,
+  ideas,
   isPhone,
   machines,
+  mayAct,
   modal,
+  paints,
   needs,
   palette,
   prefs,
+  prompts,
   rpc,
   sessions,
   view,
@@ -36,8 +48,14 @@ export function Palette() {
     box = useRef<HTMLDivElement>(null),
     seq = useRef(0),
     off = () => (palette.value = false),
+    pick = choosing.value,
     v = view.value,
     cur = v.v === "session" ? sessions.value.get(v.uid) : undefined;
+  useEffect(() => {
+    loadGuide();
+    wantIdeas();
+    return () => void (choosing.value = false);
+  }, []);
   useEffect(() => {
     const n = ++seq.current;
     if (q.trim().length < 3) return setFull([]);
@@ -46,16 +64,33 @@ export function Palette() {
   }, [q]);
   const cmds: Hit[] = [
     ["New session", "plus", "⌘N", () => commands.new()],
+    ["New private session", "lock", "⇧⌘N", () => commands.newPrivate()],
+    ["New extra-private session (Local)", "lock", "", () => (modal.value = { m: "new", priv: true, extra: true })],
+    ["Suggest what to do next", "spark", "⇧⌘S", () => commands.suggest()],
+    ["Session History", "plan", "", () => commands.history()],
+    ...(mayAct.value ? [["Update History", "refresh", "", () => act(rpc("historyUpdate"))]] : []),
+    ...(paints.value ? ([["Make a picture", "picture", "⌘P", () => commands.picture()]] as any[]) : []),
+    ...(!isPhone
+      ? ([
+          ["Prepare for sleep (I'm leaving)", "moon", "⇧⌘L", () => commands.sleep()],
+          ["I'm back — resume sessions", "play", "", () => act(rpc("sleepResumeNow"))],
+        ] as any[])
+      : []),
     ["Compare agents", "compare", "", () => (modal.value = { m: "new", multi: true })],
     ...(needs.value.length ? [["Go to what needs me", "shield", "⇧⌘A", () => commands.attention()]] : []),
-    ...(cur
+    ...(cur && !cur.private
       ? [
           ["Cross-check", "shield", "", () => (modal.value = { m: "check", uid: cur.uid })],
           ["Hand off", "handoff", "", () => (modal.value = { m: "handoff", uid: cur.uid })],
-          ["Open in Terminal", "term", "", () => act(rpc("terminal", { uid: cur.uid }))],
+          ...(accounts.value.find((a) => a.id === cur.account)?.terminal
+            ? [["Open in Terminal", "term", "", () => act(rpc("terminal", { uid: cur.uid }))]]
+            : []),
           ["Terminal here", "term", "⌃`", () => commands.terminal()],
           ["Details", "side", "⌘I", () => commands.inspector()],
         ]
+      : []),
+    ...(cur?.private
+      ? [["End & wipe private session", "trash", "", () => act(rpc("privateEnd", { uid: cur.uid }), "Private session wiped")]]
       : []),
     ["Now", "now", "⌘1", () => commands.now()],
     ["Relay", "relay", "⌘2", () => commands.relay()],
@@ -64,8 +99,14 @@ export function Palette() {
     ["Machines", "systems", "⌘5", () => commands.systems()],
     ...machines.value.map((m) => [m.name, "systems", "", () => commands.machine(m.id)]),
     ...(isPhone ? [] : [["Connections", "connections", "⌘6", () => commands.connections()]]),
+    ["Ideas", "ideas", "⌘7", () => commands.ideas()],
     ...connections.value.map((c) => [c.name, "connections", "", () => commands.connection(c.id)]),
+    // Both are about the list, which on a phone is a page of its own.
+    ...(mayAct.value ? [["Select sessions", "check", "", () => (isPhone && go({ v: "sessions" }), select())]] : []),
+    ...(archived.value.length ? [["Archive", "archive", "", () => (isPhone && go({ v: "sessions" }), showAway(true))]] : []),
     ["Settings", "settings", "⌘,", () => commands.settings()],
+    ["Guide", "info", "", () => commands.help()],
+    ...(cur ? [["Find in this conversation", "search", "⌘F", () => commands.find()]] : []),
     ["Refresh capacity", "refresh", "", () => act(rpc("refreshQuota"), "Capacity refreshed")],
     ["Switch theme", "eye", "", () => act(rpc("prefs", { theme: prefs.value?.theme === "dark" ? "light" : "dark" }))],
     ...accounts.value
@@ -79,13 +120,14 @@ export function Palette() {
         return w.every((x) => l.includes(x));
       },
       ss = [...sessions.value.values()]
+        .filter((s) => !s.idea && !s.private && (!pick || s.uid !== cur?.uid)) // conversations about ideas are found as ideas; private sessions never appear in search
         .filter((s) =>
           !w.length
             ? s.origin !== "automated" && !s.archived
             : ok(`${s.title} ${project(s.project)} ${acc(s.account)?.label} ${s.note || ""}`),
         )
         .sort((a, b) => b.updated - a.updated)
-        .slice(0, w.length ? 12 : 6);
+        .slice(0, w.length || pick ? 12 : 6);
     const seen = new Set<string>(),
       text: Hit[] = [];
     for (const f of full) {
@@ -102,10 +144,37 @@ export function Palette() {
       if (text.length >= 14) break;
     }
     const c = w.length ? cmds.filter((x) => ok(x.title)).slice(0, 6) : cmds.slice(0, 5);
+    if (pick) return [["Show beside", ss.map((s) => ({ k: s.uid, s, title: s.title, run: () => beside(s.uid) }))]] as [string, Hit[]][];
     return [
       ["Sessions", ss.map((s) => ({ k: s.uid, s, title: s.title, run: () => go({ v: "session", uid: s.uid }) }))],
       ["Commands", c],
+      [
+        "Ideas",
+        w.length
+          ? findIdeas(w)
+              .slice(0, 5)
+              .map((i) => ({ k: "i" + i.id, icon: "ideas", title: i.title, hint: i.category, run: () => go({ v: "idea", id: i.id }) }))
+          : [],
+      ],
+      [
+        "Saved prompts",
+        (mayAct.value ? find(prompts.value, q) : []).slice(0, w.length ? 6 : 4).map((p) => ({
+          k: "p" + p.id,
+          icon: "prompts",
+          title: p.name,
+          sub: [begins(p)],
+          run: () => (modal.value = { m: "new", prompt: p.text, fill: true }),
+        })),
+      ],
       ["Conversations", text],
+      [
+        "Guide",
+        w.length && q.trim().length > 2
+          ? inGuide(q)
+              .slice(0, 3)
+              .map((c) => ({ k: "g" + c.title, icon: "info", title: c.title, run: () => commands.help(c.title) }))
+          : [],
+      ],
       ...(q.trim()
         ? [
             [
@@ -117,22 +186,33 @@ export function Palette() {
                   title: `New session: “${q.trim()}”`,
                   run: () => (modal.value = { m: "new", prompt: q.trim() }),
                 },
+                ...(mayAct.value
+                  ? [
+                      {
+                        k: "keep",
+                        icon: "ideas",
+                        title: `Keep for later: “${q.trim()}”`,
+                        run: () => act(rpc("ideaPour", { text: q.trim() }), "Kept under Ideas"),
+                      },
+                    ]
+                  : []),
               ],
             ],
           ]
         : []),
     ] as [string, Hit[]][];
-  }, [q, full, sessions.value]);
+  }, [q, full, sessions.value, ideas.value, prompts.value]);
   const flat = hits.flatMap((h) => h[1]),
     at = Math.min(i, flat.length - 1);
   useEffect(() => setI(0), [q]);
   useEffect(() => {
     box.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   }, [at]);
-  const run = (h?: Hit) => {
+  /** With ⌥ a session opens next to the current one. */
+  const run = (h?: Hit, alt?: boolean) => {
     if (h) {
       off();
-      h.run();
+      alt && h.s ? beside(h.s.uid) : h.run();
     }
   };
   let n = -1;
@@ -145,7 +225,7 @@ export function Palette() {
             autoFocus
             value={q}
             dir="auto"
-            placeholder="Search"
+            placeholder={pick ? "Which session?" : "Search"}
             onInput={(e) => set((e.target as any).value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -159,7 +239,7 @@ export function Palette() {
                 setI(Math.max(0, at - 1));
               } else if (e.key === "Enter" && !e.isComposing) {
                 e.preventDefault();
-                run(flat[at]);
+                run(flat[at], e.altKey);
               }
             }}
           />
@@ -179,7 +259,7 @@ export function Palette() {
                       key={h.k}
                       class={m === at ? "on" : ""}
                       onMouseMove={() => m !== at && setI(m)}
-                      onClick={() => run(h)}
+                      onClick={(e) => run(h, e.altKey)}
                     >
                       {h.s ? <Badge a={h.s.account} /> : <Icon n={h.icon || "other"} s={15} />}
                       <span class="pal-t">

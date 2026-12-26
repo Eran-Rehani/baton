@@ -156,10 +156,10 @@ describe("what an agent may do", () => {
     expect(r.env.filter((k: string) => k.startsWith("BATON"))).toEqual([]);
     expect(file).toStartWith(join(data, "run/door-"));
     expect(existsSync(file)).toBe(false);
-    // The company's account gets nothing by itself.
+    // The company's account gets none of the owner's accounts by itself, also when it asks for one by name.
     const u = await session("claude-work");
-    expect(last(".claude-work").args).not.toContain("--mcp-config");
-    expect(await mcp(u, "connections")).toBe("no connections");
+    expect(await mcp(u, "connections")).toBe("The user has connected no accounts for you.");
+    expect(await mcp(u, "use_connection", { connection: "mail", tool: "search_mail", arguments: { query: "x" } })).toMatch(/^ERROR /);
     // A cross-check only reads the project.
     await call("start", { account: "claude-2", cwd: th, prompt: "hi", readOnly: true });
     await until(() => last(".claude-secondary").args.includes("--strict-mcp-config"));
@@ -307,8 +307,11 @@ describe("what an agent may do", () => {
             text: "mcp use_connection " + JSON.stringify({ connection: "mail", tool: "search_mail", arguments: { query } }),
           });
           await until(() => mail.calls.some((c) => c.args.query === query));
+          // The service has answered before the agent has shown it.
+          const shown = async () => JSON.stringify(await items(u)).includes("2 letters about " + query);
+          for (let i = 0; i < 200 && !(await shown()); i++) await Bun.sleep(25);
+          expect(await shown()).toBe(true);
           await idle(u);
-          expect(JSON.stringify(await items(u))).toContain("2 letters about " + query);
         };
       await idle(u);
       await look("one from " + a);
