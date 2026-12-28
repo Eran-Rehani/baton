@@ -200,6 +200,7 @@ async function moveOn(uid: string, task: string, o: { confirm?: string[]; images
         readOnly: c.readOnly,
         idea: c.idea,
         // From the start, because the tools that it is offered depend on it.
+        ideas: c.ideas,
         lead: c.lead,
         nick: c.nick,
         // The same account in the same folder, as the owner has allowed for the old session. Everything else is asked again.

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import type { ContinueSuggestion, FreshSuggestion, HistoryEntry, SuggestScope } from "../core/types.ts";
 import { Badge, Btn, Info, Seg, Toggle } from "./bits.tsx";
 import { Sheet } from "./Dialogs.tsx";
-import { ago, project, tilde } from "./format.ts";
+import { ago, plural, project, tilde } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import {
   act,
@@ -16,6 +16,7 @@ import {
   mayAct,
   modal,
   prefs,
+  revealPathOnMac,
   rpc,
   sessions,
   suggestState,
@@ -82,7 +83,7 @@ function ContinueCard({ item }: { item: ContinueSuggestion }) {
   const run = async () => {
     if (busy) return;
     if (item.action === "idea" && item.ideaId) {
-      modal.value = { m: "push", id: item.ideaId, suggestionId: item.id };
+      modal.value = { m: "push", ids: [item.ideaId], suggestionId: item.id };
       return;
     }
     if (item.action === "merge" && item.uids.length >= 2) {
@@ -268,15 +269,11 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
     <Sheet
       wide
       title="Suggestions & History"
-      sub={
-        tab === "suggest"
-          ? "3 sessions worth continuing + 3 new ideas, verified against your History and recent state"
-          : "Unified session log used by Suggestions and available to all Baton agents"
-      }
+      sub={tab === "suggest" ? "What to go on with, and what could be new" : "What was done in every session, and where it stopped"}
       foot={
         <>
           {!isPhone && hs.path && (
-            <Btn sm kind="quiet" icon="ext" onClick={() => act(rpc("reveal", { path: hs.path }))}>
+            <Btn sm kind="quiet" icon="ext" onClick={() => revealPathOnMac(hs.path!)}>
               Show HISTORY.md
             </Btn>
           )}
@@ -350,15 +347,12 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
           {sg.state === "idle" && !sg.continue.length && !sg.fresh.length && (
             <div class="sg-empty">
               <Icon n="spark" s={22} />
-              <b>Find what to run next</b>
-              <p>
-                Click <b>Suggest</b> to catch up recent sessions, read your unified History, verify top candidates, and get 3 sessions to
-                continue plus 3 new ideas grounded in your work.
-              </p>
+              <b>What comes next?</b>
+              <p>An agent reads what is open in your sessions. It proposes three to go on with, and three new ideas.</p>
               {hs.count === 0 && hs.stale > 0 && (
                 <p class="quiet">
-                  Your History file has no entries yet ({hs.stale} sessions ready). You can run <b>Update History</b> first for full
-                  all-time coverage, or click <b>Suggest</b> directly to catch up recent sessions.
+                  {plural(hs.stale, "session")} {hs.stale === 1 ? "is" : "are"} not in the history yet. <b>Suggest</b> reads the newest, and{" "}
+                  <b>Update History</b> all of them.
                 </p>
               )}
             </div>
@@ -501,8 +495,8 @@ export function HistorySettings() {
         History &amp; Suggestions
         <Info>
           Keeps one unified HISTORY.md log of past sessions (used by Suggestions and available to agents through Baton's history tool).
-          Always uses the same Claude model across Claude 1 and Claude 2, picking whichever subscription's quota expires first. Never uses
-          Claude Work for personal history.
+          Always uses the same Claude model, on whichever subscription's quota expires first. Claude Work takes part only if you allow that
+          under Safety.
         </Info>
       </h2>
       <Toggle
@@ -549,7 +543,7 @@ export function HistorySettings() {
         </span>
         <div class="row">
           {hs.path && (
-            <Btn sm kind="quiet" icon="ext" onClick={() => act(rpc("reveal", { path: hs.path }))}>
+            <Btn sm kind="quiet" icon="ext" onClick={() => revealPathOnMac(hs.path!)}>
               Show file
             </Btn>
           )}

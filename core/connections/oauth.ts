@@ -172,9 +172,29 @@ export interface Going {
   result: Promise<Grant & { idToken?: string }>;
   cancel(): void;
 }
+type CallbackResult = {
+  ok: boolean;
+  title: string;
+  text: string;
+  /** Not the answer that is waited for: go on listening. */ open?: boolean;
+};
+const remoteCallbacks = new Map<string, (q: URLSearchParams) => Promise<CallbackResult>>();
+
+/** Completes an OAuth sign-in whose browser callback arrived on a paired MacBook instead of this Mac. */
+export async function completeExternal(query: string): Promise<CallbackResult> {
+  const q = new URLSearchParams(query.replace(/^\?/, "")),
+    got = q.get("state") || "";
+  for (const [st, fn] of remoteCallbacks) {
+    if (alike(got, st)) return fn(q);
+  }
+  return { ok: false, title: "This sign-in is no longer open", text: "Start again in Baton.", open: true };
+}
+
 /**
  * One sign-in. The answer is taken on 127.0.0.1 at a free port, only with the secret word of this attempt, and only once. The code in it
  * is worth nothing without the verifier, which never leaves this process.
+ * When `externalRedirect` is given (a paired MacBook running its own one-shot 127.0.0.1 callback listener), no port is opened here and the
+ * callback query is handed to `completeExternal()`.
  */
 export async function signIn(o: {
   server: Server;
@@ -182,6 +202,7 @@ export async function signIn(o: {
   scopes: string[];
   resource?: string;
   /** Peculiarities of a service. */ extra?: Record<string, string>;
+  /** Localhost callback URI hosted by a paired Mac client. */ externalRedirect?: string;
   wait?: number;
 }): Promise<Going> {
   const state = rid(32),
@@ -192,50 +213,65 @@ export async function signIn(o: {
     over = false;
   const result = new Promise<Grant>((a, b) => ((ok = a), (no = b)));
   result.catch(() => {}); // it may end before anybody waits for it
-  const srv = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    development: false,
-    error: () => new Response("", { status: 500 }),
-    async fetch(req) {
-      const u = new URL(req.url),
-        q = u.searchParams;
-      if (u.pathname !== "/callback" || req.method !== "GET") return new Response("", { status: 404 });
-      if (over || !alike(q.get("state") || "", state)) return PAGE("This sign-in is no longer open", "Start again in Baton.");
-      const iss = q.get("iss");
-      // Someone else's answer must not be mixed into this one, and nothing it says is shown.
-      if (iss != null ? iss !== s.issuer : s.iss) return finish(new Http("The answer did not come from the sign-in page of this service"));
-      const code = q.get("code");
-      if (!code)
-        return finish(
-          new Http(q.get("error") === "access_denied" ? "You declined at the service" : `The service refused${why(Object.fromEntries(q))}`),
-        );
-      over = true; // a code is used once
-      try {
-        const g = await token(
-          s,
-          client,
-          { grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier },
-          o.resource,
-        );
-        return finish(null, g);
-      } catch (e) {
-        return finish(e as Error);
-      }
-    },
-  });
-  const redirect = `http://127.0.0.1:${srv.port}/callback`,
-    timer = setTimeout(() => finish(new Http("Nobody signed in. Try again.")), o.wait ?? 600_000),
-    finish = (e: Error | null, g?: Grant) => {
+
+  let client!: Client;
+  let srv: ReturnType<typeof Bun.serve> | null = null;
+  let redirect = o.externalRedirect || "";
+
+  const handleQuery = async (q: URLSearchParams): Promise<CallbackResult> => {
+    if (over || !alike(q.get("state") || "", state))
+      return { ok: false, title: "This sign-in is no longer open", text: "Start again in Baton." };
+    const iss = q.get("iss");
+    // Someone else's answer must not be mixed into this one, and nothing it says is shown.
+    if (iss != null ? iss !== s.issuer : s.iss) return finish(new Http("The answer did not come from the sign-in page of this service"));
+    const code = q.get("code");
+    if (!code)
+      return finish(
+        new Http(q.get("error") === "access_denied" ? "You declined at the service" : `The service refused${why(Object.fromEntries(q))}`),
+      );
+    over = true; // a code is used once
+    try {
+      const g = await token(
+        s,
+        client,
+        { grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier },
+        o.resource,
+      );
+      return finish(null, g);
+    } catch (e) {
+      return finish(e as Error);
+    }
+  };
+
+  if (!redirect) {
+    srv = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      development: false,
+      error: () => new Response("", { status: 500 }),
+      async fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname !== "/callback" || req.method !== "GET") return new Response("", { status: 404 });
+        const r = await handleQuery(u.searchParams);
+        return PAGE(r.title, r.text);
+      },
+    });
+    redirect = `http://127.0.0.1:${srv.port}/callback`;
+  } else {
+    remoteCallbacks.set(state, handleQuery);
+  }
+
+  const timer = setTimeout(() => finish(new Http("Nobody signed in. Try again.")), o.wait ?? 600_000),
+    finish = (e: Error | null, g?: Grant): CallbackResult => {
       over = true;
       clearTimeout(timer);
-      setTimeout(() => srv.stop(true), 400); // the browser still gets its page
+      remoteCallbacks.delete(state);
+      if (srv) setTimeout(() => srv!.stop(true), 400); // the browser still gets its page
       e ? no(e) : ok(g!);
       return e
-        ? PAGE("That did not work", "Baton shows what went wrong.")
-        : PAGE("Connected", "You can close this page and return to Baton.");
+        ? { ok: false, title: "That did not work", text: "Baton shows what went wrong." }
+        : { ok: true, title: "Connected", text: "You can close this page and return to Baton." };
     };
-  let client: Client;
   try {
     client = typeof o.client === "function" ? await o.client(redirect) : o.client;
   } catch (e) {

@@ -1,18 +1,41 @@
-// The owner's machines: an overview, and one page per machine with its jobs, files and terminal.
+// The owner's machines: an overview, and one page per machine with what is in use on it, its jobs, files and terminal.
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Entry, Job, Machine } from "../core/machines/types.ts";
+import { type Entry, type Job, type Machine, type Use, inPercent } from "../core/machines/types.ts";
 import type { Monitor } from "../core/types.ts";
-import { Btn, Empty, Menu, Seg, useOnce } from "./bits.tsx";
+import { Btn, Empty, Menu, Ring, Seg, useOnce } from "./bits.tsx";
+import { Flow } from "./Charts.tsx";
 import { Sheet } from "./Dialogs.tsx";
 import { ago, num, plural, span } from "./format.ts";
 import { Icon } from "./icons.tsx";
+import { Line } from "./Now.tsx";
 import { AgentsThere } from "./Remote.tsx";
 import { Mon, Page } from "./Pages.tsx";
 import { Term, running } from "./Terminal.tsx";
-import { act, go, goBack, isPhone, machines, mayAct, modal, rpc, systems, toast, watches } from "./store.ts";
+import {
+  act,
+  go,
+  goBack,
+  isPhone,
+  machines,
+  mayAct,
+  modal,
+  openScreenOnMac,
+  rpc,
+  saveDownloadOnMac,
+  systems,
+  toast,
+  watches,
+  working,
+} from "./store.ts";
 
 const gb = (n: number) =>
   n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB` : n >= 1e10 ? `${Math.round(n / 1e9)} GB` : `${(n / 1e9).toFixed(1)} GB`;
+/** Memory comes in powers of two, and everybody says 16 GB to 17.2 thousand million bytes. */
+const GIB = 2 ** 30,
+  mem = (used: number, total: number) => {
+    const n = used / GIB;
+    return `${n >= 10 ? Math.round(n) : n.toFixed(1)} of ${Math.round(total / GIB)} GB`;
+  };
 const size = (n: number) =>
   n >= 1e9 ? gb(n) : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} B`;
 const ICON: Record<Machine["kind"], string> = { mac: "laptop", windows: "desktop", linux: "handheld", slurm: "cluster" };
@@ -28,51 +51,119 @@ function useLook(id?: string) {
     return () => clearInterval(t);
   }, [id]);
 }
-const Stat = ({ name, v, text, low }: { name: string; v: number; text: string; low?: boolean }) => (
-  <div class={`stat ${low ? "low" : ""}`}>
-    <span>{name}</span>
-    <div class="mb-t">
-      <i style={{ width: `${Math.min(100, Math.max(0, v * 100))}%` }} />
-    </div>
-    <b>{text}</b>
-  </div>
-);
-/** Load, memory, graphics and disks. Bars show what is in use. */
-function Stats({ m, all }: { m: Machine; all?: boolean }) {
-  const g = m.gpus || [],
-    d = (m.disks || []).filter((x) => x.total > 0),
-    tight = [...d].sort((a, b) => a.free / a.total - b.free / b.total)[0];
+type Disk = NonNullable<Machine["disks"]>[number];
+const disks = (m: Machine) => (m.disks || []).filter((x) => x.total > 0),
+  full = (x: Disk) => (x.free / x.total < 0.03 ? "bad" : x.free / x.total < 0.08 ? "low" : ""),
+  power = (m: Machine) => (m.battery!.plugged ? "plugged in" : "on battery"),
+  /** What else a graphics card says about itself. */ card = (g: NonNullable<Machine["gpus"]>[number]) =>
+    [g.temp && `${g.temp} °C`, g.watts && `${Math.round(g.watts)} W`].filter(Boolean).join(" · ");
+
+const MIN = 60e3;
+/** The last hour of a machine: the core knows it when the page is opened, and from then on every answer is added. */
+function usePast(m: Machine): Use[] {
+  const [had] = useOnce<Use[]>(() => rpc("machinePast", { id: m.id }), [m.id]),
+    own = useRef<Use[]>([]);
+  if (m.state === "on" && m.at && own.current.at(-1)?.[0] !== m.at)
+    own.current = [...own.current.filter((x) => x[0] > m.at - 60 * MIN), inPercent(m)];
+  const from = own.current[0]?.[0] ?? Infinity;
+  return [...(had || []).filter((x) => x[0] < from), ...own.current];
+}
+/** This Mac looks at itself once a minute, and a page asks every machine at least that often. */
+const GAP = 3 * MIN;
+/** So many minutes are shown: as far as somebody has looked without a long pause, in round steps. */
+function reach(l: Use[]): number {
+  let from = l.at(-1)?.[0] ?? 0;
+  const end = from;
+  for (let i = l.length - 1; i >= 0 && from - l[i][0] <= GAP; i--) from = l[i][0];
+  return [5, 15, 60].find((n) => end - from <= n * MIN) || 60;
+}
+/** What is in use at this moment, with the line of the last minutes, and how full the disks are. */
+function InUse({ m }: { m: Machine }) {
+  const l = usePast(m),
+    n = reach(l),
+    tile = (name: string, v: number, say: string, k?: 1 | 2 | 3 | 4, tone = "") => (
+      <div class={`mtile ${tone}`} key={name}>
+        <span>{name}</span>
+        <b>
+          {Math.round(v)}
+          <i>%</i>
+        </b>
+        <small>{say}</small>
+        <Flow
+          pts={
+            k
+              ? l.flatMap((x): [number, number][] => (x[k] === null ? [] : [[x[0], x[k]!]]))
+              : [
+                  [0, v],
+                  [n * MIN, v],
+                ]
+          }
+          span={n * MIN}
+          gap={k ? GAP : Infinity}
+        />
+      </div>
+    ),
+    g = m.gpus || [],
+    many = (s: string, i: number) => (g.length > 1 ? `${s} ${i + 1}` : s);
   return (
-    <div class={`stats ${all ? "big" : ""}`}>
-      {m.cpu && <Stat name="CPU" v={m.cpu.load} text={`${Math.round(m.cpu.load * 100)}%`} />}
-      {m.mem && (
-        <Stat
-          name="RAM"
-          v={m.mem.used / m.mem.total}
-          text={all ? `${gb(m.mem.used)} of ${gb(m.mem.total)}` : `${Math.round((m.mem.used / m.mem.total) * 100)}%`}
-        />
+    <>
+      {(m.cpu || m.mem || g.length > 0) && (
+        <section>
+          <h2>
+            In use
+            <small>{n === 60 ? "last hour" : `last ${n} minutes`}</small>
+          </h2>
+          <div class="mtiles">
+            {m.cpu && tile("CPU", m.cpu.load * 100, plural(m.cpu.cores, "core"), 1)}
+            {m.mem && tile("RAM", (m.mem.used / m.mem.total) * 100, mem(m.mem.used, m.mem.total), 2)}
+            {g.flatMap((x, i) => [
+              tile(many("GPU", i), x.load || 0, card(x), i ? undefined : 3),
+              !!x.total && tile(many("VRAM", i), ((x.used || 0) / x.total) * 100, mem(x.used || 0, x.total), i ? undefined : 4),
+            ])}
+            {m.battery && tile("Battery", m.battery.pct, power(m), undefined, m.battery.pct <= 20 && !m.battery.plugged ? "low" : "")}
+          </div>
+        </section>
       )}
-      {g.map((x) => (
-        <Stat
-          name="GPU"
-          v={(x.load || 0) / 100}
-          text={[`${x.load ?? 0}%`, all && x.temp && `${x.temp} °C`, all && x.watts && `${Math.round(x.watts)} W`]
-            .filter(Boolean)
-            .join(" · ")}
-        />
-      ))}
-      {all &&
-        g.map((x) => (x.total ? <Stat name="VRAM" v={(x.used || 0) / x.total} text={`${gb(x.used || 0)} of ${gb(x.total)}`} /> : null))}
-      {(all ? d : tight ? [tight] : []).map((x) => (
-        <Stat
-          name={x.name.length > 6 || x.name === "/" ? "Disk" : x.name}
-          v={1 - x.free / x.total}
-          low={x.free / x.total < 0.08}
-          text={`${gb(x.free)} free`}
-        />
-      ))}
-    </div>
+      {disks(m).length > 0 && (
+        <section class="mdisks">
+          {disks(m).map((x) => (
+            <div class={full(x)} key={x.name} title={`${Math.round((1 - x.free / x.total) * 100)}% in use`}>
+              <span>{x.name.length > 6 || x.name === "/" ? "Disk" : x.name}</span>
+              <div class="mb-t">
+                <i style={{ width: `${(1 - x.free / x.total) * 100}%` }} />
+              </div>
+              <b>{gb(x.free)} free</b>
+              <small>of {gb(x.total)}</small>
+            </div>
+          ))}
+        </section>
+      )}
+    </>
   );
+}
+/** The same at a glance: a gauge each for processor, memory, graphics and the fullest disk, below it what a percentage does not say. Here a full
+ * ring means that all of it is in use; only that of a battery shows what is left, as everywhere. */
+function Gauges({ m }: { m: Machine }) {
+  const d = disks(m).sort((a, b) => a.free / a.total - b.free / b.total)[0],
+    g = (m.gpus || []).slice(0, 2),
+    one = (name: string, v: number, say: string, title: string, tone = "") => (
+      <span title={title}>
+        <Ring v={Math.max(1, Math.min(100, v))} s={56} w={5} tone={tone} text={`${Math.round(v)}%`} />
+        {name}
+        <small>{say}</small>
+      </span>
+    ),
+    l = [
+      m.cpu && one("CPU", m.cpu.load * 100, plural(m.cpu.cores, "core"), "Processor in use"),
+      m.mem && one("RAM", (m.mem.used / m.mem.total) * 100, mem(m.mem.used, m.mem.total), "Memory in use"),
+      ...g.map((x) =>
+        one("GPU", x.load || 0, x.total ? mem(x.used || 0, x.total) : card(x), [x.name, card(x)].filter(Boolean).join(", ") || "Graphics"),
+      ),
+      d && one("Disk", (1 - d.free / d.total) * 100, `${gb(d.free)} free`, `${gb(d.free)} of ${gb(d.total)} free`, full(d)),
+    ].filter(Boolean);
+  if (m.battery && l.length < 4)
+    l.push(one("Battery", m.battery.pct, power(m), "What is left", m.battery.pct <= 20 && !m.battery.plugged ? "low" : ""));
+  return <span class="gs">{l}</span>;
 }
 const count = (m: Machine, s: Job["state"]) => (m.jobs || []).filter((j) => j.state === s).length;
 const Card = ({ m }: { m: Machine }) => (
@@ -80,10 +171,30 @@ const Card = ({ m }: { m: Machine }) => (
     <span class="mc-h">
       <Icon n={ICON[m.kind]} s={18} />
       <b>{m.name}</b>
-      <small>{m.busy && !m.at ? <span class="spin" /> : word(m)}</small>
+      <small>{m.busy && !m.at ? <span class="spin" /> : word(m) || m.os}</small>
       <span class={`dot ${DOT[m.state]}`} />
     </span>
-    {m.state === "on" && <Stats m={m} />}
+    {m.state === "on" && (m.cpu || m.mem) && <Gauges m={m} />}
+    {m.kind === "slurm" && m.state === "on" && count(m, "running") > 0 && (
+      <span class="jr">
+        {m
+          .jobs!.filter((j) => j.state === "running")
+          .slice(0, 3)
+          .map((j) => (
+            <span key={j.id}>
+              <span>{j.name}</span>
+              {j.limit && j.elapsed != null ? (
+                <span class="mb-t" title={`${span(j.elapsed * 1000)} of ${span(j.limit * 1000)}`}>
+                  <i style={{ width: `${Math.min(100, (j.elapsed / j.limit) * 100)}%` }} />
+                </span>
+              ) : (
+                <span />
+              )}
+              <time>{j.elapsed ? span(j.elapsed * 1000).split(" ")[0] : ""}</time>
+            </span>
+          ))}
+      </span>
+    )}
     {m.jobs && m.state === "on" && (
       <span class="jc">
         <span title="Running">
@@ -150,7 +261,7 @@ export function Systems() {
         </>
       }
     >
-      <div class="mgrid">
+      <div class="mgrid machs">
         {machines.value.map((m) => (
           <Card key={m.id} m={m} />
         ))}
@@ -402,7 +513,11 @@ function Fetch({ m, path, n }: { m: Machine; path: string; n: number }) {
   const run = async () => {
     set(true);
     const to = await act(rpc("machineFetch", { id: m.id, path }));
-    if (to) toast(`Saved ${to}`);
+    if (typeof to === "string") toast(`Saved ${to}`);
+    else if (to?.remote && to.url) {
+      const saved = await saveDownloadOnMac(to.url, to.name || "file");
+      if (saved) toast(`Saved ${to.name || "file"} to Downloads`);
+    }
     set(false);
   };
   return (
@@ -485,7 +600,8 @@ export function MachineView({ id }: { id: string }) {
         <Empty icon="systems" title="This machine is no longer in the list" />
       </main>
     );
-  const tabs: ["info" | "files" | "term" | "agents", string][] = [["info", "Overview"]];
+  const here = working.value.filter((s) => (s.place || "mac") === id && !s.private),
+    tabs: ["info" | "files" | "term" | "agents", string][] = [["info", "Overview"]];
   if (m.can.files) tabs.push(["files", "Files"]);
   if (m.can.shells.length) tabs.push(["term", "Terminal"]);
   if (m.can.agents && !isPhone) tabs.push(["agents", "Agents"]);
@@ -502,13 +618,7 @@ export function MachineView({ id }: { id: string }) {
         {tabs.length > 1 && <Seg value={tab} options={tabs} on={set} />}
         <div class="acts">
           {m.can.screen && (
-            <Btn
-              kind="quiet"
-              icon="screen"
-              title="Show its screen"
-              disabled={m.state !== "on"}
-              onClick={() => act(rpc("machineScreen", { id }), "Opening its screen")}
-            />
+            <Btn kind="quiet" icon="screen" title="Show its screen" disabled={m.state !== "on"} onClick={() => openScreenOnMac(id)} />
           )}
           {!m.can.builtin && !isPhone && (
             <Menu
@@ -558,18 +668,18 @@ export function MachineView({ id }: { id: string }) {
           ) : (
             <>
               <p class="quiet facts">
-                {[
-                  m.os,
-                  m.cpu && `${m.cpu.cores} cores`,
-                  m.gpus?.map((g) => g.name).join(", "),
-                  m.uptime && `up ${span(m.uptime * 1000)}`,
-                  m.battery && `battery ${m.battery.pct}%${m.battery.plugged ? ", charging" : ""}`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                {[m.os, m.gpus?.map((g) => g.name).join(", "), m.uptime && `up ${span(m.uptime * 1000)}`].filter(Boolean).join(" · ")}
               </p>
-              <Stats m={m} all />
+              <InUse m={m} />
               {m.jobs && <Jobs m={m} />}
+              {here.length > 0 && (
+                <section>
+                  <h2>At work here</h2>
+                  {here.map((s) => (
+                    <Line key={s.uid} s={s} />
+                  ))}
+                </section>
+              )}
               {!!m.tmux?.length && (
                 <section>
                   <h2>tmux</h2>

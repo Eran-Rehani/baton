@@ -1,12 +1,28 @@
 // The owner's accounts at other services: an overview, one page per connection, and the sheet that connects a new one.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { GOOGLE_PAGE, SERVICES, mayUse, service, type Changing, type Connection, type Reading } from "../core/connections/catalog.ts";
-import { Badge, Btn, Empty, Info, Menu, Seg, Toggle, openLink } from "./bits.tsx";
+import type { Done } from "../core/connections/index.ts";
+import { Badge, Btn, Empty, Info, Menu, Seg, Toggle, openLink, useOnce } from "./bits.tsx";
 import { Sheet } from "./Dialogs.tsx";
-import { ago, when } from "./format.ts";
+import { ago, plural, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { Page } from "./Pages.tsx";
-import { accounts, act, connections, go, modal, rpc, toast } from "./store.ts";
+import {
+  accounts,
+  act,
+  connections,
+  go,
+  isNative,
+  isRemote,
+  modal,
+  native,
+  nativeCall,
+  nativeJson,
+  revealPathOnMac,
+  rpc,
+  slow,
+  toast,
+} from "./store.ts";
 
 const LOOK: Record<string, [string, string]> = {
   google: ["G", "blue"],
@@ -27,7 +43,7 @@ const inside = (c: Connection) =>
           .parts.filter((p) => c.parts.includes(p.id))
           .map((p) => p.name)
       : [];
-const Card = ({ c }: { c: Connection }) => (
+const Card = ({ c, used }: { c: Connection; /** When an agent was there last; undefined until that is known. */ used?: number | null }) => (
   <button type="button" class={`mc ${c.on && c.state === "ok" ? "" : "off"}`} onClick={() => go({ v: "connection", id: c.id })}>
     <span class="mc-h">
       <Tile s={c.service} name={c.name} />
@@ -36,8 +52,9 @@ const Card = ({ c }: { c: Connection }) => (
       <span class={`dot ${c.state === "signin" ? "lock" : c.on && c.state === "ok" ? "up" : "down"}`} />
     </span>
     <span class="cn">
-      {c.who && <span dir="auto">{c.who}</span>}
-      <span dir="auto">{inside(c).join(" · ")}</span>
+      {c.who && c.who !== c.name && <span dir="auto">{c.who}</span>}
+      {inside(c).length > 0 && <span dir="auto">{inside(c).join(" · ")}</span>}
+      {used !== undefined && <small>{used ? `Used ${ago(used) === "now" ? "just now" : `${ago(used)} ago`}` : "Not used yet"}</small>}
     </span>
   </button>
 );
@@ -51,8 +68,57 @@ const Services = ({ pick }: { pick: (id: string) => void }) => (
     ))}
   </div>
 );
+const STATE: Record<string, string> = {
+  declined: "You said no",
+  stopped: "Stopped",
+  error: "Did not work",
+  unsure: "Not known whether it was done",
+};
+/** What agents did there, the last first. A click opens the session in which it was. "name": which part, where that is not clear from the page. */
+function Did({ l, name }: { l: Done[]; name: (x: Done) => string }) {
+  const [all, set] = useState(false),
+    some = l.length > 14 && !all ? l.slice(0, 12) : l;
+  return (
+    <>
+      <div class="cnl">
+        {some.map((x) => (
+          <button
+            type="button"
+            disabled={!x.session}
+            title={[when(x.at), x.session, STATE[x.state]].filter(Boolean).join("\n")}
+            onClick={() => go({ v: "session", uid: x.uid })}
+          >
+            <Badge a={x.account} />
+            <Icon n={x.look ? "eye" : "edit"} s={14} />
+            <span dir="auto">
+              {[name(x), x.title].filter(Boolean).join(": ")}
+              {x.what && <em dir="auto">{x.what}</em>}
+            </span>
+            {x.state !== "ok" && <small class={x.state === "declined" || x.state === "stopped" ? "" : "need-t"}>{STATE[x.state]}</small>}
+            <time>{ago(x.at)}</time>
+          </button>
+        ))}
+      </div>
+      {some.length < l.length && (
+        <button type="button" class="more" onClick={() => set(true)}>
+          {plural(l.length - some.length, "more", "more")}
+        </button>
+      )}
+    </>
+  );
+}
 export function Connections() {
-  const l = connections.value;
+  const l = connections.value,
+    // Asked again every half minute, and as soon as one was added or has lost its login.
+    [did] = useOnce<{ log: Done[]; used: Record<string, number> }>(
+      () => (l.length ? rpc("connectionsLately") : Promise.resolve({ log: [], used: {} })),
+      [Math.floor(slow.value / 30e3), l.map((c) => c.id + c.state).join()],
+    ),
+    /** With two accounts at the same service it has to be said which one it was. */ name = (x: Done) => {
+      const c = l.find((y) => y.id === x.conn),
+        two = l.some((y) => y.id !== x.conn && y.service === c?.service);
+      return two && c ? `${x.part} (${c.who || c.name})` : x.part;
+    };
   return (
     <Page
       title="Connections"
@@ -60,11 +126,19 @@ export function Connections() {
       acts={l.length > 0 && <Btn kind="quiet" icon="plus" title="Connect an account" onClick={() => (modal.value = { m: "connect" })} />}
     >
       {l.length ? (
-        <div class="mgrid">
-          {l.map((c) => (
-            <Card key={c.id} c={c} />
-          ))}
-        </div>
+        <>
+          <div class="mgrid">
+            {l.map((c) => (
+              <Card key={c.id} c={c} used={did ? (did.used[c.id] ?? null) : undefined} />
+            ))}
+          </div>
+          {!!did?.log.length && (
+            <section>
+              <h2>Lately</h2>
+              <Did l={did.log} name={name} />
+            </section>
+          )}
+        </>
       ) : (
         <>
           <Empty icon="connections" title="Connect an account once, and all your agents can use it" />
@@ -76,27 +150,10 @@ export function Connections() {
 }
 
 // ---------------------------------------------------------------- one connection
-interface Done {
-  at: number;
-  part: string;
-  title: string;
-  what: string;
-  look: boolean;
-  uid: string;
-  account: string;
-  state: string;
-  session: string;
-}
 interface Details {
   parts: { name: string; error?: string; tools: { name: string; title: string; look: boolean }[] }[];
   log: Done[];
 }
-const STATE: Record<string, string> = {
-  declined: "You said no",
-  stopped: "Stopped",
-  error: "Did not work",
-  unsure: "Not known whether it was done",
-};
 const READ: [Reading, string][] = [
     ["free", "Freely"],
     ["once", "Ask once"],
@@ -276,27 +333,7 @@ export function ConnectionView({ id }: { id: string }) {
           {d && d.log.length > 0 && (
             <section>
               <h2>Activity</h2>
-              <div class="cnl">
-                {d.log.map((x) => (
-                  <button
-                    type="button"
-                    disabled={!x.session}
-                    title={[when(x.at), x.session, STATE[x.state]].filter(Boolean).join("\n")}
-                    onClick={() => go({ v: "session", uid: x.uid })}
-                  >
-                    <Badge a={x.account} />
-                    <Icon n={x.look ? "eye" : "edit"} s={14} />
-                    <span dir="auto">
-                      {d.parts.length > 1 ? `${x.part}: ${x.title}` : x.title}
-                      {x.what && <em dir="auto">{x.what}</em>}
-                    </span>
-                    {x.state !== "ok" && (
-                      <small class={x.state === "declined" || x.state === "stopped" ? "" : "need-t"}>{STATE[x.state]}</small>
-                    )}
-                    <time>{ago(x.at)}</time>
-                  </button>
-                ))}
-              </div>
+              <Did l={d.log} name={(x) => (d.parts.length > 1 ? x.part : "")} />
             </section>
           )}
           {all.length > 0 && (
@@ -352,7 +389,7 @@ function Projects({ c }: { c: Connection }) {
           <Menu
             button={<Btn kind="quiet" sm icon="more" title="More" />}
             items={() => [
-              { label: "Show folder", icon: "folder", run: () => act(rpc("reveal", { path: p.folder })) },
+              { label: "Show folder", icon: "folder", run: () => p.folder && revealPathOnMac(p.folder) },
               { label: "Open in Overleaf", icon: "ext", run: () => openLink(`https://www.overleaf.com/project/${p.id}`) },
               {
                 label: "Remove",
@@ -422,10 +459,12 @@ export function Connect({ service: first, id }: { service?: string; id?: string 
     c = connections.value.find((x) => x.id === wait);
   const close = () => {
     modal.value = null;
+    if (isRemote.value && isNative) nativeCall("oauthCancel").catch(() => {});
     // What was never connected leaves nothing behind.
     if (!ended.current && made.current && (wait || !old)) rpc("connectionCancel", { id: made.current }).catch(() => {});
   };
   const back = () => {
+    if (isRemote.value && isNative) nativeCall("oauthCancel").catch(() => {});
     if (made.current) rpc("connectionCancel", { id: made.current }).catch(() => {});
     made.current = "";
     err("");
@@ -446,12 +485,42 @@ export function Connect({ service: first, id }: { service?: string; id?: string 
   const start = async () => {
     setBusy(true);
     err("");
-    const p = { ...f, parts, change: change ? (old && old.change !== "never" ? old.change : "ask") : "never" };
+    const needsOAuth = s && s.sign !== "token" && s.sign !== "git" && !(s.sign === "any" && f.token?.trim());
+    let redirectUri: string | undefined;
+    if (isRemote.value && needsOAuth) {
+      if (!isNative) {
+        err("Open Baton.app on your Mac to complete browser sign-in.");
+        setBusy(false);
+        return;
+      }
+      const started = await nativeJson<{ port?: number; error?: string }>("oauthBegin");
+      if (!started?.port) {
+        err(started?.error || "Could not start local browser sign-in");
+        setBusy(false);
+        return;
+      }
+      redirectUri = `http://127.0.0.1:${started.port}/callback`;
+    }
+    const p = {
+      ...f,
+      parts,
+      change: change ? (old && old.change !== "never" ? old.change : "ask") : "never",
+      ...(redirectUri ? { redirectUri } : {}),
+    };
     try {
-      if (made.current) await rpc("connectionLogin", { ...p, id: made.current });
-      else made.current = (await rpc("connectionAdd", { ...p, service: sid })).id;
+      let authUrl: string | undefined;
+      if (made.current) {
+        const r = await rpc("connectionLogin", { ...p, id: made.current });
+        authUrl = r?.authUrl;
+      } else {
+        const r = await rpc("connectionAdd", { ...p, service: sid });
+        made.current = r.id;
+        authUrl = r.authUrl;
+      }
+      if (authUrl) native("openUrl", { url: authUrl });
       setWait(made.current);
     } catch (x: any) {
+      if (redirectUri) nativeCall("oauthCancel").catch(() => {});
       err(x.message);
     }
     setBusy(false);

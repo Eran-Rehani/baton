@@ -60,6 +60,8 @@ export function wants(p: Pending): { line: string; body: string } {
     return { line: "has a question", body: [q?.question || p.title, o].filter(Boolean).join("\n") };
   }
   if (p.type === "plan") return { line: "has a plan for you to review", body: plain(p.plan || p.title, 400) };
+  if (p.type === "flag")
+    return { line: "was stopped by a safety check", body: `${p.title}.\n${p.choices.map((c) => c.label).join(" / ")}` };
   const f = p.files || [],
     pm = f.length ? `+${f.reduce((n, x) => n + x.add, 0)} −${f.reduce((n, x) => n + x.del, 0)}` : "",
     body = [
@@ -140,14 +142,4 @@ export const forMac = (e: Telling) => ({
 /** What Baton asks for when it has a conversation summarized. It is not the owner's message, and nothing shows it as one. */
 export const KEEP =
   "Keep word for word what the user has asked for, decided and ruled out. Keep completely: open tasks and their state; file paths; uncommitted changes and worktrees; every helper, what it has done and what is left of its part; commands that still run and where they write; results with their numbers and how they were checked.";
-export const SLEEP_KEEP = KEEP + " Also keep the exact next step so you can continue smoothly after a pause without re-asking the user.";
 export const summarizes = (text: string) => text.startsWith("/compact Keep word for word what the user has asked for");
-export const SLEEP_WRAP =
-  "[Baton: preparing for sleep]\n\nThe user is about to close the Mac. Finish your current step cleanly, leave files consistent, briefly state what is done and the exact next step, then stop. Do not start new tasks or subagents.";
-export const sleepCountdownMsg = (atText: string, mins: number) =>
-  `[Baton: leaving at ${atText}]\n\nThe user plans to close the Mac at ${atText} (in about ${mins} min). Finish what fits cleanly, leave files consistent, and avoid starting long new tasks or subagents.`;
-export const SLEEP_RESUME = "[Baton: back from sleep]\n\nThe Mac is awake and back online. Continue where you left off.";
-export const SLEEP_UNPLANNED =
-  "[Baton: back from sleep]\n\nThe Mac slept or lost network during your last turn and is now back online. Check the current state of files/commands first, then continue where you left off.";
-export const sleepTimerMsg = (atText: string, text: string) =>
-  `[Baton: overdue reminder from while the Mac was asleep]\n\nScheduled for ${atText}${text ? `: ${text}` : ""}.\n\nThe Mac was asleep when this came due. Handle it now.`;

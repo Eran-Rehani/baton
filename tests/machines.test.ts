@@ -73,6 +73,10 @@ test("each machine answers in its own way", async () => {
   expect(mac.cpu.cores).toBeGreaterThan(1);
   expect((await settled("handheld")).state).toBe("off");
   expect((await settled("handheld")).why).toBe("Not reachable");
+  // What was in use is kept, for the line on the page of the machine. The cluster says nothing about that.
+  expect(await call("machinePast", { id: "windows" })).toEqual([[w.at, 31, expect.any(Number), 87, 74.1]]);
+  expect(await call("machinePast", { id: "cluster" })).toEqual([]);
+  expect(await why(call("machinePast", { id: "nobody" }))).toBe("Unknown machine");
 }, 20000);
 test("the cluster is asked rarely, and only through the open connection", async () => {
   const before = log().filter((l) => l.startsWith("cluster|check=0")).length;

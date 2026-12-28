@@ -7,6 +7,8 @@ import {
   SETUP,
   SORT,
   briefOf,
+  briefOfAll,
+  titleOfAll,
   leftOut,
   locate,
   opening,
@@ -181,6 +183,34 @@ test("the brief of a project tells apart what he said and what a model noted, an
     expect(b).toContain(x);
   expect(b).toEndWith("Ask me before you settle something that is still open.");
   expect(briefOf({ ...idea, step: "", open: [], decided: [], notes: [], words: [] })).not.toContain("## Decided");
+});
+test("the brief of several ideas numbers them, keeps what is known apart, and asks for one round of tests", () => {
+  const b = briefOfAll([
+    { idea, talk: [{ who: "person", text: "The small one" }] },
+    {
+      idea: { ...idea, id: "j", title: "Bookshelf", text: "I want a shelf.", step: "", open: [], decided: [], notes: [], words: [] },
+      talk: [],
+    },
+    { idea: { ...idea, id: "k", title: "Curtain" }, talk: [] },
+  ]);
+  expect(b).toStartWith("# 3 ideas: Desk lamp, Bookshelf and 1 more\n");
+  expect(b).toContain("\n1. Desk lamp\n2. Bookshelf\n3. Curtain\n");
+  const [, one, two] = b.split(/^## (?=\d\. )/m);
+  expect(one).toStartWith("1. Desk lamp\n\n### Goal\nI want a lamp.");
+  for (const x of [
+    "### Decided\n- No plastic",
+    "### Open questions\n- How bright?",
+    "- I said: The small one",
+    "### First step\nMeasure the desk",
+  ])
+    expect(one).toContain(x);
+  expect(two.trim()).toBe("2. Bookshelf\n\n### Goal\nI want a shelf.");
+  expect(b.match(/^## Your task$/gm)).toHaveLength(1);
+  expect(b).toContain("One round of testing for all of it");
+  expect(b).toEndWith("Ask me before you settle something that is still open.");
+  expect(titleOfAll([idea, { ...idea, title: "Bookshelf" }])).toBe("2 ideas: Desk lamp and Bookshelf");
+  // What the owner chooses may be an agent without the tool, so the brief does not speak of it.
+  expect(b).not.toContain("idea_done");
 });
 test("a note is split only where the project or the kind of note changes", () => {
   expect(SORT).toContain('Everything about the same project or matter that is of the same "kind" is ONE entry');

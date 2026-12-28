@@ -1,8 +1,8 @@
-// Settings › Backup: when the last copy was made, a second folder for it, and the way back.
+// Settings › Data › Backup: when the last copy was made, a second folder for it, and the way back.
 import { useState } from "preact/hooks";
 import { Btn, Menu, useOnce } from "./bits.tsx";
 import { ago } from "./format.ts";
-import { act, isNative, modal, nativeCall, rpc, toast } from "./store.ts";
+import { act, isNative, isRemote, modal, pickFolderOnMac, rpc, toast } from "./store.ts";
 
 interface State {
   copies: { name: string; day: string; size: number }[];
@@ -16,7 +16,7 @@ export function Backup() {
     s = now_ || first;
   if (!s) return null;
   const choose = async () => {
-    const p = isNative ? await nativeCall<string>("pickFolder", { path: s.to || "~" }) : prompt("Folder for the second copy", s.to || "~/");
+    const p = isNative || isRemote.value ? await pickFolderOnMac(s.to || "~") : prompt("Folder for the second copy", s.to || "~/");
     if (p) set((await act(rpc("backupTo", { path: p }))) || null);
   };
   return (

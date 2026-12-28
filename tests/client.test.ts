@@ -22,6 +22,9 @@ G.document = {
 };
 G.location = { protocol: "https:", host: "mac.example", search: "" };
 G.history = { pushState() {}, back() {} };
+// How wide the window is and whether things may move (ui/look.ts), which the state of the interface asks for.
+G.matchMedia = () => ({ matches: false, addEventListener() {} });
+G.innerWidth = 390;
 G.requestAnimationFrame = (f: any) => st(f, 1);
 G.cancelAnimationFrame = () => {};
 

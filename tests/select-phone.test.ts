@@ -88,10 +88,10 @@ it("the page: selecting takes the place of the tabs, folders open and close, and
       B("Sessions", $(".tabs")).click();
       await U(() => row("First grid"));
       R.sections = $$(".sec-h [aria-expanded] > span[dir]").map((x) => x.textContent).slice(0, 2);
-      $('.ph [title="Filter and group"]').click();
+      $('.page > .bar [title="Filter and group"]').click();
       R.menu = (await U(() => $(".pop"))).textContent.includes("New folder");
       $(".shade").click();
-      B("Select", $(".ph")).click();
+      B("Select", $(".page > .bar")).click();
       await U(() => $(".selb") && !$(".tabs"));
       R.acts = $$(".selb > div small").map((x) => x.textContent);
       row("First grid").click();
@@ -106,7 +106,7 @@ it("the page: selecting takes the place of the tabs, folders open and close, and
       await U(() => $(".tabs"));
       B("Sessions", $(".tabs")).click();
       await U(() => row("Third grid"));
-      B("Select", $(".ph")).click();
+      B("Select", $(".page > .bar")).click();
       await U(() => $(".selb"));
       row("Third grid").click();
       row("Second grid").click();
@@ -126,7 +126,7 @@ it("the page: selecting takes the place of the tabs, folders open and close, and
       await U(() => $(".tabs"));
       B("Sessions", $(".tabs")).click();
       await U(() => row("Third grid"));
-      B("Select", $(".ph")).click();
+      B("Select", $(".page > .bar")).click();
       await U(() => $(".selb"));
       row("Third grid").click();
       row("Second grid").click();
@@ -154,10 +154,10 @@ it("the page: selecting takes the place of the tabs, folders open and close, and
       await U(() => $(".tabs"));
       B("Sessions", $(".tabs")).click();
       await U(() => row("First grid"));
-      R.select = !!B("Select", $(".ph"));
+      R.select = !!B("Select", $(".page > .bar"));
       await hold(row("First grid"));
       R.held = !!$(".selb");
-      $('.ph [title="Filter and group"]').click();
+      $('.page > .bar [title="Filter and group"]').click();
       R.menu = (await U(() => $(".pop"))).textContent;`,
     { url: only.url + "/", size },
   );

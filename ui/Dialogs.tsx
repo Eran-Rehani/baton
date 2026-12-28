@@ -13,6 +13,7 @@ import { Connect } from "./Connections.tsx";
 import { LeaseSheet } from "./Lease.tsx";
 import { SleepSheet } from "./Sleep.tsx";
 import { SuggestSheet } from "./History.tsx";
+import { CliTermSheet, RemoteFileBrowser, RemoteFolderPicker } from "./RemoteFiles.tsx";
 import { BackTo } from "./Back.tsx";
 import { Login } from "./Login.tsx";
 import { CopySheet } from "./Copies.tsx";
@@ -25,6 +26,9 @@ import { PromptSheet } from "./Prompts.tsx";
 import { AgentsSheet, FolderThere, Missing, Where } from "./Remote.tsx";
 import { WhenPick, asked, complete, dueOf, moment, planned, type Moment } from "./Schedules.tsx";
 import { Inspector } from "./Session.tsx";
+import { useLeaving } from "./look.ts";
+import { useSheetDrag } from "./touch.ts";
+import { Keys, Welcome } from "./Welcome.tsx";
 import { AgentTranscript } from "./Transcript.tsx";
 import {
   acc,
@@ -40,9 +44,10 @@ import {
   home,
   isNative,
   isPhone,
+  isRemote,
   list,
   modal,
-  nativeCall,
+  pickFolderOnMac,
   paints,
   prefs,
   quota,
@@ -71,7 +76,10 @@ export function Sheet({
   close?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null),
-    off = close || (() => (modal.value = null));
+    veil = useRef<HTMLDivElement>(null),
+    off = close || (() => (modal.value = null)),
+    drag = useSheetDrag(ref, veil, off);
+  useLeaving(veil);
   useLayoutEffect(() => {
     const me = {};
     stack.push(me);
@@ -106,9 +114,9 @@ export function Sheet({
     };
   }, []);
   return (
-    <div class="veil" onMouseDown={(e) => e.target === e.currentTarget && off()}>
+    <div class="veil" ref={veil} onMouseDown={(e) => e.target === e.currentTarget && off()}>
       <div class={`sheet ${wide ? "wide" : ""}`} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
-        <header>
+        <header {...drag}>
           <div>
             <h2>{title}</h2>
             {sub && <p>{sub}</p>}
@@ -229,8 +237,8 @@ function Folder({ cwd, set, fresh }: { cwd: string; set: (p: string) => void; fr
     }, []),
     [typed, setTyped] = useState<string | null>(null);
   const browse = async () => {
-    if (!isNative) return setTyped(cwd || "~/");
-    const p = await nativeCall<string>("pickFolder", { path: cwd });
+    if (!isNative && !isRemote.value) return setTyped(cwd || "~/");
+    const p = await pickFolderOnMac(cwd);
     if (p) set(p);
   };
   if (typed !== null)
@@ -273,8 +281,8 @@ function Folder({ cwd, set, fresh }: { cwd: string; set: (p: string) => void; fr
         !!fresh && "-",
         ...known.map((p) => ({ label: project(p), sub: tilde(p), on: p === cwd, run: () => set(p) })),
         "-",
-        { label: isNative ? "Other…" : "Type a path…", icon: "folder", run: browse },
-        !!fresh && isNative && { label: "Another new folder…", icon: "edit", run: () => setTyped(tilde(fresh)) },
+        { label: isNative || isRemote.value ? "Other…" : "Type a path…", icon: "folder", run: browse },
+        !!fresh && (isNative || isRemote.value) && { label: "Another new folder…", icon: "edit", run: () => setTyped(tilde(fresh)) },
       ]}
     />
   );
@@ -299,8 +307,8 @@ export function NewSession({
   cwd?: string;
   account?: string;
   multi?: boolean;
-  /** It begins as a project of this idea, perhaps in a new folder. */ idea?: {
-    id: string;
+  /** It begins as a project of these ideas, mostly one, perhaps in a new folder. */ idea?: {
+    ids: string[];
     fresh?: string;
     /** What it takes, in words. */ setup?: string;
   };
@@ -319,7 +327,7 @@ export function NewSession({
     usual = last?.project || home.value + "/workspace",
     machine = old ? old.place : p0,
     folder = old ? old.cwd : c0,
-    key = idea ? "push:" + idea.id : "new",
+    key = idea ? "push:" + idea.ids.join() : "new",
     [priv, setPriv] = useState(!!pr0 || !!ex0),
     [extra, setExtra] = useState(!!ex0),
     kept = edit || pr0 || ex0 ? undefined : drafts.get(key),
@@ -373,7 +381,7 @@ export function NewSession({
         prompt: q,
         cwd: targetCwd,
         place: place || undefined,
-        ideaId: idea?.id,
+        ideaIds: idea?.ids,
         limit: 2,
       })
         .then((l) => {
@@ -386,7 +394,7 @@ export function NewSession({
         });
     }, wait);
     return () => clearTimeout(t);
-  }, [text, cwd, place, there, priv, !!pic, !!edit, idea?.id]);
+  }, [text, cwd, place, there, priv, !!pic, !!edit, idea?.ids.join()]);
   useEffect(() => {
     if (priv && extra) {
       if (localReady) setPick(["local"]);
@@ -531,7 +539,7 @@ export function NewSession({
       } else {
         const uid = await guarded((confirm) =>
           rpc(idea ? "ideaPush" : "start", {
-            ...(idea ? { id: idea.id, make: !exists } : {}),
+            ...(idea ? { ids: idea.ids, make: !exists } : {}),
             ...spec(pick[0]),
             cwd: place ? there.trim() : cwd,
             place: place || undefined,
@@ -584,7 +592,9 @@ export function NewSession({
             : pic
               ? "New session with a picture"
               : idea
-                ? "Make it a project"
+                ? idea.ids.length > 1
+                  ? `Make one project of ${idea.ids.length} ideas`
+                  : "Make it a project"
                 : multi
                   ? "Compare"
                   : later
@@ -736,7 +746,7 @@ export function NewSession({
               sub={
                 localReady
                   ? "Runs only on your Mac and Windows PC — nothing leaves your machines"
-                  : "Add a local model server in Settings › Local models to chat locally (PC Pictures still work)"
+                  : "Add a local model server in Settings › Agents › Local models to chat locally (PC Pictures still work)"
               }
               disabled={!localReady && !canPaint}
               on={extra}
@@ -853,7 +863,7 @@ export function NewSession({
           {idea?.setup && (
             <p class="id-hint" dir="auto">
               <Icon n="ideas" s={14} />
-              <span>{idea.setup}</span>
+              <span class="pre">{idea.setup}</span>
             </p>
           )}
           <Agents
@@ -1331,18 +1341,24 @@ export function Synth({ id }: { id: string }) {
     </Sheet>
   );
 }
-/** A project out of an idea: the sheet for a new session, filled in. The brief is put together without a model. */
-function Push({ id, suggestionId }: { id: string; suggestionId?: string }) {
-  const [b, e] = useOnce(() => rpc("ideaBrief", { id }), [id]);
+/** A project out of an idea, or of several: the sheet for a new session, filled in. The brief is put together without a model. */
+function Push({ ids, suggestionId }: { ids: string[]; suggestionId?: string }) {
+  const [b, e] = useOnce(() => rpc("ideaBrief", { ids }), [ids.join()]),
+    takes = ids.map((id) => ideas.value.get(id)?.setup || "");
   return b ? (
     <NewSession
       prompt={b.text}
       cwd={b.near || b.fresh || ""}
-      idea={{ id, fresh: b.fresh, setup: ideas.value.get(id)?.setup }}
+      idea={{
+        ids,
+        fresh: b.fresh,
+        // With the numbers of the brief: the model has to be right for the hardest of them.
+        setup: ids.length > 1 ? takes.flatMap((t, n) => (t ? `${n + 1}. ${t}` : [])).join("\n") : takes[0],
+      }}
       suggestionId={suggestionId}
     />
   ) : (
-    <Sheet title="Make it a project">{e ? <p>{e}</p> : <span class="spin" />}</Sheet>
+    <Sheet title={ids.length > 1 ? "Make one project" : "Make it a project"}>{e ? <p>{e}</p> : <span class="spin" />}</Sheet>
   );
 }
 export function Modals() {
@@ -1351,7 +1367,7 @@ export function Modals() {
   return (
     <>
       {m?.m === "new" && <NewSession key={m.edit?.id} {...m} />}
-      {m?.m === "push" && <Push id={m.id} suggestionId={m.suggestionId} />}
+      {m?.m === "push" && <Push key={m.ids.join()} ids={m.ids} suggestionId={m.suggestionId} />}
       {m?.m === "merge" && <MergeIdea id={m.id} />}
       {m?.m === "handoff" && <Handoff uid={m.uid} instruction={m.instruction} suggestionId={m.suggestionId} />}
       {m?.m === "join" && <MergeSheet uids={m.uids} instruction={m.instruction} suggestionId={m.suggestionId} />}
@@ -1370,11 +1386,15 @@ export function Modals() {
       {m?.m === "login" && <Login id={m.id} />}
       {m?.m === "agents" && <AgentsSheet id={m.id} />}
       {m?.m === "help" && <Help at={m.at} />}
+      {m?.m === "keys" && <Keys />}
+      {m?.m === "welcome" && <Welcome />}
       {m?.m === "back" && <BackTo {...m} />}
       {m?.m === "lease" && <LeaseSheet to={m.to} />}
       {m?.m === "sleep" && <SleepSheet />}
       {m?.m === "suggest" && <SuggestSheet key={m.tab || "suggest"} tab={m.tab} />}
       {m?.m === "connect" && <Connect {...m} />}
+      {m?.m === "browse" && <RemoteFileBrowser key={m.path} path={m.path} highlight={m.highlight} />}
+      {m?.m === "cliTerm" && <CliTermSheet uid={m.uid} account={m.account} cwd={m.cwd} title={m.title} />}
       {m?.m === "agent" && (
         <Sheet wide title={m.title || "Subagent"}>
           <AgentTranscript uid={m.uid} agent={m.agent} />
@@ -1405,6 +1425,7 @@ export function Modals() {
         </Sheet>
       )}
       <PromptSheet />
+      <RemoteFolderPicker />
       {q && (
         <Sheet
           title={q.items.length === 1 ? q.items[0].title : "Please confirm"}

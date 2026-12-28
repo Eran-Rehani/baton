@@ -2,7 +2,7 @@
 // gets an empty folder, no tools and nothing of the owner's accounts, it is not among the sessions, and its program ends with the answer.
 // Whatever would need the owner (a permission, paid usage) ends the question instead of being answered here.
 import { AcpDriver } from "./acp.ts";
-import { ClaudeDriver } from "./claude-driver.ts";
+import { ClaudeDriver, claudeReachable } from "./claude-driver.ts";
 import { ClaudeTranscript } from "./claude-index.ts";
 import { CodexDriver } from "./codex.ts";
 import { prefs } from "./config.ts";
@@ -25,7 +25,7 @@ export interface Question {
 export class NoAnswer extends Error {
   constructor(
     message: string,
-    readonly why: "limit" | "login" | "time" | "closing" | "other" = "other",
+    readonly why: "limit" | "login" | "time" | "network" | "closing" | "other" = "other",
     /** When the limit ends. */ readonly until?: number | null,
   ) {
     super(message);
@@ -57,11 +57,27 @@ export async function onceSteps<T>(
   maxTurns = 3,
 ): Promise<T> {
   if (closing) throw new NoAnswer("Baton is closing", "closing");
-  const a = q.account,
-    tr = a.provider === "claude" ? new ClaudeTranscript("") : new Transcript();
+  const a = q.account;
+  if (a.provider === "claude") {
+    let stopProbe: ((e: Error) => void) | undefined;
+    const probing = { stop: (e: Error) => stopProbe?.(e) };
+    open.add(probing);
+    try {
+      const ok = await new Promise<boolean>((ok, no) => {
+        stopProbe = no;
+        claudeReachable().then(ok, () => ok(false));
+      });
+      if (closing) throw new NoAnswer("Baton is closing", "closing");
+      if (!ok) throw new NoAnswer("Couldn’t reach Claude", "network");
+    } finally {
+      open.delete(probing);
+    }
+  }
+  const tr = a.provider === "claude" ? new ClaudeTranscript("") : new Transcript();
   let done = () => {},
     fail: (e: Error) => void = () => {},
-    timer: Timer | undefined;
+    timer: Timer | undefined,
+    checking = false;
   /** The end of the next step. Whatever goes wrong meanwhile ends it. */
   const step = () => {
     clearTimeout(timer);
@@ -91,7 +107,16 @@ export async function onceSteps<T>(
       fail(refusal(why || "Its program has ended"));
     },
     drop() {},
-    status() {},
+    status(_s, text) {
+      if (a.provider !== "claude" || checking || !text || !/^(Couldn’t reach Claude|No reply from Claude)\b/.test(text)) return;
+      checking = true;
+      claudeReachable(true)
+        .then((ok) => {
+          checking = false;
+          if (!ok) fail(new NoAnswer("Couldn’t reach Claude", "network"));
+        })
+        .catch(() => (checking = false));
+    },
     info() {},
     caps() {},
   };
@@ -171,4 +196,6 @@ export async function once<T>(q: Question, read: (answer: string, last: boolean)
     2,
   );
 }
-const refusal = (why: string) => new NoAnswer(why.split("\n")[0].slice(0, 200), aboutLogin(why) ? "login" : "other");
+const NET_ERR = /econnrefused|etimedout|enotfound|enetunreach|ehostunreach|connection error|unable to connect|couldn[’']t reach/i;
+const refusal = (why: string) =>
+  new NoAnswer(why.split("\n")[0].slice(0, 200), aboutLogin(why) ? "login" : NET_ERR.test(why) ? "network" : "other");

@@ -120,6 +120,7 @@ test("a reviewer is write-blocked by the system, not only told so", async () => 
     s = JSON.parse(a[a.indexOf("--settings") + 1]);
   expect(s.sandbox).toMatchObject({ enabled: true, allowUnsandboxedCommands: false });
   expect(s.sandbox.filesystem.denyWrite).toEqual([S.get(c).cwd, home]);
+  expect(s.sandbox.network).toBeUndefined(); // that is for conversations about ideas
   expect(a).toContain("--strict-mcp-config");
   expect(S.get(c).readOnly).toBe(true);
 });

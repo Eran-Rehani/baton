@@ -1,4 +1,4 @@
-// Settings › Pictures: the picture models on the PC, how pictures are made, and how long they are kept. In a session only model, shape and
+// Settings › Tools › Pictures: the picture models on the PC, how pictures are made, and how long they are kept. In a session only model, shape and
 // style can be chosen; everything else is here.
 import { useEffect, useState } from "preact/hooks";
 import type { CardView } from "../core/pictures/card.ts";
@@ -6,7 +6,7 @@ import { MODELS, SHAPES, STYLES, modelOf, styleOf, type PicPrefs, type Shape } f
 import { Btn, Info, Menu, Seg, Toggle } from "./bits.tsx";
 import { plural, tilde } from "./format.ts";
 import { Icon } from "./icons.tsx";
-import { act, isNative, nativeCall, paints, prefs, rpc } from "./store.ts";
+import { act, isNative, paints, pickFolderOnMac, prefs, rpc } from "./store.ts";
 
 type View = CardView & { bytes: number; n: number };
 const mb = (n: number) => (n < 1e9 ? `${Math.max(1, Math.round(n / 1e6))} MB` : `${(n / 1e9).toFixed(1)} GB`);
@@ -181,7 +181,7 @@ export function PictureSettings() {
           <Btn
             icon="folder"
             onClick={async () => {
-              const f = await nativeCall<string>("pickFolder", { path: p.folder || "" });
+              const f = await pickFolderOnMac(p.folder || "");
               if (f) set({ folder: f });
             }}
           >
@@ -191,7 +191,7 @@ export function PictureSettings() {
       </div>
       <Toggle
         label="Agents may ask for pictures"
-        sub="They get only a number. To see one, or to have it in the project, they ask you each time. Never Claude Work. Holds for agents that start from now on"
+        sub="They get only a number. To see one, or to have it in the project, they ask you each time. Not for an account that you keep apart. Holds for agents that start from now on"
         on={p.agents}
         set={(x) => set({ agents: x })}
       />

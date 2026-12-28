@@ -109,6 +109,11 @@ test("trust: a folder nobody has vouched for is asked about on every way into it
   await has(automated, "You said hello");
   await p.ask("send", { uid: automated, text: "and now the phone" });
   await has(automated, "You said and now the phone");
+  // On a trusted folder, a phone can rewind message #2+ in place, but message #1 on Claude (which trashes the old session) stays on the Mac.
+  const msgs = (await call("open", { uid: automated })).items.filter((i: any) => i.k === "user");
+  expect(await said(p.ask("backTo", { uid: automated, item: msgs[0].id }))).toContain("on the Mac");
+  const rewound = await p.ask("backTo", { uid: automated, item: msgs.at(-1).id });
+  expect(rewound.uid).toBe(automated);
 }, 15000);
 test("a session whose folder is gone does not run somewhere else", async () => {
   const u = await start("gemini-antigravity", "work here", { cwd: gone, confirm: [`trust:${gone}`], access: "edits" });

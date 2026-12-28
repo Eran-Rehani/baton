@@ -11,7 +11,7 @@ import { Sheet } from "./Dialogs.tsx";
 import { ago, num, plural, project } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { Diff } from "./Transcript.tsx";
-import { acc, act, go, guarded, isPhone, mayAct, modal, rpc, sessions, toast } from "./store.ts";
+import { acc, act, go, guarded, isPhone, mayAct, modal, revealPathOnMac, rpc, sessions, toast } from "./store.ts";
 
 /** Counts what was done to copies: whatever shows them looks again. */
 export const copyTick = signal(0);
@@ -377,7 +377,7 @@ export const CopyList = ({ rows }: { rows: Row[] }) => (
           </Line>
           <span class="cacts">
             {r.lost ? (
-              <Btn sm kind="quiet" icon="folder" title="Show folder" onClick={() => act(rpc("reveal", { path: r.path }))} />
+              <Btn sm kind="quiet" icon="folder" title="Show folder" onClick={() => revealPathOnMac(r.path)} />
             ) : (
               <>
                 {!r.in && r.commits + r.dirty > 0 && (

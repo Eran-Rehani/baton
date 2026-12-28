@@ -381,6 +381,37 @@ describe("by hand", () => {
 });
 
 describe("from a thought to a project", () => {
+  test("switched on, conversations about ideas read the sites of the list without asking, and no other session does", async () => {
+    const args = () => JSON.parse(readFileSync(join(home, ".claude/last-run.json"), "utf8")).args as string[],
+      talk = async () => {
+        const u = await call("ideaTalk", { id: (await titled("slow thought")).id, account: "claude-1", fresh: true });
+        await until(() => S.get(u)?.status === "idle" && S.get(u)?.turns);
+        return u;
+      },
+      first = (await call("boot")).prefs.ideaWeb;
+    expect(first.on).toBe(false);
+    expect(first.sites).toContain("arxiv.org");
+    expect((await no(call("prefs", { ideaWeb: { on: true, sites: ["*.example.com"] } }))).message).toContain("Not the name of a site");
+    expect((await call("boot")).prefs.ideaWeb).toEqual(first);
+    await call("prefs", { ideaWeb: { on: true, sites: ["https://www.example.org/page", "example.org"] } });
+    expect((await call("boot")).prefs.ideaWeb).toEqual({ on: true, sites: ["example.org"] });
+    const u = await talk(),
+      a = args();
+    expect(a[a.indexOf("--allowedTools") + 1]).toBe("WebSearch,WebFetch(domain:example.org),WebFetch(domain:www.example.org)");
+    // The rules must not come by the settings: from there they open the sites to commands as well.
+    expect(a[a.indexOf("--settings") + 1]).not.toContain("WebFetch");
+    const v = await call("start", { account: "claude-1", cwd: th, prompt: "x", readOnly: true });
+    await until(() => S.get(v)?.status === "idle" && S.get(v)?.turns);
+    expect(args()).not.toContain("--allowedTools");
+    expect(args().join(" ")).not.toContain("deniedDomains");
+    // It counts also when a conversation goes on after a pause, as it stands then.
+    await call("prefs", { ideaWeb: { ...first, on: false } });
+    await call("release", { uid: u });
+    await call("send", { uid: u, text: "Again" });
+    await has(u, "You said Again");
+    expect(args()).toContain("--resume");
+    expect(args()).not.toContain("--allowedTools");
+  });
   test("a conversation: a session of its own that only reads, linked to the entry and marked for the lists", async () => {
     const i = await titled("Two temperatures"),
       u = await call("ideaTalk", { id: i.id });
@@ -401,6 +432,13 @@ describe("from a thought to a project", () => {
     const run = JSON.parse(readFileSync(join(home, ".claude/last-run.json"), "utf8")).args;
     expect(run).toContain("--disallowedTools");
     expect(run[run.indexOf("--model") + 1]).toBe("haiku");
+    // Its commands have no network and see neither logins nor Baton's own data, and nothing is looked up without a question.
+    const { network, filesystem: f } = JSON.parse(run[run.indexOf("--settings") + 1]).sandbox;
+    expect(network).toEqual({ deniedDomains: ["*"] });
+    expect(f.denyWrite).toEqual([S.get(u).cwd, home]);
+    expect(f.denyRead).toEqual(expect.arrayContaining([data, join(home, ".ssh"), join(home, ".codex")]));
+    expect(f.allowRead).toEqual([S.get(u).cwd, expect.stringContaining(join(data, "files/"))]);
+    expect(run).not.toContain("--allowedTools");
     // The model writes the entry anew only from what was said, and only as a proposal.
     expect((await no(call("ideaRewrite", { id: i.id }))).message).toContain("Say something first");
     await call("send", { uid: u, text: "Only for hot stars." });
@@ -485,6 +523,49 @@ describe("from a thought to a project", () => {
     expect(q.conversation.filter((y: any) => y.who === "person").map((y: any) => y.text)).toEqual(["Only far out."]);
     await call("ideaSettle", { id: i.id, use: false });
   }, 20000);
+  test("several ideas become one project: one brief, one session, all of them started; what joins or goes keeps the numbers", async () => {
+    await call("ideaPour", { text: "Quiet mode #Tool\nLoud mode #Tool\nDark mode #Tool\nPaint the fence #Garden" });
+    const l = [await titled("Quiet mode"), await titled("Loud mode"), await titled("Dark mode")],
+      ids = l.map((i) => i.id),
+      fence = await titled("Paint the fence"),
+      n = asked().length,
+      b = await call("ideaBrief", { ids });
+    expect(asked().length).toBe(n); // no model, no quota
+    expect(b).toMatchObject({ title: "3 ideas: Quiet mode, Loud mode and 1 more", fresh: join(h.wb, "projects/tool-ideas") });
+    expect(b.text).toContain("\n1. Quiet mode\n2. Loud mode\n3. Dark mode\n");
+    expect((await call("ideaBrief", { ids: [ids[1], fence.id] })).title).toBe("2 ideas: Loud mode and Paint the fence");
+    // One in a list is what it was before.
+    expect(await call("ideaBrief", { ids: [ids[0]] })).toEqual(await call("ideaBrief", { id: ids[0] }));
+    expect((await no(call("ideaBrief", { ids: [] }))).message).toContain("at least one");
+    expect((await no(call("ideaBrief", { ids: [ids[0], "nothing"] }))).message).toContain("no longer exists");
+    const go = (x: any) => call("ideaPush", { ids, account: "claude-2", cwd: b.fresh, prompt: b.text, model: "opus", access: "ask", ...x });
+    // A start that fails starts none of them.
+    expect((await no(go({}))).message).toContain("Folder not found");
+    for (const i of l) expect((await titled(i.title)).stage).toBe("open");
+    const u = await go({ make: true });
+    await idle(u);
+    for (const i of l) expect(await titled(i.title)).toMatchObject({ stage: "started", session: u });
+    expect((await titled("Paint the fence")).stage).toBe("open");
+    expect(S.get(u)).toMatchObject({ from: ids[0], ideas: ids, title: b.title });
+    expect((await items(u))[0].text).toBe(b.text);
+    // The rest of the category belongs there too.
+    await call("ideaPour", { text: "Slow mode #Tool" });
+    const slow = await titled("Slow mode");
+    expect((await call("ideaBrief", { ids: [slow.id, fence.id] })).near).toBe(b.fresh);
+    // Another entry takes one of them in, and the first one is deleted.
+    await call("ideaMerge", { id: ids[1], into: slow.id });
+    await until(() => S.get(u)?.ideas[1] === slow.id);
+    expect(await titled("Slow mode")).toMatchObject({ session: u, stage: "started" });
+    await call("ideaDelete", { id: ids[0] });
+    await until(() => S.get(u)?.from === slow.id);
+    expect(S.get(u).ideas).toEqual([ids[0], slow.id, ids[2]]);
+    // What goes on in a new session takes all of them along.
+    const nu = await call("carryOn", { uid: u, text: "Go on" });
+    await idle(nu);
+    await until(() => S.get(nu)?.ideas && !S.get(u)?.ideas);
+    expect(S.get(nu)).toMatchObject({ from: slow.id, ideas: [ids[0], slow.id, ids[2]] });
+    for (const t of ["Slow mode", "Dark mode"]) expect((await titled(t)).session).toBe(nu);
+  }, 30000);
   test("the refusal for a personal folder holds here as well, and a deleted entry leaves its conversation in the archive", async () => {
     const i = await titled("Three temperatures"),
       cv = join(h.wb, "personal-site/new");

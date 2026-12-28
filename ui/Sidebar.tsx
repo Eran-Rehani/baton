@@ -1,31 +1,45 @@
+// The left side of the Mac's window: the rail with the places and what is left of every account, and the list of sessions. The phone shows
+// the same list on a page of its own.
 import { Fragment } from "preact";
+import { useRef } from "preact/hooks";
 import type { Session } from "../core/types.ts";
-import { Badge, Btn, Marks, Menu, Since } from "./bits.tsx";
-import { pctLeft, project, span } from "./format.ts";
+import { Badge, Btn, Empty, Marks, Menu, Ring, Since, byRight, toneOf, useThumb } from "./bits.tsx";
+import { model, pctLeft, plural, project, span, statusWord } from "./format.ts";
 import { Icon, Mark } from "./icons.tsx";
 import { archived, away, filter, fold, group, isShut, nearEnd, sections, showAway, type Section } from "./list.ts";
+import { carried, carry, over } from "./drag.tsx";
+import { Slide } from "./look.ts";
 import { machineName } from "./Remote.tsx";
-import { SelectBar, folderMenu, leave, pick, pickAll, picked, picking, select, useLongPress } from "./Select.tsx";
+import { HostPill } from "./RemoteHost.tsx";
+import { Behind, SelectBar, folderMenu, leave, pick, pickAll, picked, picking, putAway, select, swipes, useLongPress } from "./Select.tsx";
 import { SleepChip } from "./Sleep.tsx";
+import { useSwipe } from "./touch.ts";
 import {
   accounts,
   act,
   active,
   armedCount,
   beside,
+  commands,
   connections,
   expiring,
   go,
   ideaNews,
   indexing,
+  isBusy,
+  isNative,
   isPhone,
+  keepInView,
+  look,
   mayAct,
   modal,
   needs,
   palette,
   prefs,
   quotas,
+  revealPathOnMac,
   rpc,
+  sideOpen,
   slow,
   systems,
   team,
@@ -34,11 +48,14 @@ import {
   type View,
 } from "./store.ts";
 
+/** Pages that belong to a place without having one of their own. */
+const HOME: Partial<Record<View["v"], View["v"]>> = { ensemble: "relay", machine: "systems", connection: "connections", idea: "ideas" };
 const Nav = ({
   to,
   icon,
   label,
   short,
+  keys,
   n,
   tone,
 }: {
@@ -46,20 +63,110 @@ const Nav = ({
   icon: string;
   label: string;
   short?: string;
+  keys: string;
   n?: number;
   tone?: string;
-}) => (
-  <button
-    type="button"
-    class={`nav ${view.value.v === to || (to === "relay" && view.value.v === "ensemble") || (to === "systems" && view.value.v === "machine") || (to === "connections" && view.value.v === "connection") || (to === "ideas" && view.value.v === "idea") ? "on" : ""}`}
-    title={label}
-    aria-label={label}
-    onClick={() => go({ v: to } as View)}
-  >
-    <Icon n={icon} s={17} />
-    <small>{short || label}</small>
-    {n ? <span class={`cnt ${tone || ""}`}>{n}</span> : null}
+}) => {
+  const on = (HOME[view.value.v] ?? view.value.v) === to;
+  return (
+    <button
+      type="button"
+      class={`nav ${on ? "on" : ""}`}
+      title={label}
+      data-keys={keys}
+      aria-label={label}
+      aria-current={on ? "page" : undefined}
+      onClick={() => go({ v: to } as View)}
+    >
+      <Icon n={icon} s={19} />
+      <small>{short || label}</small>
+      {n ? (
+        <span class={`cnt ${tone || ""}`} key={n}>
+          {n}
+        </span>
+      ) : null}
+    </button>
+  );
+};
+/** What is left of every account, one gauge each. */
+const Caps = () => (
+  <button type="button" class="caps" aria-label="Capacity" onClick={() => go({ v: "capacity" })}>
+    {accounts.value
+      .filter((a) => a.enabled && a.installed && quotas.value.find((q) => q.account === a.id)?.windows.length)
+      .map((a) => {
+        const q = quotas.value.find((x) => x.account === a.id)!,
+          w = q.windows.find((x) => x.id === q.binding),
+          v = w ? pctLeft(w.used) : null,
+          next = a.id === expiring.value;
+        return (
+          <span
+            key={a.id}
+            class={`k-${a.color}`}
+            title={
+              a.signedOut
+                ? `${a.label} is signed out`
+                : `${a.label}: ${v == null ? "unknown" : v + "% left"}${w?.resetsAt ? `, resets in ${span(w.resetsAt - slow.value)}` : ""}${next ? "\nUse this first, it expires soonest" : ""}`
+            }
+          >
+            <Ring v={a.signedOut ? null : v} s={31} w={3} tone={toneOf(v, prefs.value?.reserve[a.id]?.week)} stale={w?.stale} />
+            <small class={a.signedOut ? "out" : next ? "next" : ""}>{a.badge}</small>
+          </span>
+        );
+      })}
   </button>
+);
+/** The rail at the left edge of the window. */
+export function Rail() {
+  const box = useRef<HTMLDivElement>(null),
+    warn = systems.value.filter((m) => m.state === "bad" || m.state === "warn").length,
+    asks = needs.value.length;
+  useThumb(box);
+  return (
+    <nav class="rail" aria-label="Places">
+      <div class="rail-t" data-drag>
+        <Mark s={19} />
+      </div>
+      <div class="navs" ref={box}>
+        <Nav to="now" icon="now" label="Now" keys="⌘1" n={asks || unread.value.length} tone={asks ? "need" : "live"} />
+        <Nav to="relay" icon="relay" label="Relay" keys="⌘2" n={armedCount.value} />
+        <Nav to="capacity" icon="capacity" label="Capacity" keys="⌘3" />
+        <Nav to="insights" icon="insights" label="Insights" keys="⌘4" />
+        <Nav to="systems" icon="systems" label="Machines" keys="⌘5" n={warn} tone="warn" />
+        <Nav
+          to="connections"
+          icon="connections"
+          label="Connections"
+          short="Connect"
+          keys="⌘6"
+          n={connections.value.filter((c) => c.on && c.state === "signin").length}
+          tone="warn"
+        />
+        <Nav to="ideas" icon="ideas" label="Ideas" keys="⌘7" n={ideaNews.value} tone="live" />
+      </div>
+      <span class="sp" data-drag />
+      <Caps />
+      <div class="rail-b">
+        <SleepChip />
+        <Btn
+          sm
+          kind={`quiet ${view.value.v === "settings" ? "on" : ""}`}
+          icon="settings"
+          title="Settings (⌘,)"
+          onClick={() => go({ v: "settings" })}
+        />
+      </div>
+    </nav>
+  );
+}
+/** Shows the list or puts it away. It stands beside the list and not in it, so that it is there for both. */
+export const SideToggle = () => (
+  <Btn
+    sm
+    kind="quiet side-x"
+    icon="list"
+    title={`${sideOpen.value ? "Hide" : "Show"} the sessions (⌃⌘S)`}
+    onClick={() => commands.sidebar()}
+  />
 );
 /** A click opens a session; with two on the screen it takes the place of the one in use. With ⌥ it opens next to it. */
 export function openRow(uid: string, e?: MouseEvent) {
@@ -75,26 +182,37 @@ const within = (uid: string) => {
   const v = view.value;
   return v.v === "session" && [v.uid, v.beside].some((u) => u && (u === uid || team(uid).some((k) => k.uid === u)));
 };
-/** A right click opens the menu that stands at the end of the row. */
-const byRight = (e: MouseEvent) => {
-  const m = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(".menu-b");
-  if (!m || isPhone || (e.target as HTMLElement).closest(".pop")) return;
-  e.preventDefault();
-  if (!m.parentElement!.querySelector(".pop")) m.click();
-};
+/** The line below the title: what it does now. The phone has room for one in every row, and says where it belongs. */
+function second(s: Session): [text: string, need?: boolean] | null {
+  if (s.status === "waiting" || s.status === "error") return [statusWord(s), true];
+  if (s.status === "working" || s.status === "starting") return [statusWord(s)];
+  const at = team(s.uid).filter(isBusy).length;
+  if (at) return [`${plural(at, "agent")} at work`];
+  if (!isPhone) return null;
+  return [[s.private ? "Private" : project(s.project), s.place ? machineName(s.place) : "", model(s.model)].filter(Boolean).join(" · ")];
+}
 /** A session in the list. "sec": the section it stands in; an agent below its lead has none and cannot be selected on its own. */
-export function Row({ s, sub, sec = "" }: { s: Session; sub?: boolean; sec?: string }) {
+export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?: string; /** Its name for Slide. */ at?: string }) {
   const v = view.value,
+    line = !sub && (isPhone || look.value.rows !== "compact") ? second(s) : null,
     canSelect = !sub && !s.private,
     choose = picking.value && canSelect,
     on = choose && picked.value.has(s.uid),
-    hold = useLongPress(() => select(s.uid, sec), isPhone && mayAct.value && canSelect && !picking.value);
+    hold = useLongPress(() => select(s.uid, sec), isPhone && mayAct.value && canSelect && !picking.value),
+    row = useRef<HTMLDivElement>(null),
+    face = useRef<HTMLButtonElement>(null),
+    swipe = isPhone && mayAct.value && canSelect && !choose;
+  useSwipe(row, face, swipe, swipes(s));
   return (
     <div
-      class={`row-s ${sub ? "sub" : ""} ${s.private ? "priv-r" : ""} ${choose ? "choose" : ""} ${on || (!choose && v.v === "session" && (v.uid === s.uid || v.beside === s.uid)) ? "on" : ""} ${s.unread ? "unread" : ""}`}
-      onContextMenu={byRight}
+      ref={row}
+      class={`row-s ${swipe ? "swp" : ""} ${sub ? "sub" : ""} ${s.private ? "priv-r" : ""} ${choose ? "choose" : ""} ${on || (!choose && v.v === "session" && (v.uid === s.uid || v.beside === s.uid)) ? "on" : ""} ${s.unread ? "unread" : ""} ${carried.value?.includes(s.uid) ? "gone" : ""}`}
+      data-key={at}
+      data-uid={s.uid}
+      onContextMenu={(e) => byRight(e, e.currentTarget)}
     >
       <button
+        ref={face}
         type="button"
         class="hit-a"
         role={choose ? "checkbox" : undefined}
@@ -122,14 +240,22 @@ export function Row({ s, sub, sec = "" }: { s: Session; sub?: boolean; sec?: str
         {choose && <span class="bx">{on && <Icon n="check" s={11} />}</span>}
         {s.private ? <Icon n="lock" s={14} c="priv-i" /> : null}
         <Badge a={s.account} />
-        <span class="rt" dir="auto">
-          {s.title}
+        <span class="rb">
+          <span class="rt" dir="auto">
+            {s.title}
+          </span>
+          {line && (
+            <span class={`rs ${line[1] ? "need" : ""}`} dir="auto">
+              {line[0]}
+            </span>
+          )}
         </span>
         <span class="rm">
           <Marks s={s} />
           <Since s={s} />
         </span>
       </button>
+      {swipe && <Behind s={s} />}
       {!choose && (
         <Menu
           button={
@@ -157,6 +283,7 @@ export function Row({ s, sub, sec = "" }: { s: Session; sub?: boolean; sec?: str
                     icon: "pin",
                     run: () => act(rpc("pin", { uid: s.uid, v: !s.pinned })),
                   },
+                  isNative && !s.archived && { label: "Keep in view", icon: "pip", on: s.inView, run: () => keepInView(s) },
                   !sub && { label: "Move to a folder…", icon: "folder", run: () => (modal.value = { m: "folder", uids: [s.uid] }) },
                   !sub && { label: "Select (⌘ click)", icon: "check", run: () => select(s.uid, sec) },
                   "-",
@@ -165,12 +292,12 @@ export function Row({ s, sub, sec = "" }: { s: Session; sub?: boolean; sec?: str
                     icon: "plus",
                     run: () => (modal.value = { m: "new", cwd: s.copy?.gone ? s.project : s.cwd, account: s.account, place: s.place }),
                   },
-                  !s.place && !s.copy?.gone && { label: "Show in Finder", icon: "ext", run: () => act(rpc("reveal", { path: s.cwd })) },
+                  !s.place && !s.copy?.gone && { label: "Show in Finder", icon: "ext", run: () => revealPathOnMac(s.cwd) },
                   "-",
                   {
                     label: s.archived ? "Restore" : "Archive",
                     icon: s.archived ? "undo" : "archive",
-                    run: () => act(rpc("archive", { uid: s.uid, v: !s.archived })),
+                    run: () => (s.archived ? act(rpc("archive", { uid: s.uid, v: false })) : putAway([s])),
                   },
                   !sub && { label: "Delete…", icon: "trash", danger: true, run: () => (modal.value = { m: "delete", uids: [s.uid] }) },
                 ]
@@ -208,38 +335,22 @@ export const Filter = () => {
     />
   );
 };
+/** What stands where in the list, for the movement when it changes. */
+const orderOf = (l: Section[]) =>
+  l.map((x) => `${x.key}${isShut(x.key) ? "-" : `+${x.list.slice(0, x.n).map((s) => s.uid)}`}`).join("|") + (away.value ? "~" : "");
 export function Sidebar() {
-  const warn = systems.value.filter((m) => m.state === "bad" || m.state === "warn").length,
-    s = sections();
+  const s = sections();
   return (
-    <nav class="side" aria-label="Sessions">
+    <aside class="side" aria-label="Sessions">
       <div class="side-t" data-drag>
-        <span class="brand">
-          <Mark s={16} />
-          Baton
+        <h2>
+          Sessions
           {indexing.value && <span class="spin" title="Reading the history of your agents" />}
-        </span>
+        </h2>
+        <span class="sp" />
         <Btn sm kind="quiet" icon="spark" title="Suggestions & History (⇧⌘S)" onClick={() => (modal.value = { m: "suggest" })} />
-        <SleepChip />
-        <Btn sm kind="quiet" icon="search" title="Search (⌘K)" onClick={() => (palette.value = true)} />
         <Btn sm kind="quiet" icon="lock" title="New private session (⇧⌘N)" onClick={() => (modal.value = { m: "new", priv: true })} />
         <Btn sm kind="quiet" icon="plus" title="New session (⌘N)" onClick={() => (modal.value = { m: "new" })} />
-      </div>
-      <div class="navs">
-        <Nav to="now" icon="now" label="Now" n={needs.value.length || unread.value.length} tone={needs.value.length ? "need" : "live"} />
-        <Nav to="relay" icon="relay" label="Relay" n={armedCount.value} />
-        <Nav to="capacity" icon="capacity" label="Capacity" />
-        <Nav to="insights" icon="insights" label="Insights" />
-        <Nav to="systems" icon="systems" label="Machines" n={warn} tone="warn" />
-        <Nav
-          to="connections"
-          icon="connections"
-          label="Connections"
-          short="Connect"
-          n={connections.value.filter((c) => c.on && c.state === "signin").length}
-          tone="warn"
-        />
-        <Nav to="ideas" icon="ideas" label="Ideas" n={ideaNews.value} tone="live" />
       </div>
       <div class={`side-s ${away.value ? "arch" : ""}`}>
         {away.value ? (
@@ -249,7 +360,11 @@ export function Sidebar() {
             <span class="sp" />
           </>
         ) : (
-          <span class="side-sh">Sessions</span>
+          <button type="button" class="srch" aria-label="Search" onClick={() => (palette.value = true)}>
+            <Icon n="search" s={14} />
+            Search
+            <kbd>⌘K</kbd>
+          </button>
         )}
         <Btn
           sm
@@ -261,44 +376,17 @@ export function Sidebar() {
         </Btn>
         <Filter />
       </div>
-      <div class="side-l" onScroll={nearEnd}>
+      <Slide class="side-l" order={orderOf(s)} onScroll={nearEnd} onPointerDown={carry}>
         <List s={s} head={false} />
-      </div>
+      </Slide>
       {picking.value ? (
         <SelectBar />
       ) : (
         <div class="side-b">
-          <button type="button" class="caps" title="Capacity" onClick={() => go({ v: "capacity" })}>
-            {accounts.value
-              .filter((a) => a.enabled && a.installed && quotas.value.find((q) => q.account === a.id)?.windows.length)
-              .map((a) => {
-                const q = quotas.value.find((x) => x.account === a.id)!,
-                  w = q.windows.find((x) => x.id === q.binding),
-                  v = w ? pctLeft(w.used) : null;
-                return (
-                  <span
-                    title={
-                      a.signedOut
-                        ? `${a.label} is signed out`
-                        : `${a.label}: ${v == null ? "unknown" : v + "% left"}${w?.resetsAt ? `, resets in ${span(w.resetsAt - slow.value)}` : ""}`
-                    }
-                  >
-                    <i class={v != null && v <= 5 ? "bad" : v != null && v <= 20 ? "low" : ""} style={{ "--v": `${v ?? 0}%` } as any} />
-                    <small class={a.signedOut ? "out" : a.id === expiring.value ? "next" : ""}>{a.badge}</small>
-                  </span>
-                );
-              })}
-          </button>
-          <Btn
-            sm
-            kind={`quiet ${view.value.v === "settings" ? "on" : ""}`}
-            icon="settings"
-            title="Settings (⌘,)"
-            onClick={() => go({ v: "settings" })}
-          />
+          <HostPill />
         </div>
       )}
-    </nav>
+    </aside>
   );
 }
 /** The list in its sections, or the archive. The phone shows the same one on a page. */
@@ -313,7 +401,15 @@ export const List = ({ s, head = true }: { s: Section[]; head?: boolean }) => (
     {s.map((x) => (
       <Sec key={x.key} x={x} />
     ))}
-    {!s.some((x) => x.n) && !indexing.value && <p class="quiet pad">{away.value ? "Nothing is archived" : "No sessions"}</p>}
+    {!s.some((x) => x.n) &&
+      !indexing.value &&
+      (filter.value || away.value ? (
+        <p class="quiet pad">{away.value ? "Nothing is archived" : "No sessions"}</p>
+      ) : (
+        <Empty icon="sessions" title="No sessions yet">
+          {isPhone ? "Start one with +" : "Start one with ⌘N. What your agents did before appears here by itself."}
+        </Empty>
+      ))}
   </>
 );
 const Sec = ({ x }: { x: Section }) => {
@@ -322,8 +418,12 @@ const Sec = ({ x }: { x: Section }) => {
     on = picking.value ? uids.filter((u) => picked.value.has(u)).length : 0,
     news = !open && x.list.some((s) => s.unread);
   return (
-    <section class={`sec ${x.folder ? "fld" : ""}`}>
-      <div class="sec-h" onContextMenu={byRight}>
+    <section
+      class={`sec ${x.folder ? "fld" : ""} ${over.value?.key === x.key && over.value.to !== "page" ? "take" : ""}`}
+      data-sec={x.key}
+      data-drop={x.folder || (x.key === "pinned" ? "pin" : !away.value && x.key.startsWith("g:") ? "out" : undefined)}
+    >
+      <div class="sec-h" data-key={`h:${x.key}`} onContextMenu={(e) => byRight(e, e.currentTarget)}>
         <button type="button" aria-expanded={open} onClick={() => fold(x.key)}>
           {x.folder && <Icon n="folder" s={14} />}
           <span dir="auto">{x.title}</span>
@@ -353,7 +453,8 @@ const Sec = ({ x }: { x: Section }) => {
       {open &&
         x.list.slice(0, x.n).map((s) => (
           <Fragment key={s.uid}>
-            <Row s={s} sec={x.key} />
+            {/* A folder can hold what stands above as well, so there the name of the row has the folder in it. */}
+            <Row s={s} sec={x.key} at={x.folder ? `${x.key}:${s.uid}` : s.uid} />
             {/* Its agents: while one of them is looked at, and always those that need the owner. */}
             {!picking.value &&
               team(s.uid)

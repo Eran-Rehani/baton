@@ -6,14 +6,26 @@ import { account, prefs } from "./config.ts";
 import type { Notice } from "./notices.ts";
 import { send, type PushMessage } from "./push.ts";
 import { whenSignedOut } from "./signin.ts";
-import { log, run } from "./util.ts";
+import { log, now, run } from "./util.ts";
 import { forPhone, type Telling } from "./wording.ts";
 
 const IDLE = 180; // seconds without mouse or keyboard after which the owner counts as away
 const WAIT = Number(process.env.BATON_AWAY_WAIT) || 60_000;
 
-/** Is somebody at the Mac? Asked only when there is something to tell. */
+/** Connected Mac shells (including a remote MacBook) report whether the owner is actively at that Mac. */
+const shellPresence = new Map<string, { atMac: boolean; until: number }>();
+export function setShellAtMac(clientId: string, active: boolean | null, ttl = 45_000) {
+  if (active === null) shellPresence.delete(clientId);
+  else shellPresence.set(clientId, { atMac: active, until: now() + ttl });
+}
+
+/** Is somebody at the Mac (either this host or a connected paired Mac client)? Asked only when there is something to tell. */
 export async function atMac(): Promise<boolean> {
+  const t = now();
+  for (const [id, v] of shellPresence) {
+    if (v.until <= t) shellPresence.delete(id);
+    else if (v.atMac) return true;
+  }
   if (process.env.BATON_AWAY) return process.env.BATON_AWAY === "0";
   const [lock, idle] = await Promise.all([
     run(["/usr/sbin/ioreg", "-n", "Root", "-d1"], { timeout: 3000 }),

@@ -19,43 +19,50 @@ export function startOverleaf(key: string) {
       return r.stdout.toString();
     },
     asked: string[] = [];
-  const srv = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(req) {
-      const u = new URL(req.url),
-        given = req.headers.get("authorization");
-      asked.push(given ? "with key" : "without");
-      if (given !== `Basic ${Buffer.from(`git:${key}`).toString("base64")}`)
-        return new Response("", { status: 401, headers: { "www-authenticate": 'Basic realm="Git"' } });
-      const p = Bun.spawn(["git", "http-backend"], {
-        env: {
-          ...env,
-          GIT_PROJECT_ROOT: root,
-          GIT_HTTP_EXPORT_ALL: "1",
-          PATH_INFO: u.pathname,
-          QUERY_STRING: u.search.slice(1),
-          REQUEST_METHOD: req.method,
-          CONTENT_TYPE: req.headers.get("content-type") || "",
-          HTTP_CONTENT_ENCODING: req.headers.get("content-encoding") || "",
-          GIT_PROTOCOL: req.headers.get("git-protocol") || "",
-          REMOTE_USER: "git",
-        },
-        stdin: new Uint8Array(await req.arrayBuffer()),
-        stdout: "pipe",
-        stderr: "ignore",
-      });
-      const b = Buffer.from(await new Response(p.stdout).arrayBuffer()),
-        i = b.indexOf("\r\n\r\n"),
-        h = new Headers();
-      let status = 200;
-      for (const l of b.subarray(0, i).toString().split("\r\n")) {
-        const [k, v] = l.split(/: (.*)/s);
-        k.toLowerCase() === "status" ? (status = +v.slice(0, 3)) : h.set(k, v);
-      }
-      return new Response(b.subarray(i + 4), { status, headers: h });
-    },
-  });
+  const serve = () =>
+    Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const u = new URL(req.url),
+          given = req.headers.get("authorization");
+        asked.push(given ? "with key" : "without");
+        if (given !== `Basic ${Buffer.from(`git:${key}`).toString("base64")}`)
+          return new Response("", { status: 401, headers: { "www-authenticate": 'Basic realm="Git"' } });
+        const p = Bun.spawn(["git", "http-backend"], {
+          env: {
+            ...env,
+            GIT_PROJECT_ROOT: root,
+            GIT_HTTP_EXPORT_ALL: "1",
+            PATH_INFO: u.pathname,
+            QUERY_STRING: u.search.slice(1),
+            REQUEST_METHOD: req.method,
+            CONTENT_TYPE: req.headers.get("content-type") || "",
+            HTTP_CONTENT_ENCODING: req.headers.get("content-encoding") || "",
+            GIT_PROTOCOL: req.headers.get("git-protocol") || "",
+            REMOTE_USER: "git",
+          },
+          stdin: new Uint8Array(await req.arrayBuffer()),
+          stdout: "pipe",
+          stderr: "ignore",
+        });
+        const b = Buffer.from(await new Response(p.stdout).arrayBuffer()),
+          i = b.indexOf("\r\n\r\n"),
+          h = new Headers();
+        let status = 200;
+        for (const l of b.subarray(0, i).toString().split("\r\n")) {
+          const [k, v] = l.split(/: (.*)/s);
+          k.toLowerCase() === "status" ? (status = +v.slice(0, 3)) : h.set(k, v);
+        }
+        return new Response(b.subarray(i + 4), { status, headers: h });
+      },
+    });
+  // Git names the address in its messages, and Baton reads 403 in them as a refused key.
+  let srv = serve();
+  while (/40[34]/.test(String(srv.port))) {
+    void srv.stop(true);
+    srv = serve();
+  }
   const work = (id: string) => join(root, "co", id),
     put = (dir: string, files: Record<string, string>) => {
       for (const [p, t] of Object.entries(files)) {

@@ -11,6 +11,7 @@ import { placeOf } from "./machines/index.ts";
 import { unwatched } from "./policy.ts";
 import { quotaOf, reserved } from "./quota.ts";
 import * as relay from "./relay.ts";
+import { elsewhere } from "./standby.ts";
 import type { Account, Run, Trigger, TriggerDo, TriggerWhen } from "./types.ts";
 import { clock, expand, log, now, oneLine, rid } from "./util.ts";
 
@@ -297,7 +298,7 @@ function look(was: Trigger) {
     settle(t);
     t = find(t.id);
   }
-  if (!t?.repeat || t.state !== "armed") return;
+  if (!t?.repeat || t.state !== "armed" || elsewhere(t)) return;
   if (t.dueAt && t.dueAt <= now()) return due(t);
   // Worked out again every time: the clock or the time zone of this Mac may have changed. A clock that was a little fast and is corrected
   // must not bring a time back that has been dealt with; one that was days ahead does not hold up the schedule.

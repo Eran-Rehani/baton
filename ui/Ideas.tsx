@@ -1,18 +1,19 @@
 // The owner's ideas: a field for whatever is on their mind, the entries that a model has made of it, and one entry with the
 // conversation about it at its side. A model changes no entry by itself: what it wants to change is shown first.
 import type { ComponentChildren } from "preact";
-import { batch, effect, signal, untracked } from "@preact/signals";
+import { batch, computed, effect, signal, untracked } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { thinkerOf } from "../core/advice.ts";
 import type { Pour } from "../core/ideas.ts";
 import type { Idea, Kind, Remark, Stage, Words } from "../core/sorting.ts";
 import type { Session } from "../core/types.ts";
-import { Badge, Btn, Empty, Info, Menu, Seg, State } from "./bits.tsx";
+import { Badge, Btn, Empty, Info, Menu, Seg, State, Toggle } from "./bits.tsx";
 import { Sheet } from "./Dialogs.tsx";
 import { finding } from "./Find.tsx";
-import { ago, when } from "./format.ts";
+import { ago, plural, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { Page } from "./Pages.tsx";
+import { useLongPress } from "./Select.tsx";
 import { Grip, Pane } from "./Session.tsx";
 import { Md } from "./Transcript.tsx";
 import {
@@ -20,6 +21,7 @@ import {
   accounts,
   act,
   askRecap,
+  asks,
   caps,
   go,
   goBack,
@@ -29,6 +31,7 @@ import {
   mayAct,
   modal,
   online,
+  palette,
   pours,
   prefs,
   ready,
@@ -360,6 +363,95 @@ const matches = (i: Idea, words: string[]) => {
     .toLowerCase();
   return words.every((w) => t.includes(w));
 };
+/** What the list shows, and in which order: the newest category first. */
+const listed = computed(() => {
+  const words = query.value.toLowerCase().split(/\s+/).filter(Boolean),
+    // Who searches means every state: the entry may be done since.
+    of = STATES.find(([k]) => k === state.value)!,
+    l = newest().filter((i) => (!kind.value || i.kind === kind.value) && (words.length ? matches(i, words) : of[2](i))),
+    groups = [...new Set(l.map((i) => i.category))].map((c) => ({ c, l: l.filter((i) => i.category === c) }));
+  return { words, of, groups, flat: groups.flatMap((g) => g.l.map((i) => i.id)) };
+});
+
+// ---------------------------------------------------------------- several at once
+export const selecting = signal(false);
+/** In the order in which they were selected, which is that of the brief. It stays while something else is searched for. */
+const selected = signal<Set<string>>(new Set());
+/** Where a selection with ⇧ begins. */
+let first = "";
+const select = (id?: string) =>
+  batch(() => {
+    selecting.value = true;
+    selected.value = new Set(id ? [id] : []);
+    first = id || "";
+  });
+const leave = () =>
+  batch(() => {
+    selecting.value = false;
+    selected.value = new Set();
+  });
+function pick(id: string, shift?: boolean) {
+  if (!selecting.value) return select(id);
+  const s = new Set(selected.value),
+    l = listed.value.flat,
+    a = l.indexOf(first),
+    b = l.indexOf(id);
+  if (shift && a >= 0 && b >= 0) for (const x of l.slice(Math.min(a, b), Math.max(a, b) + 1)) s.add(x);
+  else {
+    if (!s.delete(id)) s.add(id);
+    first = id;
+  }
+  selected.value = s;
+}
+effect(() => {
+  if (!selecting.value) return;
+  const k = (e: KeyboardEvent) => {
+    // In the search field Escape empties the field first.
+    if (e.key !== "Escape" || modal.value || asks.value || palette.value || document.querySelector(".pop:not(.out)")) return;
+    if ((e.target as HTMLElement).closest?.(".id-find") && query.value) return;
+    e.preventDefault();
+    e.stopPropagation();
+    leave();
+  };
+  document.addEventListener("keydown", k, true);
+  return () => document.removeEventListener("keydown", k, true);
+});
+effect(() => {
+  if (view.value.v !== "ideas" && selecting.peek()) leave();
+});
+const MOST = 24; // as many as the core takes
+/** Stands below the list while entries are selected, on a phone in place of the tabs. */
+export function IdeaBar() {
+  // One that was deleted meanwhile does not count.
+  const l = [...selected.value].filter((id) => ideas.value.has(id)),
+    flat = listed.value.flat,
+    full = flat.length > 0 && flat.every((id) => selected.value.has(id));
+  return (
+    <div class="selb id-sel" role="toolbar" aria-label="Selected entries">
+      <header>
+        <b>{l.length ? `${l.length} selected` : "Select entries"}</b>
+        <span class="sp" />
+        <button
+          type="button"
+          class="tl"
+          onClick={() => (selected.value = full ? new Set(l.filter((id) => !flat.includes(id))) : new Set([...l, ...flat]))}
+        >
+          {full ? "None" : "All"}
+        </button>
+        <Btn
+          kind="solid"
+          icon="handoff"
+          disabled={!l.length || l.length > MOST}
+          title={l.length > MOST ? `Up to ${MOST} at once` : l.length > 1 ? "One session carries out all of them" : undefined}
+          onClick={() => push(l)}
+        >
+          {l.length === 1 ? "Make it a project" : "Make one project"}
+        </Btn>
+        <Btn sm kind="quiet" icon="x" title={isPhone ? "Done" : "Done (Esc)"} onClick={leave} />
+      </header>
+    </div>
+  );
+}
 const Talks = ({ s }: { s?: Session }) =>
   s ? (
     <span class="mk" title="Talked about">
@@ -368,10 +460,17 @@ const Talks = ({ s }: { s?: Session }) =>
   ) : null;
 function Row({ i, all }: { i: Idea; /** Of any state, so it is said. */ all?: boolean }) {
   const done = i.stage === "done",
-    icon = <Icon n={iconOf(i)} s={16} />;
+    icon = <Icon n={iconOf(i)} s={16} />,
+    choose = selecting.value,
+    on = choose && selected.value.has(i.id),
+    hold = useLongPress(() => select(i.id), isPhone && mayAct.value && !choose);
   return (
-    <div class={`id-row ${alive(i) ? "" : "past"}`}>
-      {i.kind === "todo" && mayAct.value ? (
+    <div class={`id-row ${alive(i) ? "" : "past"} ${choose ? "choose" : ""} ${on ? "on" : ""}`}>
+      {choose ? (
+        <span class="id-tick" onClick={(e) => pick(i.id, e.shiftKey)}>
+          <span class="bx">{on && <Icon n="check" s={11} />}</span>
+        </span>
+      ) : i.kind === "todo" && mayAct.value ? (
         <button type="button" class="id-tick" title={done ? "Not done yet" : "Done"} onClick={() => stage(i, done ? "open" : "done")}>
           {icon}
         </button>
@@ -380,7 +479,23 @@ function Row({ i, all }: { i: Idea; /** Of any state, so it is said. */ all?: bo
           {icon}
         </span>
       )}
-      <button type="button" class="ln-m" onClick={() => go({ v: "idea", id: i.id })}>
+      <button
+        type="button"
+        class="ln-m"
+        role={choose ? "checkbox" : undefined}
+        aria-checked={choose ? on : undefined}
+        onPointerDown={hold.onPointerDown}
+        onPointerMove={hold.onPointerMove}
+        onPointerUp={hold.onPointerUp}
+        onPointerCancel={hold.onPointerCancel}
+        onPointerLeave={hold.onPointerLeave}
+        onContextMenu={(e) => isPhone && mayAct.value && e.preventDefault()}
+        onClick={(e) => {
+          if (hold.swallow()) return;
+          if (choose || (mayAct.value && !isPhone && (e.metaKey || e.shiftKey))) pick(i.id, e.shiftKey);
+          else go({ v: "idea", id: i.id });
+        }}
+      >
         <span class="ln-t">
           <b dir="auto">{i.title}</b>
           <span dir="auto">{line(i.text)}</span>
@@ -404,7 +519,7 @@ function Group({ c, l, all }: { c: string; l: Idea[]; all: boolean }) {
         ) : (
           <span dir="auto">{c || "Without a category"}</span>
         )}
-        {c && mayAct.value && !isPhone && !naming && (
+        {c && mayAct.value && !isPhone && !naming && !selecting.value && (
           <Menu
             align="left"
             button={
@@ -430,17 +545,13 @@ function Group({ c, l, all }: { c: string; l: Idea[]; all: boolean }) {
 }
 export function Ideas() {
   useEffect(wantIdeas, []);
-  const words = query.value.toLowerCase().split(/\s+/).filter(Boolean),
-    // Who searches means every state: the entry may be done since.
-    of = STATES.find(([k]) => k === state.value)!,
+  const { words, of, groups } = listed.value,
     every = newest(),
-    l = every.filter((i) => (!kind.value || i.kind === kind.value) && (words.length ? matches(i, words) : of[2](i))),
-    groups = [...new Set(l.map((i) => i.category))],
     lines = pours.value.filter((p) => !read.value.has(p.id));
   return (
     <Page
       title="Ideas"
-      info="What you write is stored first, word for word. Then a model makes entries of it, sorts them, and adds its own thoughts and what kind of model each would take. You can talk about each of them, and make a project of it when it is ready."
+      info="What you write is stored first, word for word. Then a model makes entries of it, sorts them, and adds its own thoughts and what kind of model each would take. You can talk about each of them, and make a project of it when it is ready, or one project of several."
     >
       {mayAct.value && <PourBox />}
       {lines.length > 0 && (
@@ -476,6 +587,16 @@ export function Ideas() {
               })
             }
           />
+          {mayAct.value && every.length > 1 && (
+            <button
+              type="button"
+              class={`chip ${selecting.value ? "on" : ""}`}
+              title={isPhone ? "Select several" : "Select several (⌘ click)"}
+              onClick={() => (selecting.value ? leave() : select())}
+            >
+              Select
+            </button>
+          )}
           <label class="id-find">
             <Icon n="search" s={14} />
             <input
@@ -488,16 +609,17 @@ export function Ideas() {
           </label>
         </div>
       )}
-      {groups.map((c) => (
-        <Group key={c} c={c} l={l.filter((i) => i.category === c)} all={!!words.length} />
+      {groups.map((g) => (
+        <Group key={g.c} c={g.c} l={g.l} all={!!words.length} />
       ))}
-      {loaded.value && !l.length && !(lines.length && !every.length) && (
+      {loaded.value && !groups.length && !(lines.length && !every.length) && (
         <Empty icon="ideas" title={every.length ? "Nothing here" : "Nothing kept yet"}>
           {every.length
             ? null
             : "Ideas, things to do, questions, half a thought: write them down as they come, several at once if you like."}
         </Empty>
       )}
+      {selecting.value && !isPhone && <IdeaBar />}
     </Page>
   );
 }
@@ -933,7 +1055,7 @@ const remove = (i: Idea) =>
     danger: true,
     run: () => act(rpc("ideaDelete", { id: i.id }).then(() => go({ v: "ideas" }))),
   });
-const push = (i: Idea) => (modal.value = { m: "push", id: i.id });
+const push = (ids: string[]) => (modal.value = { m: "push", ids });
 function EntryActs({ i }: { i: Idea }) {
   if (!mayAct.value) return null;
   const on = alive(i);
@@ -947,14 +1069,14 @@ function EntryActs({ i }: { i: Idea }) {
       />
       {!isPhone && !sessions.value.has(i.chat || "") && <TalkBtn i={i} />}
       {!isPhone && on && !i.session && (
-        <Btn kind="solid" icon="handoff" onClick={() => push(i)}>
+        <Btn kind="solid" icon="handoff" onClick={() => push([i.id])}>
           Make it a project
         </Btn>
       )}
       <Menu
         button={<Btn kind="quiet" icon="more" title="More" />}
         items={() => [
-          !!i.session && { label: "Make another project of it", icon: "handoff", run: () => push(i) },
+          !!i.session && { label: "Make another project of it", icon: "handoff", run: () => push([i.id]) },
           i.stage === "away"
             ? { label: "Take it out again", icon: "undo", run: () => stage(i, i.session ? "started" : "open") }
             : { label: "Put away", icon: "archive", run: () => stage(i, "away") },
@@ -1023,7 +1145,7 @@ export function IdeaView({ id, chat }: { id: string; chat?: string }) {
               <TalkBtn i={i} />
             )}
             {alive(i) && !i.session && (
-              <Btn kind="solid" onClick={() => push(i)}>
+              <Btn kind="solid" onClick={() => push([i.id])}>
                 Make it a project
               </Btn>
             )}
@@ -1134,7 +1256,57 @@ export function IdeaModel() {
           ]}
         />
       </div>
+      <IdeaWeb />
     </section>
+  );
+}
+/** What conversations about ideas may look up by themselves. The core checks the list (core/sites.ts). */
+function IdeaWeb() {
+  const web = prefs.value!.ideaWeb,
+    [text, setText] = useState<string | null>(null),
+    set = (x: Partial<typeof web>) => act(rpc("prefs", { ideaWeb: { ...web, ...x } }));
+  return (
+    <>
+      <Toggle
+        label="Look things up without asking"
+        sub="Conversations about ideas with Claude search the web and read the sites below by themselves. Any other site still asks"
+        on={web.on}
+        set={(on) => set({ on })}
+      />
+      <div class="toggle">
+        <span>
+          <b>
+            Sites they may read{" "}
+            <Info>
+              These conversations can also read your files, and a page can try to talk an agent into passing something on. So add only sites
+              where nobody but the publisher sees what is asked for: no pastebins, link shorteners, forms or pages that anybody can host.
+              Commands in these conversations have no network at all. Other agents than Claude have no such list and keep their own ways.
+            </Info>
+          </b>
+          <small>{plural(web.sites.length, "site")}. A change counts when a conversation starts or wakes up</small>
+        </span>
+        <Btn sm onClick={() => setText(text === null ? web.sites.join("\n") : null)}>
+          {text === null ? "Show" : "Close"}
+        </Btn>
+      </div>
+      {text !== null && (
+        <>
+          <textarea
+            class="field"
+            rows={12}
+            spellcheck={false}
+            aria-label="Sites, one a line"
+            value={text}
+            onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+          />
+          <div class="row">
+            <Btn sm kind="solid" onClick={async () => (await set({ sites: text.split("\n") })) && setText(null)}>
+              Save
+            </Btn>
+          </div>
+        </>
+      )}
+    </>
   );
 }
 /** For the search over everything. */

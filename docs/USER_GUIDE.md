@@ -2,9 +2,19 @@
 
 ## The window
 
-The icons on top: **Now** (what needs you, what works, what finished), **Relay** (comparisons, scheduled messages, links between
-sessions), **Capacity**, **Insights** (tokens and API-equivalent cost), **Machines**, **Connections**, **Ideas**. Hold the pointer over
-anything for its meaning.
+The rail at the left edge has your places: **Now** (what needs you, what works, what finished), **Relay** ([the last hours](#the-last-hours),
+comparisons, scheduled messages, links between sessions), **Capacity**, **Insights**, **Machines**, **Connections**, **Ideas**. Below them a small gauge for each account shows
+what is left of it; a click leads to *Capacity*. The moon prepares for [sleep](#preparing-for-sleep), the wheel opens the settings.
+
+Beside the rail stand the sessions. What works says in a second line what it does. ⌃⌘S, or the button at the top left, gives the room of this list
+to the page and brings it back; its edge can be dragged, and a double click there gives it its usual width.
+
+Hold the pointer over anything for its meaning and its keys; over a session of the list for its whole title, its last answer, its tasks and where it
+works. A right click on a row opens its menu where the pointer is. *Settings › Appearance* has
+light and dark, seven accents, the size of the text, a list with closer rows, and what stands outside the window. ⌘/ shows all shortcuts.
+
+The settings stand in groups: *Agents* (with your local models), *Safety*, *Appearance*, *Notifications*, *Tools* (pictures, ideas, history, saved
+prompts), *Devices* (iPhone, another Mac) and *Data* (backup, archive, deleted sessions). ⌘K finds each of them by what it is about.
 
 The coloured tiles are the accounts: C1, C2, CW, CX, AG, OC, and LO for local models. At the end of a row:
 
@@ -20,7 +30,24 @@ The coloured tiles are the accounts: C1, C2, CW, CX, AG, OC, and LO for local mo
 The funnel above the list shows one agent only, groups the sessions by project, brings out the runs of your automations, or shows the
 archive.
 
+### The last hours
+
+*Now* has the last twelve hours of all agents as a small picture, *Relay* the whole of it: 12 hours, 24 hours or three days. Every account has a
+lane, and in it the sessions stand side by side where they ran at the same time. The line in the accent colour is now; what comes after it is
+planned: scheduled messages, and the moment at which the 5-hour window of an account begins anew. A click opens the session.
+
+- **Red** is the time in which an agent had asked you something and nobody answered. The sum above the picture counts it once, however many of
+  them waited at the same time. The other work is added up, so a day can have more than 24 hours of it.
+- **Pale** means about. Baton writes down exactly what it has seen itself, for two weeks. For the time before that, and for work in a terminal
+  while Baton was closed, it goes by the files of the agents, which are exact to about five minutes. Antigravity's say nothing about it, so its part
+  begins with this version.
+- Private sessions are never in it, and a deleted session goes from it as well.
+
 ## Keeping order
+
+**Drag** a session into a folder to put it there, or onto what stands below the folders to take it out again. A folder that is closed opens when
+you hold something over it. Dragged onto the page, a session opens there; if there is one already, to the left or the right of it, whichever half
+you choose. If several are selected, they go together. Esc takes it back while you drag, and *Undo* afterwards.
 
 **Select** several sessions with the *Select* button above the list, with ⌘ click, or everything up to a row with ⇧ click. *All* in the
 line of a section takes the whole section, for example what stands under *Earlier*. A bar below the list says what can be done with them.
@@ -35,8 +62,9 @@ line of a section takes the whole section, for example what stands under *Earlie
 - **Merge** makes one new session out of several, see [below](#merging-sessions).
 - **Delete** asks first, and says what becomes of each, see [below](#deleting-sessions).
 
-The menu of a single row (⋯, or a right click) has all of this but *Merge*. On the phone, long-press any session on *Now* or *Sessions* (or
-tap *Select* at the top of *Sessions*) to select it and tap others to add them.
+The menu of a single row (⋯, or a right click) has all of this but *Merge*. On the phone, draw a row to the left for *Pin* and *Archive*, or to the
+right to mark it as unread; long-press any session on *Now* or *Sessions* (or tap *Select* at the top of *Sessions*) to select it and tap others to
+add them.
 
 ### Merging sessions
 
@@ -53,13 +81,13 @@ stored, so that uses no quota. Reading them the first time does; the sheet says 
 - **The old ones** go to the archive, unless you switch that off in the sheet. Messages that were planned for them go to the new one. The
   timers of their agents end, and the new session is told of them, so that it can set again what is still needed. If you write to an old
   one, it is back in the list. The session that leads the research stays as it is.
-- **Claude Work** gets no personal conversation, only a written brief of it, as with a hand-off.
+- **An account that you keep apart** (*Settings › Safety*) gets no personal conversation, only a written brief of it, as with a hand-off.
 
 ### Deleting sessions
 
 | where the session ran | what happens |
 |---|---|
-| Claude on this Mac, local models | Baton keeps it for 30 days. *Undo* brings it back at once, *Settings › Deleted sessions* later. Claude Code itself does not know it any more |
+| Claude on this Mac, local models | Baton keeps it for 30 days. *Undo* brings it back at once, *Settings › Data › Deleted sessions* later. Claude Code itself does not know it any more |
 | Codex, OpenCode, Antigravity | their own program deletes it, at once and for good |
 | on another machine | not possible, because Baton only reads there. Archive it instead |
 
@@ -72,7 +100,10 @@ used still counts under *Insights*. The daily copies from before still hold its 
 
 ## Finding, quoting, two at a time
 
-- **⌘K** searches everything: sessions, the words in all conversations, machines, ideas, saved prompts, commands, and this guide.
+- **⌘K** searches everything: sessions, the words in all conversations, machines, ideas, saved prompts, commands, settings, and this guide. Beside
+  the list stands what the marked one is, for a session the end of its last answer. ⌥Return opens a session beside the one on the screen.
+- **A long conversation** has its requests as marks at the right edge. With the pointer there they become a list; a click brings one to the top, and
+  ⌃⌘↑ ⌃⌘↓ go from one to the next.
 - **⌘F** finds words in the open conversation, also in parts that are not on the screen yet. Return goes to the one before, ⇧Return to the
   next.
 - **⌘\\** puts a second session next to the open one; a click in the list with ⌥ held does the same. Drag the line between the two to change
@@ -109,7 +140,7 @@ From elsewhere: `open -a Baton <folder>` or `open 'baton://new?dir=~/workspace/r
 
 **⇧⌘N** (or the lock icon beside **+** on the Mac and iPhone) opens a disappearing private chat.
 
-- **Accounts:** personal accounts only (Claude Work is excluded). Switch on **Extra private (Local only)** to use only local text models
+- **Accounts:** all but one that you keep apart. Switch on **Extra private (Local only)** to use only local text models
   and local PC Pictures so nothing leaves your Mac and Windows PC.
 - **Disappearing chat (never in the sidebar):** private chats do not appear in the sidebar, the Now page, search, or Back/Forward history.
   As soon as you leave the conversation (navigate elsewhere, click **End & wipe**, close the window, or disconnect), everything is wiped
@@ -134,7 +165,7 @@ A name in braces, like `{paper}` or `{main worry}`, is a gap: after inserting, t
 goes to the next; on the phone tap its name below the text. A gap stands by itself, so braces in code and formulas stay as they are. The
 sheet in which you edit a prompt shows what will be asked.
 
-*Settings › Saved prompts* is the place to rename, change, order and delete them. A phone can use prompts and save new ones.
+*Settings › Tools › Saved prompts* is the place to rename, change, order and delete them. A phone can use prompts and save new ones.
 
 ## Permission levels
 
@@ -158,26 +189,48 @@ Each tool has its own modes; Baton maps these levels to the nearest one. OpenCod
 - **Commands in the background:** what Claude has left running stands below the conversation. Click a command to read what it prints. The
   square stops this one, and the agent goes on.
 - Every message and update shows when it was sent; a line marks a new day. Hold the pointer over a step for its time.
-- **⌘I** shows context use, tasks, edited files, cost and the repository's uncommitted changes; in a separate copy everything that was
+- The small ring in the message field shows how full the conversation is. A click there has *Summarize it now*, for Claude, and going on in a new
+  session.
+- **⌘I** shows context use, tasks and how many of them are done, edited files, cost and the repository's uncommitted changes; in a separate copy everything that was
   changed since it was made, committed or not. **⌃`** opens a shell in the
   session's folder, set to the session's account.
 
 ## Going back to an earlier message
 
-Under each of your messages to Claude and Codex is an arrow, *Go back to here*. It makes a copy of the conversation that ends before that
-message, and puts the message into the field, so that you can write it differently. The old session stays as it is.
+Under each of your messages to Claude and Codex is an arrow, *Go back to here*. It rewinds the session in place to before that message and
+puts the message back into the field, so that you can write it differently. On Claude's very first message—where there is no earlier point
+inside the same session—Baton starts a fresh session with the same settings and moves the old one to the trash (on the Mac). Use *Branch*
+when you want to keep both timelines side by side.
 
-With Claude, *Put the files back as they were then* undoes the edits as well. The sheet says which files that are and how many lines. It
-covers what Claude has edited itself; what its commands have changed stays. The files can be put back on the Mac only, and while the agent
-does not work.
+With Claude, *Put the files back as they were then* is switched on by default when Claude has file checkpoints to revert, and the sheet
+says which files that are and how many lines. Switch it off if you only want to rewind the conversation. It covers what Claude has edited
+itself; what its commands have changed stays.
 
 A message that you sent into a running turn is no place to go back to. Take the one before it.
+
+## When a safety check stops a message
+
+The newest Claude models have automatic safety checks, for example for biology and cybersecurity, and they sometimes stop harmless work too.
+By itself Claude Code would then go on with an older model for the rest of the session. In your sessions a card asks you first:
+
+- **Rewrite the message** takes it out of the conversation and puts it back into the field, with what you had attached. Write it differently and
+  send it. The model stays the same.
+- **Say how to go on** stands there when it was not your message, but something that came up while the agent worked. Only the last step is taken
+  out of the conversation; what was done before it stays, and so do the files. A message to go on with is ready in the field. Change it as you like.
+- **Go on with Opus 5**, or whichever model Claude Code offers, changes the model of this session until you choose another one.
+
+You can also leave the card and write a new message: that counts as the first answer. If the same place is stopped once more, the reason is
+probably further up in the conversation. Then a new session helps, or *Go back to here* at an earlier message. The checks belong to the model;
+Baton cannot switch them off, and it is not told what exactly they object to.
+
+Agents that work for another agent ask nobody. They go on with the older model, and a line in their conversation says so. Helpers inside Claude
+Code end with an error instead, and the agent that has started them decides what to do.
 
 ## Working with several agents
 
 - **Summary** (the spark) summarizes everything important since your last message, also while the agent is still working. It runs Haiku on
   the eligible Claude subscription whose quota expires first, falls back to the next one if needed, and shows up in a small box below the
-  last message without entering the session's context (never sends personal sessions to Claude Work). Use **Refresh** to update it mid-run,
+  last message without entering the session's context (sessions of other accounts go to Claude Work only if you allow that under *Settings › Safety*). Use **Refresh** to update it mid-run,
   or **×** to hide it; sending a new message clears it.
 - **Suggestions & History** (**Suggest** on the Now page, the spark in the sidebar, or `⇧⌘S`) maintains one unified `HISTORY.md` log of all
   past sessions (dates, canonical project, what was done, where each left off) and uses it to suggest **3 sessions to continue** (in-session
@@ -186,7 +239,7 @@ A message that you sent into a running turn is no place to go back to. Take the 
   session is still warm, Baton also compacts it cheaply before its cache expires); clicking **Update History** catches up everything on demand, and
   clicking **Suggest** catches up recent activity and verifies top candidates (git commits, FTS, session tails) before showing the cards.
   Active autonomous research sessions with live timers are never interrupted. Configure auto-updates and your consistent Claude models
-  (Haiku/Sonnet for History, Sonnet/Opus for Suggestions, picked from Claude 1 or Claude 2 by soonest expiry) under *Settings › History &
+  (Haiku/Sonnet for History, Sonnet/Opus for Suggestions, picked from Claude 1 or Claude 2 by soonest expiry) under *Settings › Tools › History &
   Suggestions*. All agents in Baton can also search this log efficiently through the read-only `history` tool.
 - **Cross-check** (the shield) starts an independent review by another model family. The reviewer can run commands to check things but
   cannot change your files (Antigravity asks before every change instead). *Send back* returns its findings to the original agent, which
@@ -209,6 +262,7 @@ you make the plots."*
 - **You see each of them.** They stand below the conversation of the agent that leads, with their model, how long they have worked, and a
   square that stops one. A click opens one beside it, where you can read along and write to it.
 - **Their questions** stand in the session that leads, on the Now page and on the phone.
+- **A safety check** that stops one of them changes its model, see [When a safety check stops a message](#when-a-safety-check-stops-a-message).
 - **None may do more than its lead.** Each gets the level that you have set for its account, but never more than the lead has, and never
   *Full*. They start no agents of their own. What would need your yes is not started: an account that is not allowed in this folder,
   has reached its limit or is kept for you, and a model that bills per token.
@@ -263,7 +317,7 @@ Mac's clock, so 08:00 stays 08:00 when the clocks change.
 
 - A message goes to the same session every time. A new session is started every time and named after the request and the day; that is made
   and changed on the Mac only.
-- Whether you trust a folder or it is part of your work is asked when you make the schedule. Full access and models that bill per token are not
+- Whether you trust a folder is asked when you make the schedule. Full access and models that bill per token are not
   possible for what starts by itself. At the levels *Ask* and *Edits* a run waits for you as soon as it asks.
 - **Skipped** is what was missed while the Mac slept or Baton was closed, and a time at which the last run is still working. You are told
   once, and it goes on with the next time.
@@ -272,11 +326,25 @@ Mac's clock, so 08:00 stays 08:00 when the clocks change.
 
 The Relay page shows the next time and how the last run ended; click that to open its session. ⋯ has *Run now*, *Pause*, *Edit* and *Delete*.
 
+## Capacity
+
+A gauge for each account: outside what is left of the week, inside of the five hours, and as a number the smaller of both, because that one stops
+the work. Beside it the week as a line. It ends at the dot, which is now; the dots after it go on at the pace of the last hours, and the words below
+say what comes of it: used up on Tuesday, or 12% that will expire. The thin dashes are what even use would look like.
+
+*Use first* marks the account whose week ends soonest: what is left there would be lost first. The line at the top has all weekly resets of the
+next days. Pale values are older than half an hour. *Refresh* asks for new ones and uses no quota.
+
+## The company's account
+Claude Work works like your other accounts, and what it is used for is up to you. *Settings › Safety › Keep Claude Work apart* changes that with one
+click: then it works in your work folders only, asks elsewhere, and reads nothing from sessions of other accounts. *Baton may choose Claude Work
+by itself* is for summaries, History and ideas, which read your sessions without asking; it is off as well. [What each of them does](SECURITY.md).
+
 ## Limits and your reserve
 
 When a limit ends a turn, the session **goes on by itself after the reset**, like Claude Code in a terminal, and for every agent whose reset
-is known. It says when, and offers *Hand off* and *Don't*. The same holds after a stop at your reserve or before paid usage. Only Claude Work
-waits for you after a stop before paid usage, and says so.
+is known. It says when, and offers *Hand off* and *Don't*. The same holds after a stop at your reserve or before paid usage. Only an
+account that you keep apart waits for you after a stop before paid usage, and says so.
 
 A session goes on up to three times in a row, and only if the reset is less than a day away; otherwise it offers *After reset*. Your own
 message, Stop, or a hand-off takes its place. The Mac has to be awake: if it slept through the reset by more than half an hour, the session
@@ -317,7 +385,9 @@ summarizes at all. *Its own* is what you have chosen there with `/autocompact`.
   is set to *When I am away*, the phone rings at once when the Mac is locked or was not used for three minutes, and otherwise only when a
   question stays open for a minute.
 - **What they say:** who it is, what it wants or has done, and the beginning of the text, also on the lock screen. *Show message text* on the
-  phone (the gear on the Now page) switches the text off for this phone, *Hide message text* in the Mac's settings for all.
+  phone (*Control › This phone*) switches the text off for this phone, *Hide message text* in the Mac's settings for all.
+- **A Claude login that ends soon** is announced four days ahead and once more on the last day, between 9:00 and 21:00, with the command that
+  renews it. Baton takes the date from AI Quota Bar.
 - **Agents can write to you** when you ask for it: *"Tell me on the phone when the fit has converged."* This rings, and stays on the Now page
   until you put it away.
 - **Scripts on the Mac** can do the same, also while Baton is closed. A message with the same `--key` replaces the one before:
@@ -326,9 +396,38 @@ summarizes at all. *Its own* is what you have chosen there with `/autocompact`.
 ~/Applications/Baton.app/Contents/MacOS/baton-core notify --title "Backup" --body "The disk is full" --key backup
 ```
 
+## The menu bar and quick entry
+
+The baton in the menu bar of the Mac has a bright trail while agents work, and a red dot with a number when somebody needs you. A click shows who that
+is, what works and how far it has come, what is finished, [the last twelve hours](#the-last-hours), and what is left. A click on a session opens it. Nothing is approved there: for that you
+need the whole question in front of you. A right click opens the window.
+
+**⌃⌥⌘Space** opens a field above whatever you are doing. ⏎ takes what you typed into a new session, where you still choose the agent and start it. ⌘⏎
+keeps it under *Ideas* and lets you go on. Esc closes it, and what you typed is still there the next time.
+
+A right click on Baton in the Dock lists who needs you. *Settings › Appearance* switches the menu bar and the quick entry off.
+
+### Kept in view
+
+**Keep in view**, in the menu of a session, puts it into a small panel above all other apps. It says what the agent does and how many of its tasks are
+done, turns red when it needs you, and shows a green dot when it has finished, until you have read the answer. As long as Baton itself is in front, or
+nothing happens in what you keep in view, the panel is not there.
+
+- A click opens the session in Baton. Nothing is approved in the panel, for the same reason as in the menu bar.
+- With the pointer on it a cross appears that lets it go. Drag the panel to where it disturbs you least; it stays there, also on other desktops and
+  beside apps in full screen.
+- *Settings › Appearance › Working agents above other apps* shows all that work there, not only what you have chosen. What you put away with the cross
+  comes back when something else happens in it, for example when it asks you something.
+
+When you share your screen, others see the titles in it.
+
 ## On your iPhone
 
-**Settings › iPhone** shows what is missing. Once:
+Four places at the bottom: *Now*, *Sessions*, *Ideas* and *Control*, which has everything else as tiles that already say what is going on. The round
+button starts a session. Draw a page down to refresh it, a sheet down to close it, a row to the side for what can be done with it; whatever you archive
+that way has *Undo* for some seconds. *Control › This phone* has notifications and a light or dark of its own.
+
+**Settings › Devices › iPhone** shows what is missing. Once:
 
 1. Install Tailscale on the iPhone and sign in with the same account as on the Mac.
 2. Turn on HTTPS certificates in the Tailscale console (DNS page). This puts the Mac's Tailscale name into a public register.
@@ -358,12 +457,20 @@ thought, *Keep for later*.
 - **Talk about it** opens a conversation next to the entry, with the model that sorts or, through the arrow, with another account. It only
   talks and changes no files. It is not listed among your sessions. *Update the entry* lets the model write down what has come out of it;
   you see what would change and decide.
+- **Looking things up:** in Settings › Tools › Ideas you can let these conversations search the web and read the sites of a list without asking, one
+  list for all of them. It is off until you switch it on. Any other site still asks, also one that a listed site leads to. The list begins
+  with what your sessions had opened before; add a site with its whole name, one a line. This is for Claude; the other agents have no such list.
 - **Make it a project** starts a normal session with a strong model. The brief is put together from the entry and the conversation, uses no
   quota, and can be edited. The folder is one of your projects or a new one, which is made when you start.
+- **Several as one project:** *Select* above the list, ⌘ click, or ⇧ click for everything up to a row; on the phone also a long press. The
+  selection stays while you search for the next one. *Make one project* starts a single session with one numbered brief. It leaves the order
+  to the agent, lets it use other agents at the same time, and asks for one round of testing at the end, for all of them together. All of the
+  ideas become *Started*. The agent ticks each one off when it is finished and tested, so *Done* is what the agent says: *Open again* in the
+  entry takes it back. Above the conversation, *Began as 3 of your ideas* shows how far they are.
 - **If no model can be used**, the text waits and is sorted by itself later. *Sort again* tries at once, *Keep it as one entry* does without.
 - **Agents** can put something here too when you mention it in passing ("that would be something for later"). The entry says who brought it.
 - **Who reads this:** Sonnet, on the Claude account whose quota expires first. If no Claude account can answer, a similar model of another
-  provider does. In Settings › Ideas you can choose any model of your subscriptions instead. Never Claude Work, unless you choose it there.
+  provider does. In Settings › Tools › Ideas you can choose any model of your subscriptions instead. Claude Work only if you choose it there or allow it under *Safety*.
 - **Deleting** an entry deletes your text too, unless another entry came from the same text. A conversation about it moves to the archive,
   and the daily copies from before still hold the entry.
 
@@ -387,19 +494,22 @@ An account is connected once and can then be used by all agents, without changin
   permissions back. If you change a rule while a card is open, the card goes.
 - **Google** asks its own question before sending, sharing and deleting. The first time for each of these, Baton asks as well, until it has
   seen that Google really does.
-- **Agents** decides who may use it. Claude Work is off until you allow it, for company data.
+- **Agents** decides who may use it. An account that you keep apart is off until you allow it.
 - **Overleaf projects** also get a folder in `~/Overleaf`. Start a session there (＋) to work on a chapter with everything at hand, compile
   it, and let the agent send the result. The folder follows Overleaf file by file; a file that you have changed is left alone until it is
   sent. Files that LaTeX makes stay on the Mac. If a co-author has changed the same lines, nothing is overwritten. The folder holds plain
   files: Baton keeps what Git needs elsewhere, so a Git of your own in it changes nothing.
 - Files from mails and from Drive are kept in Baton's folder for two weeks.
 
+The first page of the connections says when each was used last, and **Lately** what your agents looked at or changed there, with those that you refused. A
+click opens the session in which it was. The page of a connection has the same for that one alone.
+
 Sessions that run in a terminal have no connections. *Take over* brings them into Baton.
 
 ## Local models
 
 Agents can also work with models on your own machines: this Mac, the PC, or a Mac mini later. They use no quota, and what you say to them
-stays with you. **Settings › Local models**:
+stays with you. **Settings › Agents › Local models**:
 
 - **Find** looks on all your machines that are on, for Ollama, LM Studio and similar servers. **Add** takes a machine and a port, or an
   address in your own network. Nothing is installed on the other machines; Baton uses your SSH access.
@@ -437,12 +547,12 @@ agent of the session does not see it. Esc brings the message field back.
 **When something else uses the PC**, such as a game or a research job, Baton says what it is and asks. It never ends anything that it has not
 started itself. Its own picture server ends after five minutes without a picture, and by itself if your Mac disappears.
 
-**Settings › Pictures** has the rest: the usual models, shape, size and style, how long pictures are kept, a folder that gets a copy of each, and
+**Settings › Tools › Pictures** has the rest: the usual models, shape, size and style, how long pictures are kept, a folder that gets a copy of each, and
 whether the iPhone may make them. Pictures belong to their session: they are deleted with it, and come back with it for 30 days. The copies on
 the PC are deleted as soon as the picture is here.
 
 **Agents may ask for pictures** if you switch that on there. An agent gets only a number; you see the picture. When it wants to look at one, or
-to have it as a file in the project, you are asked for that picture. Claude Work does not get this.
+to have it as a file in the project, you are asked for that picture. An account that you keep apart does not get this.
 
 | Model | for | takes about |
 |---|---|---|
@@ -453,8 +563,11 @@ to have it as a file in the project, you are asked for that picture. Claude Work
 
 ## Machines
 
-Each card shows load, memory, graphics and the fullest disk; green, clock and red count jobs that run, wait and failed.
+Each card shows load, memory, graphics and the fullest disk; green, clock and red count jobs that run, wait and failed. A click leads to the page of the
+machine: what is in use there at this moment, each with the line of the last minutes, how full the disks are, its jobs, and the agents that work there.
 
+- **The line** ends at the last answer. It goes back as far as somebody has looked without a long pause, at most an hour, and says so. Dots stand for the
+  time that nobody knows. This Mac looks at itself once a minute, so its line is there as soon as you come; the others are not asked for that.
 - **Jobs**: click one for its details and the end of its output. The bell tells you when it is over, on the Mac or the phone. *Cancel job*
   asks first.
 - **Files**: click to look into texts and pictures; the arrow copies a file to Downloads.
@@ -516,6 +629,9 @@ closes the agent in the terminal and continues the same conversation in Baton. T
 
 ## Insights
 
+The tiles at the top compare with the same time before, when there is one. The calendar shows half a year, whatever is chosen above: the stronger the
+colour, the more was used on that day compared with the others.
+
 Tokens by day, project, model and session, with what they would cost at API list prices. The helpers inside Claude Code count with their
 session; agents that a session has started are sessions of their own here, and in all totals. Your plans are flat fees, so this is a measure
 of use, not a bill. For Codex no price list exists on this Mac: it counts in *Tokens*, and *Price* says *no price*. If
@@ -527,27 +643,67 @@ Closing the window leaves Baton in the Dock. If agents work, messages are schedu
 whether to stay in the background. Idle agents go to sleep after ten minutes to free memory; their next message wakes them with the full
 conversation.
 
+## Updating Baton
+The last lines of *Settings* say which build is installed (its commit and when it was built; the version number alone does not tell two builds
+apart), and whether a newer one is ready and in which folder. *With changes* means that it also has something that was not committed.
+
+An update waits until no agent works, no agent waits for a timer, no picture is being made and no terminal is open. While one waits, the same
+place names what it waits for, and *Cancel* gives it up. Only one waits at a time: a newer build takes the place of an older one. A build that lacks
+something the installed one has is refused, unless `--older` is given. In Terminal, `scripts/install.sh --status` and `--cancel` do the same.
+
 ## Preparing for sleep
 
 **⇧⌘L** (or the moon icon in the top bar / **I'm leaving** on the Now page) opens the sleep sheet before you close the lid or shut down:
 
 - **I'm leaving now:** asks running agents to finish their current step cleanly (with a manual *Stop now* or *Skip wrap-up* if you are in a
   hurry), compacts all live large warm conversations (200k+ tokens, Claude and Codex) in parallel before their caches expire, shows any
-  waiting permission or question cards inline, closes remote SSH sessions cleanly, and tells you when it is **Safe to close the lid**. Local
-  background commands and private sessions stay alive in memory across sleep.
+  waiting permission or question cards inline, closes remote SSH sessions cleanly, and tells you when it is **Safe to close the lid**.
+- **What stands still** is in the list too: idle agents with a command in the background or a timer of their own, for example one that needs the
+  Mac awake tomorrow at 11:52. Local background commands and private sessions stay in memory across sleep and go on after it.
 - **Leaving in X min:** immediately compacts large idle conversations, tells working agents when you plan to leave so they avoid starting
-  long new tasks, and starts final wrap-up and compaction three minutes before departure.
-- **Returning on wake & "I'm back":** lid-closed macOS DarkWakes are ignored so agents stay safely paused overnight. When you open the Mac
-  and network returns (or when Baton restarts after *Quit Baton when ready*), paused agents resume automatically, missed one-shot reminders
-  fire (daily/weekly repeating schedules still skip), overdue agent timers are nudged, and remote SSH sessions wait cleanly until reachable.
-  A **Back from sleep** banner stays visible until dismissed, and an **I'm back** button is always available on the Now page and in the
-  sleep sheet so you can explicitly confirm you're back and re-verify that every paused, queued, or interrupted session has resumed.
+  long new tasks, and starts final wrap-up and compaction three minutes before departure. If you cancel, whoever stopped early goes on.
+- **Back within the hour** (a switch, for one departure) pauses without compacting, because caches last about an hour. If you stay away longer, long
+  conversations go on from a hand-over.
+- **Quit Baton when ready** (a switch, for one departure) closes the app as well. Until you open Baton again, planned messages wait and your phone does
+  not reach it. After the next start an agent that had asked you something asks again, one whose background command ended with Baton looks how far it
+  came, and Baton keeps the timers that agents had set and tells them when they are due.
+- **In the closed Mac** nothing runs. macOS wakes for some seconds now and then; an agent that wakes up by itself in one of them is held until you
+  are back, and a network that comes back meanwhile starts nobody.
+- **If you do not go after all**, that ends by itself: as soon as you give an agent work, or after a quarter of an hour in which you use the Mac.
+
+**Coming back.** When you open the Mac and the internet answers (a Wi-Fi with a login page does not count), paused agents go on by themselves. Each hears
+how long the Mac slept and what to look at first: background commands, timers that came due, a turn that was cut off. An agent that had said that nothing
+is left to do is not disturbed. A message that waited for an agent arrives after the turn that was interrupted. Missed one-shot reminders run,
+daily and weekly ones skip, and sessions on other machines wait until those are reachable.
+
+The **Back from sleep** report stays until you dismiss it, and says what has become of everybody: told to go on, working, finished, failed, waiting for
+you. When a connection breaks again right away, Baton tries up to three times. **I'm back**, on the Now page and in the sheet, tries again whatever was left.
+**Leave them paused** stops the waiting, for example for a cluster that you cannot log in to now: they stay in the list of the sheet until you press
+*I'm back*, leave the next time, or write to them.
+
+## Another Mac
+Your sessions, agents and files can live on a Mac that is always on, such as a Mac mini at home. The MacBook shows them in the same window, from
+wherever you are, and you can close it while they work. An agent can do the move: [MAC_MINI_SETUP.md](MAC_MINI_SETUP.md).
+
+- **At the foot of the side bar** stands which Mac you see. A click there shows the files of the other Mac, or changes to this one.
+- **A PDF or another file** in a conversation is fetched and opens in the usual app of the MacBook. *Show in Finder* shows the files of the other
+  Mac instead, where you can open or save them. What you save lies in the downloads of the MacBook. A change you make to such a file stays on the
+  MacBook.
+- **Terminals** open in Baton's window and run on the other Mac. They end when the connection does; sessions do not.
+- **Signing in** to a connected account opens your browser here.
+- **Closing the MacBook** needs no preparation. When you open it again, the window reconnects by itself. While you are at the MacBook, the phone
+  rings as if you were at the other one.
+- **If the other Mac cannot be reached**, a bar offers *Work on this Mac*, and a Baton that is just opened does that by itself. You see the sessions
+  of this Mac and can begin new ones. When the other one is back, the window returns to it, unless you have begun something here: then it asks.
+- What you begin on this Mac stays on this Mac and goes on there. Schedules from before the pairing, your phone and the second backup belong to the
+  other one.
 
 ## Shortcuts
 
 | | | | |
 |---|---|---|---|
 | ⌘N | new session | ⇧⌘N | new private session |
+| ⌃⌥⌘Space | quick entry, from anywhere | ⌃⌥⌘B | show or hide Baton, from anywhere |
 | ⌘K | search and commands | ⌘1 … ⌘7 | Now, Relay, Capacity, Insights, Machines, Connections, Ideas |
 | ⇧⌘A | the agent that needs me | ⇧⌘L | prepare for sleep (I'm leaving) |
 | ⌘[ ⌘] | back, forward | ⌥⌘↑ ⌥⌘↓ | previous, next session |
@@ -556,7 +712,8 @@ conversation.
 | ⌘' | quote what is selected | ⌘P | make a picture, or back to the message |
 | ← → | versions of a picture, when it is large | ⌘I | details |
 | ⌘\\ | two sessions side by side | ⌃` | terminal |
-| ⌘? | this guide | ⌃⌥⌘B | show or hide Baton, from anywhere |
+| ⌘? | this guide | ⌘/ | all shortcuts |
+| ⌃⌘↑ ⌃⌘↓ | previous, next request in a conversation | ⌃⌘S | hide or show the list of sessions |
 | ⌘, | settings | ⌘ click, ⇧ click | select sessions in the list |
 | ⌥ click | open a session beside the other | ⇧⌘S | suggestions & session history |
 
@@ -567,16 +724,22 @@ conversation.
   Baton's permissions. Without the switch macOS asks once for each place and remembers the answer.
 - **No notifications on the Mac**: the Now page says so and opens the right page of System Settings.
 - **An agent is not signed in**: the session shows a button that opens that account in Terminal. Sign in there with `/login`.
+- **No reply from Claude** (or **Couldn’t reach Claude**) means the connection to Anthropic is down and Claude Code is retrying
+  the request. You can change networks while it waits. With Claude Code 2.1.336 or newer, your local sessions — including Idea
+  conversations and read-only reviews — can retry up to 36 times. **Stop** cancels the wait. One-shot actions such as updating an
+  idea entry or summarizing fail quickly instead of hanging until they time out.
 - **A connection wants a new sign-in**: it says so with a yellow dot. Agents go on without it until then.
 - **Google says that the caller has no permission**: at the sign-in a box was not ticked, or a service is not switched on for your key.
   Sign in again, or make the key again with the link in Baton.
 - **Capacity is stale**: press Refresh on the Capacity page, or check that AI Quota Bar is running (Machines).
-- **The phone does not reach the Mac**: is the Mac awake, is Tailscale on (both sides), does Settings › iPhone show a problem?
+- **The phone does not reach the Mac**: is the Mac awake, is Tailscale on (both sides), does Settings › Devices › iPhone show a problem?
+- **The phone still looks as before an update**: it takes the new page by itself when you open Baton again, unless something unsent is written in it.
+  Versions before 4.0 could not do that: close Baton in the app switcher once, and open it again.
 - **A session looks out of date**: View → Reload.
 - **Start over**: quit Baton and delete `~/Library/Application Support/Baton/baton.db`. The index is rebuilt in about ten
   seconds, and pins, names, notes, schedules and paired phones come back from the latest daily copy. To be rid of them as well, delete the
   folder `backups` next to it. Conversations are never touched.
-- **Backup**: Settings › Backup makes a copy of these things every day, keeps two weeks of them and one for each month before, and can put a
+- **Backup**: Settings › Data › Backup makes a copy of these things every day, keeps two weeks of them and one for each month before, and can put a
   second one into another folder, for example in Google Drive. *Put a copy back* returns to an earlier day. Folders of the list are in it.
   Conversations are not: those
   with local models exist only in Baton's own folder (`local`), all others belong to the agents.
@@ -592,5 +755,5 @@ appears after the first change to an agent in Settings), then restart Baton:
   "group": "personal", "enabled": true, "bin": "my-agent", "args": ["acp"], "history": "acp", "terminal": "my-agent" }
 ```
 
-A `policy` with `allow`, `deny` and `ask` limits an account to certain folders, as for Claude Work. `metered` lists model
+A `policy` with `allow`, `deny` and `ask` limits an account to certain folders. `metered` lists model
 prefixes that bill per token.

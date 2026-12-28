@@ -63,6 +63,14 @@ export interface Machine {
     /** Claude Code can work here. */ agents?: boolean;
   };
 }
+/** What was in use at one moment, in percent: the processor, the memory, the graphics card and its memory. Null where nobody knows. */
+export type Use = [at: number, cpu: number | null, mem: number | null, gpu: number | null, vram: number | null];
+export function inPercent(m: Pick<Machine, "at" | "cpu" | "mem" | "gpus">): Use {
+  const g = m.gpus?.[0],
+    share = (a: number | undefined, of: number | undefined) =>
+      a == null || !of ? null : Math.round(Math.max(0, Math.min(1, a / of)) * 1000) / 10;
+  return [m.at, share(m.cpu?.load, 1), share(m.mem?.used, m.mem?.total), share(g?.load, 100), share(g?.used, g?.total)];
+}
 export interface Entry {
   name: string;
   dir: boolean;

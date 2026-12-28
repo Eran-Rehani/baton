@@ -3,7 +3,7 @@ import { memo } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { DiffFile, Item, Session, Todo } from "../core/types.ts";
 import { ATTACHED, RULES_AT, TAG, TAG_IDEA } from "../core/wording.ts";
-import { Beat, Btn, State, openLink } from "./bits.tsx";
+import { Beat, Btn, Skel, State, Steps, openLink } from "./bits.tsx";
 import { model, plural, span, summary, tally, tilde, time } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { highlight, markdown } from "./markdown.ts";
@@ -19,6 +19,7 @@ import {
   mayAct,
   modal,
   more,
+  openFileOnMac,
   recapOf,
   rpc,
   sessions,
@@ -389,7 +390,7 @@ const Own = memo(function Own({ i, uid }: { i: Extract<Item, { k: "user" }>; uid
     long = rest.length > 1400 || rest.split("\n").length > 18,
     [open, set] = useState(false);
   return (
-    <div class="user" data-id={i.id}>
+    <div class={`user ${Date.now() - i.ts < 2500 ? "fresh" : ""}`} data-id={i.id}>
       <div class="bub" dir="auto">
         {i.images?.length ? (
           <div class="imgs">
@@ -403,7 +404,7 @@ const Own = memo(function Own({ i, uid }: { i: Extract<Item, { k: "user" }>; uid
         {files.length > 0 && (
           <div class="imgs">
             {files.map((f) => (
-              <button type="button" class="fchip" title={f.path} disabled={isPhone} onClick={() => act(rpc("openPath", { path: f.path }))}>
+              <button type="button" class="fchip" title={f.path} disabled={isPhone} onClick={() => openFileOnMac(f.path)}>
                 <Icon n="read" s={15} />
                 <b dir="auto">{f.path.slice(f.path.lastIndexOf("/") + 1)}</b>
                 <small>{f.size}</small>
@@ -427,7 +428,7 @@ const Own = memo(function Own({ i, uid }: { i: Extract<Item, { k: "user" }>; uid
         {uid && mayAct.value && goesBack(uid) && (
           <button
             type="button"
-            title="Go back to here: write this message anew in a copy"
+            title="Go back to here: rewind this session to before this message"
             onClick={() => (modal.value = { m: "back", uid, item: i.id, text: rest || text })}
           >
             <Icon n="undo" s={13} />
@@ -586,6 +587,81 @@ const Turn = memo(
     }),
 );
 
+/** What a request says, on one line. Null for what is no request of the owner: Baton's own words, and those of other agents. */
+const asked = (t: Block[]): { id: string; text: string } | null => {
+  const b = t[0];
+  if (b.t !== "user" || TAG.test(b.i.text)) return null;
+  const { text } = split(b.i.text),
+    { cited, rest } = cites(text);
+  return { id: b.i.id, text: (rest || cited[0] || "Picture").replace(/\s+/g, " ").trim().slice(0, 120) };
+};
+/** The requests of a long conversation as marks at its edge, the one in sight in colour. With the pointer there they become a list. */
+function Marks({ box, l, n }: { box: { current: HTMLElement | null }; l: { id: string; text: string }[]; n: number }) {
+  const [at, set] = useState(l.length - 1);
+  useEffect(() => {
+    const e = box.current;
+    if (!e) return;
+    let last = 0,
+      late: any = 0;
+    const look = () => {
+      last = Date.now();
+      const top = e.getBoundingClientRect().top + 90;
+      let k = 0;
+      l.forEach((x, i) => {
+        const y = e.querySelector(`[data-id="${CSS.escape(x.id)}"]`)?.getBoundingClientRect().top;
+        if (y !== undefined && y <= top) k = i;
+      });
+      set(e.scrollHeight - e.scrollTop - e.clientHeight < 40 ? l.length - 1 : k);
+    };
+    // Not for every step of the wheel, but always for the last one.
+    const f = () => {
+      clearTimeout(late);
+      if (Date.now() - last > 120) look();
+      else late = setTimeout(look, 130);
+    };
+    look();
+    e.addEventListener("scroll", f, { passive: true });
+    return () => {
+      clearTimeout(late);
+      e.removeEventListener("scroll", f);
+    };
+  }, [n, l.length]);
+  return (
+    <nav class="tnav" aria-label="Requests">
+      {l.map((x, i) => (
+        <button type="button" key={x.id} class={i === at ? "on" : ""} aria-current={i === at} onClick={() => jumpTo(box.current!, x.id)}>
+          <span dir="auto">{x.text}</span>
+          <i />
+        </button>
+      ))}
+    </nav>
+  );
+}
+/** Brings a request to the top. What stands above it is drawn only now and may be higher than thought, so it is looked at again. */
+function jumpTo(e: HTMLElement, id: string) {
+  const go = () => {
+    const x = e.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+    if (x) e.scrollTop += x.getBoundingClientRect().top - e.getBoundingClientRect().top - 26;
+    return x;
+  };
+  const x = go();
+  x?.classList.add("hit");
+  for (const ms of [30, 120]) setTimeout(go, ms);
+  setTimeout(() => x?.classList.remove("hit"), 1600);
+}
+/** The request before or after the one in sight, for the keyboard. */
+export function step(d: 1 | -1) {
+  const e = document.querySelector<HTMLElement>(".ses-m:not(.aside) .scroll");
+  if (!e) return;
+  const top = e.getBoundingClientRect().top,
+    l = [...e.querySelectorAll<HTMLElement>(".user[data-id]")].map(
+      (x) => [x.dataset.id!, x.getBoundingClientRect().top - top - 26] as const,
+    ),
+    to = d < 0 ? l.findLast((x) => x[1] < -4) : l.find((x) => x[1] > 4);
+  if (to) jumpTo(e, to[0]);
+  else e.scrollTo({ top: d < 0 ? 0 : e.scrollHeight });
+}
+
 export function Transcript({ s }: { s: Session }) {
   const t = trOf(s.uid),
     ref = useRef<HTMLDivElement>(null),
@@ -606,6 +682,7 @@ export function Transcript({ s }: { s: Session }) {
         ),
       );
     }, [t?.items, pics]),
+    marks = useMemo(() => (isPhone ? [] : ts.flatMap((x) => asked(x) ?? [])), [ts]),
     /** The last turn of the agent. Pictures may stand after it. */ said = ts.findLastIndex((x) => x[0].t !== "pic"),
     recap = recapOf(s.uid);
   const had = useRef<number | null>(null),
@@ -680,11 +757,7 @@ export function Transcript({ s }: { s: Session }) {
     return (
       <div class="scroll">
         <div class="col">
-          <div class="skel">
-            <i />
-            <i />
-            <i />
-          </div>
+          <Skel />
         </div>
       </div>
     );
@@ -716,10 +789,11 @@ export function Transcript({ s }: { s: Session }) {
               </Fragment>
             );
           })}
-          {live && s.status === "working" && <Live s={s} />}
+          {live && s.status === "working" && <Livebar s={s} />}
           <RecapBox uid={s.uid} cwd={s.cwd} />
         </div>
       </div>
+      {marks.length > 2 && <Marks box={ref} l={marks} n={ts.length} />}
       {far && (
         <button
           type="button"
@@ -736,13 +810,14 @@ export function Transcript({ s }: { s: Session }) {
     </div>
   );
 }
-const Live = ({ s }: { s: Session }) => (
+const Livebar = ({ s }: { s: Session }) => (
   <div class="livebar" role="status">
     <Beat />
     <span class="lt" dir="auto">
       {s.statusText || "Working"}
     </span>
     {s.since ? <span class="ms">{span(clock.value - s.since)}</span> : null}
+    {s.todo && <Steps todo={s.todo} />}
   </div>
 );
 function RecapBox({ uid, cwd }: { uid: string; cwd: string }) {
@@ -787,13 +862,7 @@ export function AgentTranscript({ uid, agent }: { uid: string; agent: string }) 
     rpc("subagent", { uid, agent }).then(set, (x) => err(x.message));
   }, []);
   if (e) return <p class="quiet">{e}</p>;
-  if (!items)
-    return (
-      <div class="skel">
-        <i />
-        <i />
-      </div>
-    );
+  if (!items) return <Skel />;
   return (
     <div class="col sub">
       {turns(blocks(items)).map((t) => (

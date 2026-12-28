@@ -21,6 +21,17 @@ beforeAll(async () => {
 afterAll(down);
 
 describe("a lead and its agents", () => {
+  test("an agent that a safety check has ended, with no other model for it: its lead hears why", async () => {
+    writeFileSync(join(home, "no-other-model"), "");
+    const lead = await session("claude-2");
+    await call("configure", { uid: lead, set: { model: "claude-opus-5" } }); // it has the same words in its own conversation
+    await go(lead, { agent: "claude-1", task: "flagme" });
+    const said = await ask(lead, "wait_for_agents");
+    rmSync(join(home, "no-other-model"));
+    expect(said).toContain("(It gave no answer. Stopped by Opus 5.6's automatic safety check for biology.)");
+    expect((await kid(lead)).pending).toEqual([]); // nobody else is asked
+  }, 15000);
+
   test("work goes to other accounts at the same time, and the answers come back", async () => {
     const lead = await session("claude-2"),
       who = await ask(lead, "agents");
@@ -67,6 +78,27 @@ describe("a lead and its agents", () => {
     expect(first).toContain("The user can see this session and may write to you");
     // An account at its limit is refused, with the time at which that ends.
     expect(await go(lead, { agent: "Codex", task: "t" })).toMatch(/Codex cannot take this now: at its limit until \w+ \d\d:\d\d/);
+    // Which time that is depends on the window that is used up: an empty 5-hour window is back long before the week ends.
+    const file = join(home, "Library/Application Support/AIQuotaBar/openai-rate-limits.json"),
+      was = readFileSync(file, "utf8"),
+      // In the clock of the Mac, which the core of the tests keeps: this process has UTC, or what TZ says.
+      day = (t: string) =>
+        Bun.spawnSync(["date", "-r", `${Math.floor(+new Date(t) / 1000)}`, "+%a %H:%M"], { env: { LC_ALL: "C", PATH: "/bin" } })
+          .stdout.toString()
+          .trim(),
+      q = JSON.parse(was);
+    for (const [five, week, back] of [
+      [100, 32, q.primary.resetsAt],
+      [40, 100, q.secondary.resetsAt],
+      [100, 100, q.secondary.resetsAt],
+    ]) {
+      q.primary.usedPercent = five;
+      q.secondary.usedPercent = week;
+      writeFileSync(file, JSON.stringify({ ...q, capturedAt: new Date(Date.now() + 500).toISOString() }));
+      await call("refreshQuota");
+      expect(await go(lead, { agent: "Codex", task: "t" })).toContain(`at its limit until ${day(back)}`);
+    }
+    writeFileSync(file, was);
     // Its end is reported to the lead, not to the owner.
     expect(events.some((e) => e.t === "notify" && [a.uid, b.uid].includes(e.uid) && e.kind === "done")).toBe(false);
     expect(await ask(lead, "agents")).toContain("finished, you have its answer");

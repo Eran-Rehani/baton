@@ -36,9 +36,9 @@ beforeAll(async () => {
     ago: 12,
     turns: [
       {
-        ask: "Review the plasma model",
-        steps: [{ think: "Checking ion drift terms." }],
-        say: "Ion drift terms look consistent.",
+        ask: "Review the harbour model",
+        steps: [{ think: "Checking the damping terms." }],
+        say: "The damping terms look consistent.",
       },
     ],
   });

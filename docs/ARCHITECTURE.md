@@ -4,13 +4,14 @@ A core that knows and controls everything, and clients that show it. The Mac win
 machines are reached through adapters, so a new provider or computer changes one file, not the design.
 
 ```
-Baton.app (Swift)                 iPhone (home-screen web app)
-window, menus, shortcut,          same interface, phone layout
-notifications, login item                 │ https, Tailscale only
-   │ http/ws 127.0.0.1:random             │
-   │ token of this start          tailscale serve ── gateway.ts  who may in: network, person, page, paired device
-   │                                      │          remote.ts   what a phone may ask and see (a list; the rest is refused)
-   └──────────── server.ts ── api.ts ─────┘          devices.ts · push.ts · away.ts
+Baton.app (Swift, local or remote MacBook)     iPhone (home-screen web app)
+window, menus, shortcuts, notifications,       same interface, phone layout
+menu bar, quick entry,                         (ui/Phone.tsx, ui/touch.ts)
+remote file open, OAuth relay, local fallback         │ https, Tailscale only
+   │ local: 127.0.0.1:random (token)                  │
+   │ remote: https://<host>.ts.net (scope "mac")      │
+   └─────────── server.ts / gateway.ts ── api.ts ─────┘  remote.ts (phone allowlist only)
+                                                         devices.ts · push.ts · away.ts
                                 │
    hub        live state of every session, approvals, queues, reserve, read/unread
    drivers    claude (stream-json control protocol) · codex (app-server) · acp (Antigravity, OpenCode, any ACP agent)
@@ -20,7 +21,7 @@ notifications, login item                 │ https, Tailscale only
               calendar.ts: when · merge.ts: several sessions become one · digest.ts: what a conversation holds, without a model ·
               recap.ts: fast Haiku summary since the last user prompt, outside the session's context (over live Transcript + oneshot.ts) ·
               history.ts + suggest.ts + duplicate.ts: unified HISTORY.md log (quiet auto-updates + manual sweep, MCP `history` tool), 2-turn verified Continue + Something new suggestions, and local zero-LLM duplicate-task warning on New Session ·
-              sleep.ts: prepare agents for lid-close/shutdown (wrap up, parallel compact), countdown mode, wake/network detection and auto-resume
+              sleep.ts: prepare agents for lid-close/shutdown (wrap up, parallel compact), countdown mode, wake/network detection and auto-resume; sleep-words.ts: what they hear
    bin        deleting sessions, each agent's own way, and putting them back · folders.ts: the owner's folders in the list
    team       agents that work for another agent: starting, waiting, answers
    lease      who leads the research programme; keeps the others from submitting jobs (commands.ts: what a shell line really runs)
@@ -34,6 +35,9 @@ notifications, login item                 │ https, Tailscale only
    machines   this Mac, Windows, Linux, Slurm over the owner's SSH; nothing installed there · agents.ts: Claude working on one of them
    connections  the owner's accounts at other services → one small MCP server for all agents (door.ts, http 127.0.0.1/mcp)
    systems    read-only monitors of the owner's automations
+   glance     what the menu bar and the Dock show, in one small answer
+   stretches  when each agent worked, and when it waited for the owner; two weeks of it
+   day        the last hours of all agents on one line of time, from that and from the agents' own files · lanes.ts: rows for what overlaps
    policy     account rules, pay-per-token gate, paid-overage breaker
 ```
 
@@ -46,23 +50,28 @@ notifications, login item                 │ https, Tailscale only
    another personal Claude account (`relay.ts`), and one that is deleted (`bin.ts`).
 3. **One transcript model** (`core/types.ts` `Item`). Live events and stored history go through the same parser, so a
    session looks the same live and reopened.
-4. **One function table, two doors.** `api.ts` holds every call. `server.ts` gives all of them to the Mac window. `gateway.ts` gives a
-   phone those that `remote.ts` lists, with cleaned parameters and trimmed answers. A new call is closed to phones by default.
+4. **One function table, two doors.** `api.ts` holds every call. `server.ts` gives all of them to the local Mac window. `gateway.ts`
+   sits behind Tailscale Serve for the owner's account only and separates paired **phones** (`scope: "view" | "act"`, strictly filtered by
+   `remote.ts` — a new call is closed to phones by default) from paired **Macs** (`scope: "mac"`, paired only with
+   a code of its own and never raised from a phone; they get everything).
 5. **Exactly once.** Calls that do something carry a key. The client sends them again after a broken connection, the core does them once
    (`serveRequest`). After a restart of the core they are given up and reported, never sent late.
 6. **Tell the person where they are.** `hub.notify` always reports, marked as seen when a window shows the session. The Mac shows a
-   notice unless it was seen; the phone rings when nobody is at the Mac, or when a question stays open for a minute (`away.ts`).
+   notice unless it was seen; a paired Mac says whether somebody sits at it.
+   The phone rings when nobody is at the Mac, or when a question stays open for a
+   minute (`away.ts`).
 7. **Machines without agents on them.** A machine is an SSH alias and a kind. One script per kind only reads and is asked only while
    somebody looks or a watched job runs; the cluster's shared gateway at most every 45 s. Values travel as Base64, never inside a
    command. The cluster is reached only through the connection the owner has opened; if that is gone, the address leads nowhere, so
-   no login can start by itself.
+   no login can start by itself. What the answers say about load and memory is kept for an hour, in memory only (`use.ts`), for the lines on the
+   page of a machine. This Mac adds a reading of its own counters once a minute, which takes no shell.
 8. **Memory first** (16 GB Mac): idle agents hibernate (process ends, session resumes on the next message), list
    processes are started on demand, WebKit instead of Electron.
 9. **AI Quota Bar remains the quota authority.** Baton keeps its honesty rules: stale is stale; a passed reset is unknown, not 100 %.
    What an old reading does still tell is when a window ends, and that is what the recommendation uses.
 10. **Guardrails are code**, from the owner's written rules: API keys are removed from agent environments; a turn that starts using paid
-    overage is stopped; agents stop at the owner's reserve; Claude Work is refused in personal projects (also through a worktree or a link),
-    and personal transcripts are never copied into it. A model that only one subscription includes (`ONLY` in `config.ts`, now Fable 5.2) is
+    overage is stopped; agents stop at the owner's reserve; an account of an institution that the owner keeps apart is refused in personal
+    projects (also through a worktree or a link), and personal transcripts are never copied into it (decision 43). A model that only one subscription includes (`ONLY` in `config.ts`, now Fable 5.2) is
     not offered with the others and refused there, for sessions, for agents of agents and for Claude Code's own helpers.
 11. **One process per session.** `ensure()` starts at most one agent per session, `retire()` waits until the old one is gone, and
     events of a replaced process are ignored. Stop is honoured in every phase, also while an agent is starting.
@@ -110,7 +119,11 @@ notifications, login item                 │ https, Tailscale only
     setup, in an empty folder, and without a record (`--no-session-persistence`, an ephemeral thread; what an ACP agent keeps is deleted
     where it can be, and `upsertForeign` leaves out that folder). Whatever would need the owner ends the question.
 21. **A conversation about an idea is an ordinary session** that only reads and carries `idea`. The interface shows it with its entry
-    (`placed()` in `ui/store.ts`) and leaves it out of the lists. A project that began as an idea carries `from`.
+    (`placed()` in `ui/store.ts`) and leaves it out of the lists. A project that began as an idea carries `from`, and one of several ideas
+    also `ideas`: all of them in the order of its brief, where a deleted one keeps its place, because the agent ticks them off by number
+    (`tick()`). It has them from its start (`StartSpec.ideas`), since the tools it is offered depend on it. What a conversation may look up without
+    asking is `prefs.ideaWeb` (`sites.ts`), given to Claude Code as `--allowedTools`. Never as a rule in its settings: from there
+    `WebFetch(domain:…)` opens the site to sandboxed commands too (seen with 2.1.357). `deniedDomains: ["*"]` closes that for good.
 22. **A separate copy ends by Git's own commands** (`copies.ts`), and only after a look that leaves no trace: uncommitted work is written as
     a tree into a temporary object folder, merged there with `merge-tree`, and compared with the project's files. Git's own checks are not
     enough, because a merge overwrites ignored files without a word. A yes is bound to a fingerprint of what was shown. While something is
@@ -174,14 +187,20 @@ notifications, login item                 │ https, Tailscale only
     reconnect grace on `watching()`), as well as on quit or crash recovery (`private/sweep.json`).
 36. **Prepare for sleep (`sleep.ts`) pauses cleanly and brings agents back on wake.** Pressing **I'm leaving** (or **Leaving in X min**)
     steers working agents to wrap up (falling back to a queue-preserving pause), compacts all live ≥ 200k Claude and Codex sessions in
-    parallel while their caches are warm, surfaces waiting approval cards inline without auto-approving, keeps local background jobs and
-    ephemeral private sessions alive in memory (private sessions never touch `baton.db`), and closes remote SSH drivers cleanly. Lid-closed
-    macOS DarkWakes are ignored (trusting `NSWorkspace.didWakeNotification` when the shell is connected, and checking `AppleClamshellState`
-    when headless). On full wake (`NSWorkspace.didWakeNotification` + `NWPathMonitor` from the Swift shell), Baton waits for network
-    reachability, resumes paused sessions through `pass()` (`anew.ts` protects any uncompacted expired cache), fires missed one-shot
-    reminders (`relay.ts`, while repeating schedules still skip), nudges overdue agent-internal timers, holds remote SSH resumes until
-    reachable/logged in, and keeps a dismissible **returned** report with an always-available **I'm back** button to verify and resume any
-    paused, queued, or disconnect-interrupted sessions on demand.
+    parallel while their caches are warm (not with *Back within the hour*), surfaces waiting approval cards inline without auto-approving, keeps
+    local background jobs and ephemeral private sessions alive in memory (private sessions never touch `baton.db`), and closes remote SSH drivers
+    cleanly. What agents hear stands in `sleep-words.ts`.
+    - *Who goes on:* `open` in an entry means that its own work is unfinished. `needsResume` stays set until its message has really been delivered;
+      until then nothing may drop it. What is left when a departure is over moves to `owed`, which is stored, and which *I'm back* and the next
+      departure take along. A queued message is taken out only to be sent, and put back if that fails.
+    - *Finished or not:* an agent that was told ends its message with "Nothing left to do." when it needs no word later (`saysDone`). One that ended
+      its turn without having heard of the departure is finished.
+    - *Dark wakes:* between `willSleep` and `didWake` of the shell (`asleep`) nothing goes on, also when a network appears. `AppleClamshellState` alone
+      does not decide, because a Mac at a desk works closed. An agent that wakes up by itself (`onStirred`) while everything is ready is held.
+    - *Online* means that a provider answers over TLS. A name that can be looked up proves nothing: the login page of a Wi-Fi answers for every name.
+    - *After a quit* the processes are gone: questions, background commands and timers are restored from the stored entries (`restore()`), and timers
+      ring from Baton (`orphans`) unless Claude Code has brought them back itself.
+    - *The report* follows each agent (`follow()`): "told" becomes "working" only when something has come from the agent.
 37. **Unified session History (`history.ts`) and verified Suggestions (`suggest.ts`).** Every substantive non-private session gets one concise
     entry in SQLite `history` (backed up by `backup.ts`) and rendered atomically into `~/Library/Application Support/Baton/HISTORY.md`,
     inferring the canonical project from edited git repos rather than stale session CWDs, folding team helpers into their lead, and emitting
@@ -194,16 +213,79 @@ notifications, login item                 │ https, Tailscale only
     hints, open ideas, recent git HEADs), and runs a 2-turn cached pass (`onceSteps` in `oneshot.ts`) where the model may request up to 6
     sandboxed read-only core checks (`fts`, `session_tail`, `git_log`, `path_exists` blocking `sealed-runs`/`embargo` and Baton secrets) before
     returning 3 *Continue* and 3 *Something new* cards. Both sweeps and suggestions always use the owner's consistent Claude model (default
-    Haiku for History, Sonnet for Suggestions) across `claude-1` and `claude-2` by soonest expiry—never `claude-work`. Agents browse past
-    sessions through the read-only `history` MCP tool (`connections/door.ts`), which enforces institutional isolation for `claude-work`.
+    Haiku for History, Sonnet for Suggestions) by soonest expiry, on `claude-work` only with the owner's switch (decision 43). Agents browse past
+    sessions through the read-only `history` MCP tool (`connections/door.ts`), which hides those of others from an account that is kept apart.
 38. **Local duplicate-task warning (`duplicate.ts`).** While composing a non-private New Session (Mac and phone), `duplicateCheck` compares
     the opening prompt and folder locally (IDF-weighted multi-view matching over live `hub.all()`, History summaries/canonical projects, and
     open Suggest `continue` cards — zero model calls, zero persistence) and shows a non-blocking inline notice with **Open session**,
     **Hand off** (emphasized for cold ≥ 200k or timer-armed sessions, routed through the existing `Handoff` policy checks), and **Start
-    anyway**. Private sessions are excluded in both directions.
+    anyway**. Private sessions are excluded in both directions. Prompts from one template share their opening and rules, so sentences that
+    both prompts have, or nearly have, are left out before they are compared, and the start of what remains gets the extra weight. The two
+    are compared as a whole when next to nothing remains on one side (the same prompt again, or with small edits), or when both state the
+    same `QUESTION:`, `TASK:` or `PROBLEM:`. The stored first prompt ends after 1,200 characters; the rest is read from the search index.
+39. **Another Mac.** The core can run on a Mac that is always on; `Baton.app` elsewhere is then a window to it (`scope: "mac"` in `gateway.ts`: all
+    calls, the page of the Mac, `/open-file`). The shell names itself in a header and gets the cookie for its page from the first answer. It
+    keeps a line of its own to that core for notices and for `shellPresence`, which counts as "somebody is at the Mac" in `away.ts`; no answer
+    within ten seconds means that the line is dead. What belongs in front of the owner happens in the shell: opening and saving files, the
+    clipboard, screens of machines, and the browser with its way back (`oauthCallback`); calls that would do it on the core's Mac answer
+    `remote: true` with what the shell needs.
+40. **Out of reach is not removed.** Only `/me` with `gone` ends a pairing. After sleep or a lost network the shell looks for the host for as long
+    as it takes and the page stays; it works locally only when it is started without the host (8 s) or when the owner says so. It goes back by
+    itself only if nothing was begun (`begun`, `drafts` in `store.ts`).
+41. **Who leads** is one file, `client.json`, written by the shell and looked at by the core each time (`standby.ts`), so a core that runs already
+    notices it too. While another Mac leads, the door, the second backup and every schedule from before the pairing (`elsewhere()`) rest. They are
+    not deleted: forgetting the other Mac brings them back.
+42. **Always on.** `Baton --host` runs the core as a child, without a window; launchd keeps it (`scripts/host-daemon.sh`), and `install.sh` pauses that
+    while it replaces the app. `scripts/move.sh` copies by a list of names, so that a login is not among them.
+43. **Outside the window** (`shell/panel.swift`, `shell/inview.swift`, `core/glance.ts`). The panel of the menu bar, the field above other apps and the
+    panel for what is kept in view are native, because a second web page would cost more memory than all the rest of the shell. The core tells the
+    shell how many need the owner and how many work (`badge`); the rest is asked for when that number changes, and every three seconds while one of
+    the panels is open. What is kept in view belongs to the session (`Conf.inView`), so it goes along when the work goes on in a new one. Neither can approve anything, and what is typed
+    into the field still has to be started in the window. The owner's choice (`prefs.look`) is kept in the shell's own settings as well, so that the
+    menu bar is there before the core has answered.
+44. **One interface, two frames.** `ui/Sidebar.tsx` has the rail and the list of the Mac, `ui/Phone.tsx` the bar and Control of the phone; between them
+    stand the same pages (`Page` in `ui/Pages.tsx`). Styles, colours, movement and what to look at are in [DESIGN.md](DESIGN.md).
+45. **How far an agent is** comes from its own list of tasks: the hub counts it whenever a step brings a new one (`Session.todo`) and shows it only while
+    the agent works.
+46. **Who worked when** is seen in one place: every change of a session goes through `touch()`, and what it collects goes to `stretches.saw()`. A stretch
+    is a row of times without a word of the conversation. What goes on is written down once a minute, so a crash costs a minute. `day.ts` prefers these
+    rows and fills in what they lack: the five-minute slots of `spend` (Claude, exact to the slot) and the times of the messages (all others, and
+    models without a price). Both are marked as "about" all the way to the window. The table is not in the backups.
+47. **A phone that slept through an update.** iOS can keep the page of the web app for days, so an old page would talk to a new core. `/me`, which the
+    phone asks whenever it is taken up, names the build of the page the Mac has now; a page that carries another one loads itself anew at the same
+    place (`renew()` in `ui/Phone.tsx`), but not while something unsent stands in it, and only once for each build.
+48. **What a safety check stops is the owner's to write anew** (`flagged.ts`; asked for on 28 Dec 2026). When a check of its model refuses a request,
+    Claude Code goes on with an older one for the rest of the session. Baton starts the sessions that the owner leads with
+    `switchModelsOnFlag: false` and says at `initialize` that it can show the question (`supportedDialogKinds`), so that it asks. An agent
+    of an agent (`Conf.lead`) keeps the change by itself, and `claude-parse.ts` writes every change down as a note.
+    - *Why something has to go:* the check looks at all that is sent. As long as the refused part is in the conversation, every later message is
+      refused as well.
+    - *A message* is left out by Claude Code itself from the next one on, also in a new process, if its question was answered with "cancelled"
+      (after "edit_prompt" it stays in). Baton goes back to before it all the same, so that it also leaves the screen; not when it is
+      the first one, or when a command or timer would end with the process.
+    - *A step* is never left out by Claude Code. `beforeStop()` in `claude-index.ts` finds the record before the last calls, and the session goes on
+      from there like after *Go back to here* (`rewindAt`). It never goes to before a summary, which would bring the old conversation back.
+    - *The words* come back as they were given (`Live.sent`), attached files too. A new message of the owner answers the card as well; what
+      Baton itself sends waits behind it, because Claude Code would take it for the answer.
+    - *The other model* is kept as the owner's choice (`Conf.model`). Otherwise the session would wake up with the first one and be refused again.
+    - *Nobody could be asked*, because there is no other model or Claude Code is an older one: then the hub shows the card after the turn.
+
+43. **Whether an account of an institution is kept apart is the owner's switch** (`prefs.apart`, off until it is used; asked for on 27 Dec 2026). It
+    is read in one place: `loadAccounts()` gives such an account the group and the rules of an institution or those of the others, and every check
+    follows from the group. `Account.seat` holds the rules in both cases and says what the account *is* (its sign-in, its label). What Baton does by
+    itself reads other sessions and asks nobody, so for that such an account needs a second switch (`prefs.unasked`, `unasked()` in `policy.ts`).
+49. **Baton's own updates** (`core/updates.ts`, used by Settings and, through `scripts/guard.ts`, by the scripts). `build.sh` writes one stamp (commit,
+    whether something was not committed, time) into `Info.plist` and into the core, so the app on the disk and the core that runs can both be asked. Which of
+    two builds is newer is decided by Git: the one whose commit contains the other. The time only decides between builds of the same commit, because
+    an old commit can be built today. Two that do not contain each other are not compared by date but refused, as an older one is, until `--older` is given.
+    Who waits stands in `installer.json` with its process and the time that process began; it is changed only under a lock that the kernel takes back
+    when its holder ends. Nobody ends an installer: it looks every second whether the note is still its own, and gives up if not, so *Cancel* is
+    the removal of the note. From `installing` on it can be neither replaced nor cancelled. The copy is made, checked and compared while the old app still runs,
+    and after that Baton is asked once more whether it is free. An installer that is started inside Baton goes on in a session of its own, since it
+    would end with Baton, and Baton would wait for it. Installers of checkouts from before this are found in the list of processes and named, not ended.
 
 ## Data
-`~/Library/Application Support/Baton/` (0700): `baton.db`, `core.json` (port and token of this start), `accounts.json`, `prefs.json`,
+`~/Library/Application Support/Baton/` (0700): `baton.db`, `core.json` (port and token of this start), `installer.json` (who waits to install a new Baton) and `builds.json` (where finished builds lie), `client.json` (the Mac that leads, if it is another one), `accounts.json`, `prefs.json`,
 `machines.json` (added machines), `push-key.json` (signs notifications), `worktrees/` (separate copies), `copies.json` (which project each
 copy came from and what became of it, also after it is gone), `handoffs/` (full records of conversations that were handed over or merged),
 `deleted/` (sessions that can still be put back, for 30 days), `attachments/`, `downloads/` (files from connected accounts, for
@@ -227,6 +309,6 @@ carry a copy of their origin with new times, so files are read in the order in w
 - **Other agents on other machines.** Claude works there already. Local models need an `Exec` over SSH, Codex and ACP agents what
   `machines/agents.ts` does for Claude: the start over SSH, the copy of the transcript, and the check of the account.
 - **Agents of agents on other machines** need the door there: a way back to this Mac's port, and a key that is worth nothing elsewhere.
-- **A second Mac.** It already works as a machine. Two cores that share sessions would need an identity per core in the session id.
+- **Two Macs, one list.** A Mac shows its own sessions or those of another one. One list of both would need an identity per core in the session id.
 - **Other phones and tablets** work through the same gateway. A native iOS app would use the same calls.
 - **Another provider**: a driver (`driver.ts`), or only an entry in `accounts.json` if it speaks ACP.

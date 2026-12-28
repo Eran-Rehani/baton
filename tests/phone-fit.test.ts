@@ -2,10 +2,12 @@
 // session had pushed Start off the edge, on all of them, and no test saw it: a sheet cuts off what is too wide, so the page itself never
 // gets wider. This looks at each button instead. BATON_SHOTS=<folder> keeps the pictures.
 import { afterAll, beforeAll, expect } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { startComfy, type FakeComfy } from "./fake-comfy.ts";
 import { pcAt } from "./fake-pc.ts";
 import { fakeSsh } from "./fake-ssh.ts";
-import { S, call, down, extra, has, home, start, until, up } from "./harness.ts";
+import { S, call, down, extra, has, home, start, th, until, up } from "./harness.ts";
 import { NAME, OWNER, PORT, network, pair } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
 import { it, ui } from "./webkit.ts";
@@ -23,6 +25,14 @@ beforeAll(async () => {
   await has(quiet, "You said Something about boats and sails rigging inspection");
   const asks = await start("claude-2", "question about the sails"); // waits for the answer: a tall card, and a button for stopping it
   await until(() => S.get(asks)?.pending.length);
+  // And one that a safety check has stopped, with the longest labels.
+  const stopped = await start("claude-work", "Everything about ropes flagme");
+  await until(() => S.get(stopped)?.pending.length);
+  // One that goes on working, for its card on the first page.
+  const step = "do " + JSON.stringify({ name: "Bash", input: { command: "python fit.py", description: "Fits the rate" }, out: "ok" });
+  writeFileSync(join(th, ".story.json"), JSON.stringify({ "Fit the rate for me": [step] }));
+  const works = await start("claude-1", "Fit the rate for me");
+  await until(() => S.get(works)?.status === "working");
   await call("phonesOn", { on: true });
   px = proxy(PORT, NAME, OWNER, await pair("act"));
 }, 20000);
@@ -50,6 +60,8 @@ Object.assign(R, { off: [], main: [], seen: 0 });
 const mail = new MessageChannel(), hop = () => new Promise((r) => { mail.port1.onmessage = r; mail.port2.postMessage(0); });
 const till = async (f) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > 9000) throw new Error("timeout " + f); await hop(); } };
 const nap = (ms) => { const t = Date.now() + ms; return till(() => Date.now() > t); };
+/** On the Mac some things come out under the pointer. Here nobody finds them, and whoever touches them by accident does what they do. */
+const unseen = (e) => { for (let p = e; p && p !== document.body; p = p.parentElement) { const s = getComputedStyle(p); if (s.visibility === "hidden" || s.pointerEvents === "none") return false; if (s.opacity === "0") return true; } return false; };
 /** Looks at every button of what lies on top. A row may scroll sideways only where it is made for that. */
 const look = async (where) => {
   await nap(80);
@@ -60,20 +72,28 @@ const look = async (where) => {
     R.seen++;
     const what = where + ": " + (e.title || e.textContent.trim() || e.placeholder).slice(0, 40);
     if (b.right > innerWidth - IN[1] + 1 || b.left < IN[3] - 1) R.off.push(what + " is cut off");
+    if (e.matches("button") && unseen(e)) R.off.push(what + " cannot be seen");
     if (e.matches(".btn.io, .go") && b.width < 32) R.off.push(what + " is " + Math.round(b.width) + " wide");
-    if (e.closest(".sheet > footer, .comp-f, .tabs") && b.bottom > (KEYS || innerHeight - IN[2]) + 1) R.off.push(what + " is below the edge");
+    // The line itself is 13 points high. The bar floats a little into the strip that is kept free for it, as those of iOS do.
+    const low = e.closest(".dock") ? Math.min(IN[2], 14) : IN[2];
+    // What an agent asks can be long. Yes and no stay above the message field all the same, without scrolling.
+    if (!KEYS && e.closest(".pend-w .pend footer") && b.bottom > $(".comp-w").getBoundingClientRect().top + 1) R.off.push(what + " is below the field");
+    if (e.closest(".sheet > footer, .comp-f, .dock") && b.bottom > (KEYS || innerHeight - low) + 1) R.off.push(what + " is below the edge");
   }
   const m = $(".sheet > footer .solid");
   if (m) R.main.push(m.firstChild.data);
 };
 const tab = async (t) => { (await till(() => $$(".tabs button").find((b) => b.textContent.includes(t)))).click(); await till(() => $(".page")); };
+/** What lies on top of Control. */
+const tile = async (t) => { await tab("Control"); (await till(() => $$(".tile").find((b) => b.textContent.includes(t)))).click(); await till(() => txt(".ph h1").startsWith(t)); };
 const open = async (t) => { await tab("Sessions"); (await till(() => $$(".hit-a").find((b) => b.textContent.includes(t)))).click(); await till(() => $(".comp-f")); };
 /** The longest names there are. The scripted agents have short ones, and with those everything fitted. */
 const long = () => ["Orchestrator (Carbon)", "Persistent", "Asks first"].forEach((t, i) => { const c = $$(".comp-c .chip")[i]; if (c) [...c.childNodes].find((n) => n.nodeType === 3).data = t; });
 const back = async () => { history.back(); await till(() => $(".tabs")); };
 `;
 const WALK = `
-for (const t of ["Now", "Sessions", "Ideas", "Relay", "Capacity", "Machines"]) { await tab(t); await look(t); }
+for (const t of ["Now", "Sessions", "Ideas", "Control"]) { await tab(t); await look(t); }
+for (const t of ["Capacity", "Machines", "Insights", "Relay", "This phone"]) { await tile(t); await look(t); }
 await tab("Sessions");
 $('[title="New session"]').click();
 await till(() => $(".sheet .ag"));
@@ -120,6 +140,11 @@ await open("question about the sails");
 await till(() => $(".comp-f .stop"));
 long();
 await look("While it works");
+await back();
+await open("Everything about ropes");
+await till(() => $(".pend.flag"));
+long();
+await look("Stopped by a safety check");
 await back();
 await tab("Now");
 $('[title="Suggestions & History"]').click();

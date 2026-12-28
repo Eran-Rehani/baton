@@ -29,6 +29,7 @@ function walk(dir: string, out: string[] = []): string[] {
   }
   return out;
 }
+/** With a word in it: four digits alone also stand in random ids, ports and process numbers. */
 function findNeedle(root: string, needle: string): string[] {
   const hits: string[] = [];
   for (const f of walk(root)) {
@@ -400,7 +401,7 @@ describe("private PC pictures & iPhone access", () => {
     expect(await phoneRpc("privateEnd", { uid })).toBe(true);
     await until(() => !S.has(uid));
     expect(existsSync(join(data, "private"))).toBe(false);
-    expect(findNeedle(home, "9912")).toEqual([]);
+    for (const said of ["portrait 9912", "edit 9912"]) expect(findNeedle(home, said)).toEqual([]);
 
     // Phone audit log in baton.db must contain ZERO rows mentioning this private session or pictureStart/privateEnd!
     const db = new Database(join(data, "baton.db"), { readonly: true });
@@ -511,8 +512,8 @@ describe("Mac & iPhone UI", () => {
       expect(r.wipedOnLeave).toBe(true);
       expect(r.wipedOnWindowClose).toBe(true);
       await until(() => ![...S.values()].some((s) => s.private), 5000);
-      expect(findNeedle(home, "5123")).toEqual([]);
-      expect(findNeedle(home, "5124")).toEqual([]);
+      expect(findNeedle(home, "hello 5123")).toEqual([]);
+      expect(findNeedle(home, "hello 5124")).toEqual([]);
     },
     25000,
   );
@@ -548,7 +549,7 @@ describe("Mac & iPhone UI", () => {
       expect(r.title).toBe("Private session");
       expect(r.wiped).toBe(true);
       await until(() => ![...S.values()].some((s) => s.private), 5000);
-      expect(findNeedle(home, "6123")).toEqual([]);
+      expect(findNeedle(home, "hello 6123")).toEqual([]);
     },
     20000,
   );

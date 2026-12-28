@@ -95,6 +95,16 @@ it("every page fits the screen and offers nothing that only works on the Mac", a
       R.pages.push(txt(".ph h1"));
       if (document.documentElement.scrollWidth > innerWidth || $(".page").scrollWidth > $(".page").clientWidth) R.wide.push(b.textContent);
     }
+    for (const t of ["Capacity", "Machines", "Insights", "Relay", "This phone"]) {
+      B("Control", $(".tabs")).click();
+      (await U(() => $$(".tile").find((b) => b.textContent.includes(t)))).click();
+      await U(() => txt(".ph h1").startsWith(t));
+      R.pages.push(txt(".ph h1"));
+      R.on = txt(".tabs .on").replace(/\\d+$/, ""); // it lies on top of that place, which may count what is wrong with a machine
+      if ($(".page").scrollWidth > $(".page").clientWidth) R.wide.push(t);
+    }
+    $(".page > .bar .backb").click();
+    await U(() => $(".hub"));
     $$(".tabs button")[1].click();
     (await U(() => $$(".hit-a").find((b) => b.title.startsWith("Stability")))).click();
     await U(() => $(".turn"));
@@ -108,7 +118,8 @@ it("every page fits the screen and offers nothing that only works on the Mac", a
     $(".sheet > header .btn").click();
     await U(() => !$(".sheet"));`);
   expect(r.errors).toEqual([]);
-  expect(r.pages).toEqual([expect.any(String), "Sessions", "Ideas", "Relay", "Capacity", "Machines"]);
+  expect(r.pages).toEqual([expect.any(String), "Sessions", "Ideas", "Control", "Capacity", "Machines", "Insights", "Relay", "This phone"]);
+  expect(r.on).toBe("Control");
   expect(r.wide).toEqual([]);
   expect(r.sheet).toBe(true);
   expect(r.menu).toEqual([

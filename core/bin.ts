@@ -331,6 +331,7 @@ export const tidy = () =>
     }
   });
 export function beginBin() {
+  hub.setTrash({ look, remove });
   const go = () => tidy().catch((e) => log("deleted", e as Error));
   setTimeout(go, 30_000);
   setInterval(go, 6 * 3600_000);

@@ -28,9 +28,10 @@ export interface Tailnet {
   /** The network account this Mac belongs to. Compared, never shown or logged. */ login: string;
   /** Certificates are allowed for this network. */ https: boolean;
   /** iPhones and iPads that belong to the network. */ phones: { name: string; online: boolean }[];
+  /** Other Macs that belong to the network. */ macs: { name: string; online: boolean }[];
 }
 export async function tailnet(): Promise<Tailnet> {
-  const none = { installed: !!CLI(), running: false, name: "", login: "", https: false, phones: [] };
+  const none = { installed: !!CLI(), running: false, name: "", login: "", https: false, phones: [], macs: [] };
   if (!none.installed) return none;
   const j = json((await ts(["status", "--json"])).out);
   if (!j?.Self) return none;
@@ -45,6 +46,9 @@ export async function tailnet(): Promise<Tailnet> {
     phones: Object.values<any>(j.Peer || {})
       .filter((p) => /^(ios|ipados)$/i.test(p.OS))
       .map((p) => ({ name: String(p.HostName || "iPhone"), online: !!p.Online })),
+    macs: Object.values<any>(j.Peer || {})
+      .filter((p) => /^macos$/i.test(p.OS))
+      .map((p) => ({ name: String(p.HostName || "Mac"), online: !!p.Online })),
   };
 }
 /** What the standard HTTPS port of this Mac shows to the network. */

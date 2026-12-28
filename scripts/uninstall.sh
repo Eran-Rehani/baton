@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/env.sh
+"$BUN" run scripts/guard.ts cancel >/dev/null # an installer that waits would put the app back as soon as it is gone
 "$BUN" run scripts/busy.ts --close || { echo "Baton is busy. Quit it, then run this again."; exit 1; }
+scripts/host-daemon.sh uninstall >/dev/null
 pkill -f "^$HOME/Applications/Baton.app/Contents/MacOS/" || true
 sleep 2
 rm -rf "$HOME/Applications/Baton.app"

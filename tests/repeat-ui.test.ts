@@ -346,7 +346,8 @@ it("on the phone: the page fits, a message can be repeated there, and a schedule
     await Q(() => !$(".sheet"));
     history.back();
     await Q(() => $(".tabs"));
-    $$(".tabs button").find((b) => b.textContent.includes("Relay")).click();
+    $$(".tabs button").find((b) => b.textContent.includes("Control")).click();
+    (await Q(() => $$(".tile").find((b) => b.textContent.includes("Relay")))).click();
     await Q(() => $$(".rep").length === 2);
     R.wide = $(".page").scrollWidth > $(".page").clientWidth;
     const other = $$(".rep").find((x) => x !== row("Anything new?"));
@@ -380,7 +381,14 @@ test("a repeating schedule keeps the core alive without a window; a paused one d
     file = join(dir, "core.json"),
     w = makeHome(own, process.execPath, { fakeClaude: true });
   const core = Bun.spawn([process.execPath, "run", join(import.meta.dir, "../core/main.ts")], {
-    env: { PATH: process.env.PATH!, HOME: own, BATON_DATA: dir, BATON_GRACE: "900", BATON_TAILSCALE: join(own, "none") },
+    env: {
+      PATH: process.env.PATH!,
+      HOME: own,
+      BATON_DATA: dir,
+      BATON_GRACE: "900",
+      BATON_TAILSCALE: join(own, "none"),
+      BATON_CLAUDE_PROBE: "off",
+    },
     stdout: "ignore",
     stderr: "inherit",
   });

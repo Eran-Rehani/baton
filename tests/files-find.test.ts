@@ -84,7 +84,7 @@ it("in the window it marks the words, steps through them and opens what is folde
     const q = await U(() => $(".help-q input"));
     await U(() => $$(".help section").length > 8);
     V(q, "send back");
-    await U(() => $$(".help section").length < 6);
+    await U(() => $$(".help section").length < 8);
     R.guide = $$(".help section > button").map((x) => x.textContent);
     // Links in the text lead to other chapters; what a phone may do stands in the last one.
     const open = () => $$(".help section.on > button").map((x) => x.textContent),

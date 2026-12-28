@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Link, Session } from "../core/types.ts";
 import type { Changes } from "../core/git.ts";
-import { Badge, Btn, Empty, Marks, Menu, Seg, State, useOnce } from "./bits.tsx";
+import { Badge, Btn, Empty, Marks, Menu, Ring, Seg, Skel, State, Steps, useOnce } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { CopyActs, CopyBar, CopyGone, copyTick } from "./Copies.tsx";
 import { base, model, num, project, statusWord, tilde, usd, when } from "./format.ts";
@@ -11,6 +11,7 @@ import { Icon } from "./icons.tsx";
 import { Role } from "./Lease.tsx";
 import { machineName } from "./Remote.tsx";
 import { PendingCard } from "./Pending.tsx";
+import { putAway } from "./Select.tsx";
 import { Diff, Todos, Transcript, copy } from "./Transcript.tsx";
 import { Load, isLong, tokens } from "./Cost.tsx";
 import { picsOf } from "./Pictures.tsx";
@@ -27,15 +28,23 @@ import {
   guarded,
   ideas,
   inspector,
+  isNative,
   isPhone,
+  isRemote,
+  keepInView,
   links,
   mayAct,
   modal,
+  narrow,
+  nativeJson,
+  openCliTerminal,
   panel,
   panelW,
   quote,
   recapOf,
+  revealPathOnMac,
   rpc,
+  saveDownloadOnMac,
   sessions,
   split,
   sure,
@@ -87,7 +96,7 @@ export function SessionView({ uid, second }: { uid: string; second?: string }) {
   return (
     <main
       ref={box}
-      class={`view ses ${two ? "two" : inspector.value ? "with-i" : ""}`}
+      class={`view ses ${two ? "two" : inspector.value && !isPhone ? "with-i" : ""}`}
       style={{ "--split": `${split.value * 100}%`, "--panel": `${panelW.value[wide]}px` } as any}
     >
       <Pane key={uid} uid={uid} two={two} />
@@ -174,10 +183,15 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
     check = ls.find((l) => l.kind === "check" && l.to === uid),
     // Those that it was merged from can be many.
     many = ls.filter((l) => l.kind === "merge" && l.to === uid && sessions.value.has(l.from)),
+    // With the numbers of the brief, which stay when one of them is deleted.
+    parts = (s.ideas || []).flatMap((id, k) => {
+      const i = ideas.value.get(id);
+      return i ? [{ i, n: k + 1 }] : [];
+    }),
     busy = s.status === "working" || s.status === "waiting",
     recap = recapOf(uid);
-  const openTerm = () => act(rpc("terminal", { uid }));
-  const details = () => (two || innerWidth <= 1040 ? (modal.value = { m: "details", uid }) : (inspector.value = !inspector.value));
+  const openTerm = () => openCliTerminal({ uid });
+  const details = () => (two || narrow.value ? (modal.value = { m: "details", uid }) : (inspector.value = !inspector.value));
   const here = () => active.value !== uid && (active.value = uid);
   const endPriv = async () => {
     const hasPics = picsOf(uid).some((p) => p.state === "ok" && !p.gone);
@@ -236,9 +250,7 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
                   <button
                     type="button"
                     title={s.place ? `${s.cwd} on ${machineName(s.place)}` : `Show ${tilde(s.copy?.gone ? s.project : s.cwd)}`}
-                    onClick={() =>
-                      s.place ? go({ v: "machine", id: s.place }) : act(rpc("reveal", { path: s.copy?.gone ? s.project : s.cwd }))
-                    }
+                    onClick={() => (s.place ? go({ v: "machine", id: s.place }) : revealPathOnMac(s.copy?.gone ? s.project : s.cwd))}
                   >
                     {s.place && <b class="place">{machineName(s.place)} · </b>}
                     {project(s.project)}
@@ -318,6 +330,7 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
                       { label: "Find in this conversation", icon: "search", run: () => (finding.value = uid) },
                       { label: "Rename", icon: "edit", run: () => setEdit(true) },
                       { label: s.pinned ? "Unpin" : "Pin", icon: "pin", run: () => act(rpc("pin", { uid, v: !s.pinned })) },
+                      isNative && { label: "Keep in view", icon: "pip", on: s.inView, run: () => keepInView(s) },
                       !s.lead && { label: "Move to a folder…", icon: "folder", run: () => (modal.value = { m: "folder", uids: [uid] }) },
                       !s.copy?.gone && {
                         label: "Branch into a copy",
@@ -338,15 +351,31 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
                           off: busy,
                           run: openTerm,
                         },
-                      !isPhone &&
-                        !s.place &&
-                        !s.copy?.gone && { label: "Show in Finder", icon: "ext", run: () => act(rpc("reveal", { path: s.cwd })) },
+                      !isPhone && !s.place && !s.copy?.gone && { label: "Show in Finder", icon: "ext", run: () => revealPathOnMac(s.cwd) },
                       !isPhone && {
                         label: "Save as Markdown",
                         icon: "read",
                         run: async () => {
-                          const f = await act(rpc("exportMd", { uid }));
-                          if (f) import("./store.ts").then((x) => x.toast(`Saved ${f}`));
+                          const r = await act(rpc("exportMd", { uid }));
+                          if (!r) return;
+                          if (typeof r === "string") toast(`Saved ${r}`);
+                          else if (r.remote && r.text != null) {
+                            if (isNative) {
+                              const saved = await nativeJson<{ ok?: boolean; path?: string; error?: string }>("saveTextDownload", {
+                                filename: r.name,
+                                text: r.text,
+                              });
+                              if (saved?.error) toast(saved.error, "error");
+                              else if (saved?.path) toast(`Saved ${r.name} to Downloads`);
+                            } else {
+                              const u = URL.createObjectURL(new Blob([r.text], { type: "text/markdown;charset=utf-8" })),
+                                a = document.createElement("a");
+                              a.href = u;
+                              a.download = r.name;
+                              a.click();
+                              setTimeout(() => URL.revokeObjectURL(u), 2000);
+                            }
+                          }
                         },
                       },
                       !isPhone && { label: "Copy session ID", icon: "copy", run: () => copy(s.id) },
@@ -368,9 +397,10 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
                       {
                         label: s.archived ? "Restore" : "Archive",
                         icon: s.archived ? "undo" : "archive",
-                        run: () => {
-                          act(rpc("archive", { uid, v: !s.archived }));
-                          if (!s.archived) go({ v: "now" });
+                        run: async () => {
+                          if (s.archived) return void act(rpc("archive", { uid, v: false }));
+                          const at = view.value;
+                          if ((await putAway([s])) && view.value === at) two ? shut() : go({ v: "now" });
                         },
                       },
                       !isPhone &&
@@ -402,13 +432,36 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
       )}
       {(ls.length > 0 || s.from) && (
         <div class="links">
-          {s.from && (
+          {parts.length > 1 ? (
+            <Menu
+              align="left"
+              cls="folders"
+              button={
+                <button type="button">
+                  <span>Began as</span>
+                  <Icon n="ideas" s={14} />
+                  <b>
+                    {parts.length} of your ideas, {parts.filter(({ i }) => i.stage === "done").length} done
+                  </b>
+                  <Icon n="chev" s={10} c="r90" />
+                </button>
+              }
+              items={() =>
+                parts.map(({ i, n }) => ({
+                  label: `${n}. ${i.title}`,
+                  icon: i.stage === "done" ? "done" : "circle",
+                  sub: i.stage === "done" ? "Done" : i.stage === "away" ? "Put away" : "Not finished yet",
+                  run: () => go({ v: "idea", id: i.id }),
+                }))
+              }
+            />
+          ) : s.from ? (
             <button type="button" onClick={() => go({ v: "idea", id: s.from! })}>
               <span>Began as your idea</span>
               <Icon n="ideas" s={14} />
               {ideas.value.has(s.from) && <b dir="auto">{ideas.value.get(s.from)!.title}</b>}
             </button>
-          )}
+          ) : null}
           {many.length > 2 && (
             <Menu
               align="left"
@@ -453,7 +506,7 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
           title={tilde(s.cwd)}
           quote={(t) => quote(uid, t)}
           move={
-            two || innerWidth <= 1040
+            two || narrow.value
               ? undefined
               : () => {
                   termAt.value = "side";
@@ -468,16 +521,6 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
         />
       )}
     </div>
-  );
-}
-function Ring({ v }: { v: number }) {
-  const r = 15,
-    c = 2 * Math.PI * r;
-  return (
-    <svg width="38" height="38" viewBox="0 0 38 38" class={`ring ${v > 0.85 ? "low" : ""}`} aria-hidden="true">
-      <circle cx="19" cy="19" r={r} />
-      <circle cx="19" cy="19" r={r} stroke-dasharray={`${Math.max(0.5, c * Math.min(1, v))} ${c}`} transform="rotate(-90 19 19)" />
-    </svg>
   );
 }
 /** A shell in the folder of the session, with the session's account. It goes on running while something else is shown. */
@@ -552,7 +595,7 @@ export function Inspector({ s, sheet }: { s: Session; sheet?: boolean }) {
         <div class="insp-b">
           {s.ctxMax > 0 && s.ctxUsed > 0 && (
             <section class="ctx">
-              <Ring v={used} />
+              <Ring v={Math.max(1, used * 100)} s={46} w={5} tone={used > 0.85 ? "low" : ""} />
               <div title={`${num(s.ctxUsed)} of ${num(s.ctxMax)} tokens`}>
                 <b>{used < 0.01 ? "<1" : Math.round(used * 100)}%</b>
                 <span>context{isLong(s) ? `, ${tokens(s.ctxUsed)} tokens` : ""}</span>
@@ -562,7 +605,13 @@ export function Inspector({ s, sheet }: { s: Session; sheet?: boolean }) {
           <Load s={s} />
           {todo && (
             <section>
-              <h3>Tasks</h3>
+              <h3>
+                Tasks
+                <span class="num">
+                  {todo.todos.filter((t: any) => t.status === "completed").length} of {todo.todos.length}
+                </span>
+              </h3>
+              <Steps todo={[todo.todos.filter((t: any) => t.status === "completed").length, todo.todos.length]} />
               <Todos list={todo.todos} />
             </section>
           )}
@@ -579,7 +628,7 @@ export function Inspector({ s, sheet }: { s: Session; sheet?: boolean }) {
                         type="button"
                         title={p}
                         disabled={isPhone}
-                        onClick={() => !s.place && act(rpc("reveal", { path: p.startsWith("/") ? p : `${s.cwd}/${p}` }))}
+                        onClick={() => !s.place && revealPathOnMac(p.startsWith("/") ? p : `${s.cwd}/${p}`)}
                       >
                         {base(p)}
                       </button>
@@ -663,15 +712,21 @@ function PrivFiles({ s }: { s: Session }) {
     [s.uid, s.updated, s.status === "working"],
   );
   const saveOne = async (path: string) => {
-    if (isPhone) {
+    if (isPhone || isRemote.value) {
+      const url = `/private-file/${encodeURIComponent(s.uid)}/${encodeURIComponent(path)}`;
+      if (isRemote.value) {
+        const saved = await saveDownloadOnMac(url, base(path));
+        if (saved) toast(`Saved ${base(path)} to Downloads`);
+        return;
+      }
       const a = document.createElement("a");
-      a.href = `/private-file/${encodeURIComponent(s.uid)}/${encodeURIComponent(path)}`;
+      a.href = url;
       a.download = base(path);
       a.click();
       return;
     }
     const f = await act(rpc<string>("privateSaveFile", { uid: s.uid, path }));
-    if (f) toast(`Saved ${base(f)} to Downloads`, "info", { label: "Show", run: () => act(rpc("reveal", { path: f })) });
+    if (f) toast(`Saved ${base(f)} to Downloads`, "info", { label: "Show", run: () => revealPathOnMac(f) });
   };
   return (
     <section>
@@ -723,13 +778,7 @@ function ChangesTab({ s }: { s: Session }) {
     [s.uid, s.status === "working", s.copy?.gone, copyTick.value],
   );
   if (e) return <Empty icon="warn" title={e} />;
-  if (!c)
-    return (
-      <div class="skel">
-        <i />
-        <i />
-      </div>
-    );
+  if (!c) return <Skel />;
   if (!c.repo) return <Empty icon="branch" title={s.copy?.gone || "Not a Git repository"} />;
   const add = c.files.reduce((n, f) => n + f.add, 0),
     del = c.files.reduce((n, f) => n + f.del, 0);

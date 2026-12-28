@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { findDuplicates, resetDuplicate, stripFraming, type DuplicateCandidate } from "../core/duplicate.ts";
-import { HOME } from "../core/util.ts";
+import { briefOfAll, type Idea } from "../core/sorting.ts";
+import { HOME, clip, oneLine } from "../core/util.ts";
 
 const T = 1798315000000;
 const WB = join(HOME, "workspace");
@@ -11,6 +12,23 @@ const APP = join(WB, "projects/app-alpha");
 const PAPER = join(WB, "papers/survey-paper");
 const OPS = join(WB, "ops/compute");
 
+const IDEA: Idea = {
+  id: "i",
+  at: 0,
+  updated: 0,
+  title: "",
+  text: "",
+  kind: "idea",
+  category: "",
+  stage: "open",
+  step: "",
+  setup: "",
+  open: [],
+  decided: [],
+  words: [],
+  notes: [],
+  related: [],
+};
 const cand = (over: Partial<DuplicateCandidate> & { uid: string; title: string; firstPrompt: string }): DuplicateCandidate => ({
   account: "claude-1",
   cwd: WB,
@@ -294,10 +312,98 @@ describe("duplicate-task matcher unit", () => {
     // Private candidate NEVER appears for a normal query
     expect(findDuplicates({ prompt, cwd: WB, nowMs: T }, [privCand])).toEqual([]);
     // Archived, resolved, and same-idea sessions are skipped
-    expect(findDuplicates({ prompt, cwd: WB, ideaId: "idea-42", nowMs: T }, [archCand, resolvedCand, resolver, sameIdea])).toEqual([]);
+    expect(findDuplicates({ prompt, cwd: WB, ideaIds: ["idea-42"], nowMs: T }, [archCand, resolvedCand, resolver, sameIdea])).toEqual([]);
+    // Also one that carries it out together with others
+    const among = { ...sameIdea, from: "idea-1", ideas: ["idea-1", "idea-42"] };
+    expect(findDuplicates({ prompt, cwd: WB, ideaIds: ["idea-42"], nowMs: T }, [among])).toEqual([]);
+    expect(findDuplicates({ prompt, cwd: WB, ideaIds: ["idea-2"], nowMs: T }, [among])).toHaveLength(1);
     // Remote session on another machine gets folderRel = "different" even with identical path string
     const rem = findDuplicates({ prompt, cwd: WB, nowMs: T }, [remoteCand]);
     expect(rem[0]?.folderRel).toBe("different");
+  });
+
+  // Several sessions started from one template: the same opening and rules, and another question.
+  const REPORT = join(WB, "report");
+  const OPENING =
+    "Work in ~/workspace/report (read AGENTS.md first). Work autonomously: I am not available, so don't ask me questions or wait for permission. If something is unclear, decide, write down the assumption and continue. If one route is blocked, take another.";
+  const rules = (dir: string) => `RULES
+- Write only in verification/${dir}/. Don't edit report/, coordination/ or other sessions' folders. Commit only your own folder. Never push.
+- I authorize you to run jobs directly on this Mac, one heavy job at a time, shared with another session. Spend no money.
+- Keep failed predictions and check numerical convergence before trusting a result.
+- Stop when the question is answered or more work would not change what the report says.
+
+END with REPORT.md: half a page in plain language (what you found, how sure you are, what the report should change), then the evidence, a figure, and the exact text you propose.`;
+  const BASIN = `QUESTION: do the shallow-water results of my report (Chapters 5-6) hold for a basin with the depth profile of a real harbour? In our model the basin has far more shallow side bays than a harbour does, and the breakwater belongs to the fixed walls. We gave each bay grid cells in proportion to its area, so smaller bays were unaffordable.
+
+WHAT EXISTS: linear theory (a longer period and weaker damping) and an estimate that harbour bays would lose a few percent of their energy (Sect. 6.1). I know of no nonlinear run with harbour bays; check that first. The finite-volume code can give narrow bays more cells of smaller size.`;
+  const SEICHE = `QUESTION: why does our theory of the build-up and decay of the first seiche mode fail at large initial amplitude? (Sect. 4.3 and Appendix F.) It works in the runs at moderate amplitude. At the highest amplitudes it puts the later peaks at the wrong times. The report gives the cause as unknown.
+
+WHAT EXISTS: the registered tests (REGISTRATION and RESULTS files), the harmonic theory and the raw runs. Another model proposed a cause, but nobody has confirmed it. Form your own explanation from the runs before you read it, then compare.`;
+  // The same question as BASIN in other words.
+  const BASIN_AGAIN = `QUESTION: would the shallow-water findings in Chapters 5-6 of my report survive if the basin had the depth profile of a realistic harbour? Our simulations built the basin with many more side bays than a real harbour has, and the breakwater is actually part of the fixed walls. Small bays were too expensive because cell numbers followed area.`;
+  const prompt = (body: string, dir: string) => `${OPENING}\n\n${body}\n\n${rules(dir)}`;
+  const basin = prompt(BASIN, "harbour_shape"),
+    seiche = prompt(SEICHE, "large_amplitude");
+  /** A session that works now. Its stored prompt ends after 1,200 characters, as that of a Claude session does. */
+  const running = (full: string, title: string) =>
+    cand({
+      uid: "claude-1:tpl",
+      cwd: REPORT,
+      project: REPORT,
+      status: "working",
+      title,
+      firstPrompt: clip(full, 1200),
+      wholePrompt: () => full,
+    });
+  const check = (asked: string, c: DuplicateCandidate) => {
+    resetDuplicate();
+    return findDuplicates({ prompt: asked, cwd: REPORT, nowMs: T }, [c]);
+  };
+
+  test("does not warn about another question in the same template", () => {
+    expect(check(seiche, running(basin, "Depth profile of the harbour"))).toEqual([]);
+    expect(check(basin, running(seiche, "Seiche theory at large amplitude"))).toEqual([]);
+    // A title that is only the beginning of the prompt says nothing about the task either.
+    expect(check(seiche, running(basin, oneLine(basin, 90)))).toEqual([]);
+    // Without the whole prompt, the stored beginning is enough here.
+    expect(check(seiche, { ...running(basin, "Depth profile"), wholePrompt: undefined })).toEqual([]);
+    // Rules before the question: the stored beginning holds none of it.
+    const after = (question: string) => `${OPENING}\n\n${rules("review")}\n\n${question}`;
+    const long = after(BASIN);
+    expect(long.indexOf("QUESTION")).toBeGreaterThan(700);
+    expect(check(after(SEICHE), running(long, "Depth profile"))).toEqual([]);
+    // Short questions are not lost in a long template.
+    expect(
+      check(
+        prompt("Why does the energy drift in the finite-volume code at small time steps?", "drift"),
+        running(prompt("Which referees would suit the manuscript on tidal flows?", "referees"), "Referees"),
+      ),
+    ).toEqual([]);
+  });
+
+  test("warns about the same question of the same template in other words", () => {
+    const hits = check(prompt(BASIN_AGAIN, "harbour_two"), running(basin, "Depth profile of the harbour"));
+    expect(hits[0]?.uid).toBe("claude-1:tpl");
+    // The reason names what the two questions share, not the template.
+    expect(hits[0].sharedTerms).toContain("harbour");
+    expect(hits[0].sharedTerms).not.toContain("workbench");
+  });
+
+  test("warns about the same prompt again, also with small edits", () => {
+    const same = check(basin, running(basin, "Depth profile of the harbour"));
+    expect(same[0]?.confidence).toBe("high");
+    expect(same[0].score).toBeGreaterThanOrEqual(0.95);
+    for (const again of [
+      basin.replace("real harbour?", "realistic harbour?").replace("unaffordable", "unafordable"),
+      `${basin}\n\nAlso make the figure readable in grayscale.`,
+      basin.replace("Spend no money.", "Ask before any paid service is used."),
+      basin.slice(0, basin.indexOf("\n\nRULES")),
+      // The question in so many words, and everything around it new.
+      basin.replace(BASIN.slice(BASIN.indexOf("WHAT EXISTS")), "WHAT EXISTS: nothing beyond the draft and the finite-volume code."),
+    ]) {
+      expect(again).not.toBe(basin);
+      expect(check(again, running(basin, "Depth profile of the harbour"))[0]?.confidence).toBe("high");
+    }
   });
 
   test("stripFraming removes Baton boilerplate so unrelated idea briefs do not collide, and handles Hebrew", () => {
@@ -305,6 +411,10 @@ describe("duplicate-task matcher unit", () => {
     const wrap = (title: string, goal: string) =>
       `# ${title}\n\nThis project begins with an idea of mine. What follows is what I have so far. What a model has noted is a thought and not a checked fact.\n\n## Goal\n${goal}`;
     expect(stripFraming(wrap("X", "Build a calendar widget"))).not.toContain("begins with an idea");
+    const idea = (title: string, text: string) => ({ idea: { ...IDEA, title, text }, talk: [] }),
+      many = stripFraming(briefOfAll([idea("Calendar", "Build a calendar widget"), idea("Shelf", "Build a shelf")]));
+    expect(many).toContain("Build a calendar widget");
+    expect(many).not.toMatch(/carried out together|round of testing|still open/);
 
     const ideaA = cand({
       uid: "claude-1:ia",

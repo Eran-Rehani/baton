@@ -111,7 +111,7 @@ export class AcpReader {
       // Antigravity wraps the tools of a server into one of its own; others put the server's name in front.
       wrapped = given && typeof given === "object" && given.ServerName && given.ToolName,
       plain =
-        /^(?:mcp_+)?baton_+(use_connection|connections|agents|start_agent|wait_for_agents|message_agent|stop_agent|tell_user|save_idea)$/.exec(
+        /^(?:mcp_+)?baton_+(use_connection|connections|agents|start_agent|wait_for_agents|message_agent|stop_agent|tell_user|save_idea|idea_done)$/.exec(
           u.title || "",
         )?.[1],
       raw = wrapped ? given.Arguments : given,

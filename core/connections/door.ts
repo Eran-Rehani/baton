@@ -6,7 +6,7 @@ import { deliver } from "../away.ts";
 import type { Pass } from "../driver.ts";
 import * as hub from "../hub.ts";
 import { queryForAgent as queryHistory } from "../history.ts";
-import { pour } from "../ideas.ts";
+import { partsOf, pour, tick } from "../ideas.ts";
 import { keep } from "../notices.ts";
 import { opening } from "../lease.ts";
 import * as paint from "../pictures/tool.ts";
@@ -64,6 +64,14 @@ const intro = (p: Pass) =>
           '"tell_user" sends a message to the user\'s phone. Only for what the user wants to know now; the end of your turn is reported anyway.' +
             (keeps(p) ? ' "save_idea" keeps something for later that the user mentions and that is not part of the task.' : ""),
         ]),
+    ...(ticks(p)
+      ? [
+          `This session carries out ${partsOf(p.uid).length} ideas of the user: ${partsOf(p.uid)
+            .map((i, n) => `${n + 1}. ${i?.title ?? "(deleted)"}`)
+            .join("; ")}. ` +
+            'When one is finished, tick it off with "idea_done": only when all that it asks for is there and the round of tests that covers it has passed, not when its code is written. If it turns out later that it is not right, or the user says so, open it again with "done": false.',
+        ]
+      : []),
     ...(team.simple(p.account)
       ? []
       : [
@@ -167,6 +175,21 @@ const SAVE = {
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   _meta: LOAD,
 };
+const DONE = {
+  name: "idea_done",
+  title: "Tick off an idea",
+  description:
+    'Ticks off one of the user\'s ideas that this session carries out, in their list of ideas. Use it for each idea as soon as it is finished and tested. With "done": false it is open again.',
+  inputSchema: obj(
+    {
+      number: { type: "integer", description: "The number of the idea in the first message of this project" },
+      done: { type: "boolean", description: "false: it is not finished after all. Without it: finished" },
+    },
+    ["number"],
+  ),
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  _meta: LOAD,
+};
 const HISTORY_TOOL = {
   name: "history",
   title: "Session history",
@@ -187,6 +210,8 @@ const HISTORY_TOOL = {
 };
 /** Agents that work for another one do not talk with the owner, so they hear of no ideas. */
 const keeps = (p: Pass) => mayNote(account(p.account)) && !hub.conf(p.uid).lead && !team.simple(p.account);
+/** Only the session that the owner has given several ideas to, not the agents that work for it. */
+const ticks = (p: Pass) => !!hub.conf(p.uid).ideas?.length && !hub.conf(p.uid).lead && !team.simple(p.account);
 const tools = (p: Pass) => {
   const l = doors(account(p.account)).map((d) => d.slug);
   const pics = paint.may(p.uid) ? paint.tools(p.uid) : [];
@@ -196,6 +221,7 @@ const tools = (p: Pass) => {
     ...(team.mayLead(p.uid) ? TEAM : []),
     ...(hub.conf(p.uid).lead ? [] : [TELL]),
     ...(keeps(p) ? [SAVE] : []),
+    ...(ticks(p) ? [DONE] : []),
     HISTORY_TOOL,
     ...pics,
     ...(l.length ? accountTools(l) : []),
@@ -242,6 +268,14 @@ function saveIdea(p: Pass, a: any): string {
   pour(a.text, `${account(s.account)?.label}, ${s.title}`);
   kept_.set(p.uid, [...l, now()]);
   return "Kept. The user finds it under Ideas.";
+}
+function ideaDone(p: Pass, a: any): string {
+  if (!ticks(p)) throw new team.Told("This session has no ideas to tick off.");
+  try {
+    return tick(p.uid, a.number, a.done !== false);
+  } catch (e) {
+    throw (e as any).expected ? new team.Told((e as Error).message) : e;
+  }
 }
 async function tellUser(p: Pass, a: any): Promise<string> {
   const s = hub.view(p.uid);
@@ -397,6 +431,7 @@ async function call(pass: Pass, p: any, signal: AbortSignal): Promise<any> {
     if (p.name === "stop_agent") return text(await team.stop(pass.uid, a));
     if (p.name === "tell_user") return text(await tellUser(pass, a));
     if (p.name === "save_idea") return text(saveIdea(pass, a));
+    if (p.name === "idea_done") return text(ideaDone(pass, a));
     if (p.name === "history")
       return text(
         queryHistory(pass.account, {

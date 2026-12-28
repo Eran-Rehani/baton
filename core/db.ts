@@ -61,6 +61,9 @@ export function openDb(path = join(ensureDir(DATA), "baton.db")) {
   db.run("CREATE TABLE IF NOT EXISTS ensembles(id TEXT PRIMARY KEY, at INTEGER, data TEXT)");
   db.run("CREATE TABLE IF NOT EXISTS triggers(id TEXT PRIMARY KEY, at INTEGER, state TEXT, data TEXT)");
   db.run("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)");
+  // When an agent worked, or waited for the owner; two weeks of it (stretches.ts).
+  db.run("CREATE TABLE IF NOT EXISTS stretches(uid TEXT, at INTEGER, till INTEGER, wait INTEGER, PRIMARY KEY(uid, at)) WITHOUT ROWID");
+  db.run("CREATE INDEX IF NOT EXISTS t_till ON stretches(till)");
   // The owner's ideas and the texts they came from; see ideas.ts. Here, so that a new database can take them from the daily copy.
   db.run("CREATE TABLE IF NOT EXISTS pours(id TEXT PRIMARY KEY, at INTEGER, text TEXT, source TEXT, state TEXT, data TEXT)");
   db.run("CREATE TABLE IF NOT EXISTS ideas(id TEXT PRIMARY KEY, at INTEGER, updated INTEGER, data TEXT)");

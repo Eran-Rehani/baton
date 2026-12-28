@@ -12,7 +12,7 @@ import { isMetered } from "./policy.ts";
 import { LONGEST as WORDS } from "./pictures/kinds.ts";
 import { MOST } from "./prompt.ts";
 import * as relay from "./relay.ts";
-import type { Access, Account, AccountCaps, Choice, Item, Monitor, Pending, Prefs, Session, Trigger } from "./types.ts";
+import type { Access, Account, AccountCaps, Choice, Item, Monitor, Pending, Prefs, Session, Trigger, Words } from "./types.ts";
 import { HOME, expand, now, tilde } from "./util.ts";
 
 /** A refusal that is part of normal use: shown on the phone, not logged as a fault. */
@@ -112,6 +112,11 @@ const idea = (p: any) => {
   const id = text(p.id, 60, "entry");
   return { id: titleOf(id) === undefined ? no("This entry no longer exists") : id };
 };
+/** One entry, or several that become one project. */
+const someIdeas = (p: any) =>
+  Array.isArray(p.ids)
+    ? { ids: p.ids.length <= 24 ? p.ids.map((id: unknown) => idea({ id }).id) : no("These are too many entries") }
+    : idea(p);
 /** What a phone may change in an entry, and how long it may be. */
 const FIELDS = { title: 300, text: 40_000, step: 2000, setup: 2000, category: 200, kind: 20, stage: 20 };
 const fields = (s: any) => {
@@ -228,6 +233,7 @@ const RULES: Record<string, Rule> = {
   find: { max: 60, clean: (p) => ({ ...u(p), q: text(p.q, 200, "search") }) },
   search: { max: 60, clean: (p) => ({ q: text(p.q, 200, "search") }) },
   insights: { max: 20, clean: (p) => ({ days: [7, 30, 90].includes(+p.days) ? +p.days : 0 }) },
+  day: { max: 30, clean: (p) => ({ hours: Math.min(96, Math.max(1, +p.hours || 24)) }) },
   quotaHistory: { clean: (p) => ({ account: agent(p.account).id, hours: Math.min(24 * 14, Math.max(1, +p.hours || 24)) }) },
   rank: { clean: (p) => ({ cwd: text(p.cwd, 1000, "folder") }) },
   caps: { max: 12, clean: (p) => ({ account: agent(p.account).id }), shape: () => null }, // the answer arrives as an event
@@ -253,6 +259,7 @@ const RULES: Record<string, Rule> = {
     clean: (p) => ({ force: p.force === true, id: maybe(p.id, 60, "machine") }),
     shape: (r: Machine[], c) => r.map((m) => computer(m, c.device?.scope === "act")),
   },
+  machinePast: { max: 20, clean: (p) => ({ id: text(p.id, 60, "machine") }) },
   machineJob: { max: 20, clean: (p) => ({ id: text(p.id, 60, "machine"), job: text(p.job, 40, "job") }) },
   machineLog: { max: 20, clean: (p) => ({ id: text(p.id, 60, "machine"), job: text(p.job, 40, "job") }) },
   machineWatch: { act: true, clean: (p) => ({ id: text(p.id, 60, "machine"), job: text(p.job, 80, "job"), on: p.on === true }) },
@@ -292,7 +299,7 @@ const RULES: Record<string, Rule> = {
   },
   privateEnd: { act: true, clean: (p) => ({ uid: privateSession(p.uid) }) },
   privateFiles: { max: 30, clean: (p) => ({ uid: privateSession(p.uid) }) },
-  answer: { act: true, clean: answer },
+  answer: { act: true, clean: answer, shape: (r?: Words) => r && { text: r.text, pictures: r.images?.length } },
   configure: {
     act: true,
     clean: (p) => {
@@ -556,12 +563,12 @@ const RULES: Record<string, Rule> = {
   ideaRewrite: { act: true, max: 6, clean: idea },
   ideaSetup: { act: true, max: 6, clean: idea },
   ideaSettle: { act: true, clean: (p) => ({ ...idea(p), use: p.use === true }) },
-  ideaBrief: { max: 20, clean: idea, shape: ({ fresh, ...r }) => r },
+  ideaBrief: { max: 20, clean: someIdeas, shape: ({ fresh, ...r }) => r },
   ideaPush: {
     act: true,
     spawns: true,
     clean: (p) => ({
-      ...idea(p),
+      ...someIdeas(p),
       ...spec(p),
       cwd: folder(p.cwd),
       prompt: text(p.prompt, PROMPT, "brief"),
@@ -604,7 +611,7 @@ const RULES: Record<string, Rule> = {
         : {
             prompt: text(p.prompt ?? "", PROMPT, "message"),
             cwd: maybe(p.cwd, 1000, "folder") ?? "",
-            ideaId: maybe(p.ideaId, 60, "idea"),
+            ideaIds: Array.isArray(p.ideaIds) ? p.ideaIds.slice(0, 24).map((id: unknown) => text(id, 60, "idea")) : undefined,
             limit: Math.min(3, Math.max(1, Number(p.limit) || 2)),
           },
     shape: (l) => (Array.isArray(l) ? l.slice(0, 3).map(trimDuplicate) : []),
@@ -710,6 +717,7 @@ const person = (a: Account) => ({
   color: a.color,
   family: a.family,
   group: a.group,
+  seat: a.seat && {},
   enabled: a.enabled,
   installed: a.installed,
   signedOut: a.signedOut && { since: a.signedOut.since, why: "" },

@@ -36,6 +36,7 @@ const doors = opt("--mcp-config") ? JSON.parse(readFileSync(opt("--mcp-config")!
 if (doors) writeFileSync(join(dir, "key.txt"), doors.baton.headers.Authorization.slice(7)); // for the tests of the door
 const resume = opt("--resume"),
   fork = a.includes("--fork-session"),
+  at = opt("--resume-session-at"),
   id = fork || !resume ? opt("--session-id") || crypto.randomUUID() : resume,
   slug = join(dir, "projects", process.cwd().replace(/[^a-zA-Z0-9]/g, "-")),
   file = join(slug, id + ".jsonl");
@@ -48,7 +49,6 @@ if (resume && fork)
     if (existsSync(f)) {
       // --resume-session-at: up to and including this message.
       const l = readFileSync(f, "utf8").trimEnd().split("\n"),
-        at = opt("--resume-session-at"),
         n = at ? l.findIndex((x) => JSON.parse(x).uuid === at) : l.length - 1;
       if (n < 0) {
         process.stderr.write("No message found with message.uuid of: " + at);
@@ -61,14 +61,22 @@ if (resume && !fork && !existsSync(file)) {
   process.stderr.write("No conversation found with session ID: " + resume);
   process.exit(1);
 }
+if (resume && !fork && at) {
+  const l = readFileSync(file, "utf8").trimEnd().split("\n");
+  if (!l.some((x) => x && JSON.parse(x).uuid === at)) {
+    process.stderr.write("No message found with message.uuid of: " + at);
+    process.exit(1);
+  }
+}
 const slow = (n: string) => !probe && existsSync(join(process.cwd(), "." + n)),
   mark = (w: string) => {
     if (!probe) appendFileSync(join(dir, "starts.log"), `${w} ${id} ${process.pid}\n`);
   };
 mark("start");
-/** Every record names the one before it. */
+/** Every record names the one before it. In-place --resume-session-at branches off `at` inside the same file. */
 let prev: string | null = null;
-for (const l of (kept || (existsSync(file) ? readFileSync(file, "utf8") : "")).split("\n")) if (l) prev = JSON.parse(l).uuid || prev;
+if (resume && !fork && at) prev = at;
+else for (const l of (kept || (existsSync(file) ? readFileSync(file, "utf8") : "")).split("\n")) if (l) prev = JSON.parse(l).uuid || prev;
 if (!probe && existsSync(join(process.env.HOME!, "fail-start"))) {
   process.stderr.write("This agent does not start");
   process.exit(1);
@@ -78,14 +86,18 @@ let mode = opt("--permission-mode") || "default",
   always = false,
   stop = false,
   steered = false,
+  flaky = 0,
   hooks: any = null;
 /** Background commands, and what ends them. */
 const ends = new Map<string, () => void>();
 const ACTIVE = join(process.cwd(), "research/coordination/ACTIVE.md");
 /** Without a model on the command line, the settings of the project decide, as with the real one. */
-const chosen = join(process.cwd(), ".claude/settings.json"),
-  model = (!opt("--model") && existsSync(chosen) && JSON.parse(readFileSync(chosen, "utf8")).model) || "claude-opus-5-6",
-  rec = (o: any) => {
+const chosen = join(process.cwd(), ".claude/settings.json");
+let model: string =
+  opt("--model") === "claude-opus-5"
+    ? "claude-opus-5"
+    : (!opt("--model") && existsSync(chosen) && JSON.parse(readFileSync(chosen, "utf8")).model) || "claude-opus-5-6";
+const rec = (o: any) => {
     if (probe) return;
     if (kept) writeFileSync(file, kept);
     kept = "";
@@ -270,12 +282,139 @@ const block = (b: any) => {
   out({ type: "assistant", uuid: u, message: m, session_id: id });
   rec({ type: "assistant", uuid: u, message: m, apiBlockIndex: 0, requestId: mid });
 };
+/**
+ * The safety check of Opus 5.6: it refuses as long as "flagme" is anywhere in the conversation that would be sent, whoever has said it. What
+ * follows is what the real one did (2.1.357, tests/real-claude.ts). Told to ask, and if somebody can answer, it asks. Otherwise it goes on
+ * with another model and stays with it.
+ */
+let kinds: string[] = [];
+const open: { ask?: (a: any) => void } = {};
+const stored = () => (existsSync(file) ? readFileSync(file, "utf8") : "");
+function flagged(): boolean {
+  if (model !== "claude-opus-5-6" || probe || !stored().includes("flagme")) return false;
+  const all = stored()
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l)),
+    by = new Map(all.filter((r) => r.uuid).map((r) => [r.uuid, r])),
+    out_ = new Set(all.flatMap((r) => r.attachment?.prompts || []));
+  for (let u = prev; u; u = by.get(u)?.parentUuid) {
+    const m = by.get(u)?.message;
+    if (m && m.model !== "<synthetic>" && !out_.has(u) && JSON.stringify(m.content).includes("flagme")) return true;
+  }
+  return false;
+}
+/** True: the turn goes on, with the other model. */
+async function goesOn(): Promise<boolean> {
+  const why = { api_refusal_category: "bio", api_refusal_explanation: null },
+    text =
+      "Opus 5.6's safeguards flagged this message. Our intentionally broad safeguards allow us to deliver more capabilities faster, but can sometimes flag legitimate biology tasks.",
+    end = () => {
+      const u = crypto.randomUUID(),
+        said = `API Error: ${text}\n\nDetails: \`[bio]\``,
+        message = { id: u, model: "<synthetic>", role: "assistant", stop_reason: "refusal", content: [{ type: "text", text: said }] };
+      out({ type: "assistant", uuid: u, message, session_id: id });
+      rec({ type: "assistant", uuid: u, message, isApiErrorMessage: true });
+      out({ type: "result", subtype: "success", is_error: true, stop_reason: "refusal", result: said, terminal_reason: "api_error" });
+      return false;
+    };
+  const alone = existsSync(join(process.env.HOME!, "no-other-model"));
+  if (alone || JSON.parse(opt("--settings") || "{}").switchModelsOnFlag === false) {
+    if (alone || !kinds.includes("refusal_fallback_prompt") || existsSync(join(process.env.HOME!, "no-questions"))) {
+      out({ type: "system", subtype: "model_refusal_no_fallback", original_model: model, ...why, content: "" });
+      return end();
+    }
+    const rid = "flag" + crypto.randomUUID(),
+      a = await new Promise<any>((ok) => {
+        open.ask = ok;
+        waits.set(rid, ok);
+        out({
+          type: "control_request",
+          request_id: rid,
+          request: {
+            subtype: "request_user_dialog",
+            dialog_kind: "refusal_fallback_prompt",
+            payload: { originalModel: model, fallbackModel: "claude-opus-5", apiRefusalCategory: "bio", retractedMessageUuids: [] },
+          },
+        });
+      });
+    open.ask = undefined;
+    if (a?.gone) out({ type: "control_cancel_request", request_id: rid });
+    if (a?.behavior !== "completed" || a.result !== "retry_fallback") return end();
+  }
+  const uuid = crypto.randomUUID(),
+    from = model,
+    content = `${text} Switched to Opus 5.\n\nDetails: \`[bio]\``;
+  model = "claude-opus-5";
+  out({
+    type: "system",
+    subtype: "model_refusal_fallback",
+    scope: "session",
+    original_model: from,
+    fallback_model: model,
+    ...why,
+    retracted_message_uuids: [],
+    content,
+    uuid,
+  });
+  rec({
+    type: "system",
+    subtype: "model_refusal_fallback",
+    scope: "session",
+    originalModel: from,
+    fallbackModel: model,
+    apiRefusalCategory: "bio",
+    content,
+    uuid,
+  });
+  return true;
+}
+/** A message that was stopped before anything was done is left out from the next one on, also by a new process. What a tool said is not. */
+function leaveOut() {
+  if (!stored().includes('"refusal"')) return;
+  const by = new Map(
+      stored()
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+        .map((r) => [r.uuid, r]),
+    ),
+    no = by.get(by.get(prev)?.parentUuid),
+    was = no?.message?.stop_reason === "refusal" ? by.get(no.parentUuid) : null;
+  if (was?.type !== "user" || !Array.isArray(was.message.content) || was.message.content.some((b: any) => b.type === "tool_result")) return;
+  rec({ type: "attachment", uuid: crypto.randomUUID(), attachment: { type: "blocked_prompts_withdrawn", prompts: [was.uuid], rest: [] } });
+  const say = {
+    type: "system",
+    subtype: "informational",
+    uuid: crypto.randomUUID(),
+    level: "warning",
+    content: "Claude no longer sees what you sent that got the error. Repeat anything you still need.",
+  };
+  out({ ...say, tag: "blocked_prompt_withdrawn" });
+  rec(say);
+}
 /** What a message makes the agent do: one call to Baton's tools, or a small story written down in the folder (for pictures). */
 const script = (t: string): string[] | undefined => {
   if (/^mcps? /.test(t)) return [t]; // "mcps": one call per line, all in the same moment
   const f = join(process.cwd(), ".story.json");
   return existsSync(f) ? JSON.parse(readFileSync(f, "utf8"))[t] : undefined;
 };
+/** "do {name, input, out, ms}": a step with a tool of Claude Code. It takes its time, and without "ms" until it is stopped. */
+async function step(t: string): Promise<string> {
+  const { name, input, out: said = "", ms } = JSON.parse(t.slice(3)),
+    tid = "toolu_" + crypto.randomUUID().slice(0, 12),
+    till = Date.now() + (ms ?? 9e9);
+  block({ type: "tool_use", id: tid, name, input });
+  while (!stop && Date.now() < till) await Bun.sleep(30);
+  const x = {
+    type: "user",
+    uuid: crypto.randomUUID(),
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: tid, content: said }] },
+  };
+  out({ ...x, session_id: id });
+  rec(x);
+  return stop ? "" : said || "ok";
+}
 async function door(t: string): Promise<string> {
   const s = doors?.baton,
     tid = "toolu_" + crypto.randomUUID().slice(0, 12),
@@ -308,6 +447,8 @@ async function turn(said: string) {
     },
   });
   if (limit && !/^overage short/.test(t)) await Bun.sleep(400);
+  leaveOut();
+  if (flagged() && !(await goesOn())) return;
   // "limit in 2": refused, and the limit ends in two seconds. "always limit": it runs into the limit again and again.
   if (/^always limit/.test(t)) always = true;
   const secs = always && !/^limit in/.test(t) ? "1" : t.match(/^limit in (\d+)/)?.[1];
@@ -339,6 +480,10 @@ async function turn(said: string) {
   if (/^limitreached/.test(t))
     return out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your session limit" });
   if (/^signedout/.test(t)) return out({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" });
+  // "flaky 2": the next two times that it is told to go on, the connection breaks off.
+  if (/^flaky \d/.test(t)) flaky = +t.slice(6);
+  else if (/^\[Baton: back from sleep\]/.test(said) && flaky-- > 0)
+    return out({ type: "result", subtype: "success", is_error: true, result: "fetch failed: ECONNRESET" });
   if (/^neterr/.test(t)) {
     for (let i = 0; i < 40 && !stop; i++) await Bun.sleep(15);
     return out({ type: "result", subtype: "success", is_error: true, result: "fetch failed: ECONNRESET" });
@@ -379,7 +524,7 @@ async function turn(said: string) {
     for (let i = 0; i < 200 && !stop && !steered; i++) await Bun.sleep(20);
     if (steered) {
       steered = false;
-      block({ type: "text", text: "Wrapped up cleanly" });
+      block({ type: "text", text: /^steerable done/.test(t) ? "All of it is finished.\n\nNothing left to do." : "Wrapped up cleanly" });
       return out({
         type: "result",
         subtype: "success",
@@ -389,8 +534,10 @@ async function turn(said: string) {
       });
     }
   }
-  if (/^overdue-timer/.test(t)) {
-    const oldTs = new Date(Date.now() - 90_000).toISOString();
+  // "timer in 3": a timer of its own that is due in three seconds. This agent never rings it, like a process that sleeps or is gone.
+  const due = t.match(/^timer in (\d+)/);
+  if (due) {
+    const oldTs = new Date(Date.now() - 60_000 + +due[1] * 1000).toISOString();
     rec({
       type: "assistant",
       uuid: crypto.randomUUID(),
@@ -440,7 +587,10 @@ async function turn(said: string) {
               .map((l) => door(`mcp ${l}`)),
           )
         ).join("\n");
-      else if (!x.startsWith("mcp ")) block({ type: "text", text: (text = x) });
+      else if (x.startsWith("do ")) {
+        if ((text = await step(x)) === "") break;
+        if (flagged() && !(await goesOn())) return;
+      } else if (!x.startsWith("mcp ")) block({ type: "text", text: (text = x) });
       else if ((text = await door(x)) === "") break;
     }
     if (stop) {
@@ -553,6 +703,12 @@ async function turn(said: string) {
     setTimeout(async () => {
       out({ type: "system", subtype: "task_notification", task_id: task, status: "completed", summary: "The long run is over" });
       out({ type: "system", subtype: "status", status: "requesting" });
+      // "wake-flag": what the command said is stopped by the safety check.
+      if (existsSync(join(process.env.HOME!, "wake-flag"))) {
+        const content = "<task-notification><summary>flagme</summary></task-notification>";
+        rec({ type: "user", uuid: crypto.randomUUID(), origin: { kind: "task-notification" }, message: { role: "user", content } });
+        if (flagged() && !(await goesOn())) return;
+      }
       await Bun.sleep(150);
       if (stop)
         return (
@@ -673,6 +829,7 @@ for await (const c of Bun.stdin.stream() as any) {
         ok = (v: any = {}) => out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: v } });
       if (r.subtype === "initialize") {
         hooks = r.hooks;
+        kinds = r.supportedDialogKinds || [];
         if (slow("slowinit")) await Bun.sleep(500);
         ok({
           models: [
@@ -689,7 +846,10 @@ for await (const c of Bun.stdin.stream() as any) {
           commands: [{ name: "compact", description: "" }],
         });
       } else if (r.subtype === "interrupt") {
-        stop = true;
+        if (!open.ask) stop = true; // the real one goes on waiting for an answer to its question
+        ok();
+      } else if (r.subtype === "set_model") {
+        model = r.model === "claude-opus-5" ? r.model : "claude-opus-5-6";
         ok();
       } else if (r.subtype === "rewind_files") {
         const f = join(process.cwd(), "edited.txt");
@@ -713,13 +873,18 @@ for await (const c of Bun.stdin.stream() as any) {
     } else if (m.type === "user") {
       const t = m.message.content.map((b: any) => b.text || "").join(""),
         x = { type: "user", uuid: m.uuid, message: m.message };
+      // The real one takes a new message for an answer to its question.
+      if (open.ask) {
+        open.ask({ behavior: "cancelled", gone: true });
+        await Bun.sleep(20);
+      }
       rec(x);
       out({ ...x, session_id: id, isReplay: true });
       if (/^\[Baton: preparing for sleep\]/.test(t)) {
         steered = true;
         continue;
       }
-      if (/^\[Baton: leaving at /.test(t)) continue;
+      if (/^\[Baton: (leaving at |the user stays)/.test(t)) continue;
       chain = chain.then(() => turn(t));
     }
   }

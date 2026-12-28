@@ -562,16 +562,43 @@ function record(d: Door, t: Tool, who: Caller, state: string, started: number, a
     about(args),
   );
 }
+/** One thing that an agent did there, for the owner's eyes. */
+export interface Done {
+  at: number;
+  conn: string;
+  part: string;
+  title: string;
+  what: string;
+  /** It only looked. */ look: boolean;
+  uid: string;
+  account: string;
+  state: string;
+  session: string;
+}
+const told = ({ tool, part, ...r }: any): Done => ({
+  ...r,
+  look: !!r.look,
+  title: human(tool),
+  part: partsOf(conns.get(r.conn)!).find((p) => p.id === part)?.name || part,
+  session: hub.view(r.uid)?.title || "",
+});
+const DID = "SELECT at,conn,part,tool,look,uid,account,state,what FROM connlog";
 export const history = (id: string, n = 60) =>
-  (db.query("SELECT at,part,tool,look,uid,account,state,what FROM connlog WHERE conn=? ORDER BY id DESC LIMIT ?").all(id, n) as any[]).map(
-    ({ tool, part, ...r }) => ({
-      ...r,
-      look: !!r.look,
-      title: human(tool),
-      part: partsOf(conns.get(id)!).find((p) => p.id === part)?.name || part,
-      session: hub.view(r.uid)?.title || "",
-    }),
-  );
+  (db.query(`${DID} WHERE conn=? ORDER BY at DESC, id DESC LIMIT ?`).all(id, n) as any[]).map(told);
+/** What all agents did last in all connections that are still there, and when each of these was used last. */
+export function lately(n = 60): { log: Done[]; used: Record<string, number> } {
+  const l = connections().map((c) => c.id),
+    here = `WHERE conn IN (${l.map(() => "?").join()})`;
+  return {
+    log: (db.query(`${DID} ${here} ORDER BY at DESC, id DESC LIMIT ?`).all(...l, n) as any[]).map(told),
+    used: Object.fromEntries(
+      (db.query(`SELECT conn, max(at) at FROM connlog ${here} GROUP BY conn`).all(...l) as { conn: string; at: number }[]).map((r) => [
+        r.conn,
+        r.at,
+      ]),
+    ),
+  };
+}
 
 /** Files that came with answers. They are for the session that asked, and go after two weeks. */
 const FILES = join(DATA, "downloads");

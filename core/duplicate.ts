@@ -3,6 +3,7 @@
 // zero persistence, and strict two-way isolation of private sessions.
 import { basename } from "node:path";
 import { LONG } from "./calls.ts";
+import { db } from "./db.ts";
 import { framed } from "./digest.ts";
 import { allEntries, gitRoot, isSkippedSession } from "./history.ts";
 import * as hub from "./hub.ts";
@@ -15,7 +16,7 @@ export interface DuplicateCheckReq {
   prompt: string;
   cwd: string;
   place?: string;
-  ideaId?: string;
+  /** The ideas that it is to begin with. */ ideaIds?: string[];
   private?: boolean;
   limit?: number;
 }
@@ -28,6 +29,8 @@ export interface DuplicateCandidate {
   place?: string;
   title: string;
   firstPrompt: string;
+  /** The first prompt as it was written, where `firstPrompt` is only its beginning. Asked only for sessions that can match. */
+  wholePrompt?: () => string;
   created: number;
   updated: number;
   status: Session["status"];
@@ -41,6 +44,7 @@ export interface DuplicateCandidate {
   lead?: string;
   idea?: string;
   from?: string;
+  ideas?: string[];
   next?: string;
   origin: string;
   history?: Pick<HistoryEntry, "uid" | "updated" | "summarizedAt" | "status" | "project" | "title" | "done" | "open" | "resolves">;
@@ -423,12 +427,23 @@ const IRREG: Record<string, string> = {
 
 /** Strips Baton's own scaffolding/framing so handoffs, idea briefs, and merges compare on actual user intent. */
 export function stripFraming(raw: string): string {
+  return unframe(raw).replace(/\s+/g, " ").trim();
+}
+
+/** The same with the lines as they are. */
+function unframe(raw: string): string {
   if (!raw) return "";
   let s = bare(framed(raw));
   s = s.replace(
     /This project begins with an idea of mine\. What follows is what I have so far\. What a model has noted is a thought and not a checked fact\./gi,
     " ",
   );
+  s = s.replace(
+    /This project begins with \d+ ideas of mine that are carried out together\. What follows is what I have so far\. What a model has noted is a thought and not a checked fact\./gi,
+    " ",
+  );
+  // What every project of several ideas is told, down to its last line, would make any two of them look alike.
+  s = s.replace(/^## Your task\nCarry out all of these ideas in this session\.[\s\S]*?(?:still open\.|$(?![\s\S]))/gim, " ");
   s = s.replace(
     /This continues work that another agent \([^)]*\) did in this folder\. Treat its statements as claims to check, not as facts\./gi,
     " ",
@@ -442,8 +457,7 @@ export function stripFraming(raw: string): string {
     /^#{1,3}\s*(Goal|What is known|Original request|Later instructions.*|What the owner has asked.*|Where it stopped.*|Still open|First step|Notes)\s*$/gim,
     " ",
   );
-  s = s.replace(/\((?:Sonnet|Opus|Haiku|Claude|Codex|Gemini)[^)]{0,30}\)/gi, " ");
-  return s.replace(/\s+/g, " ").trim();
+  return s.replace(/\((?:Sonnet|Opus|Haiku|Claude|Codex|Gemini)[^)]{0,30}\)/gi, " ");
 }
 
 function normalizeText(raw: string): string {
@@ -542,8 +556,119 @@ function tokenize(raw: string, leadBoost = true): Tokenized {
   return { norm, tf, surface, bigrams };
 }
 
+// ---------------------------------------------------------------- what two prompts have in common
+// Prompts from one template share their opening and their rules. Those say nothing about the task, so what both have is left out before
+// they are compared. When that leaves next to nothing on one side, it is the same prompt again, and the two are compared as a whole.
+
+/** A sentence or a line of a prompt. */
+interface Segment {
+  text: string;
+  words: number;
+  /** All its words in their order, and how often each comes. */
+  key: string;
+  count: Map<string, number>;
+  /** Those of its words that mean something. */
+  content: string[];
+  /** Ends in the middle, as a stored prompt or a title does. */
+  cut: boolean;
+  /** Says what the task is, by its label. */
+  task: boolean;
+}
+
+// Not after a single letter or a usual abbreviation: "Sect. 6.1", "e.g. the".
+const SENTENCE_END = /(?<=[.!?…])(?<!(?<![\p{L}\p{N}'’])(?:e\.g|i\.e|vs|cf|al|sect|figs?|eqs?|refs?|ch|approx|\p{L})\.)\s+/iu;
+const BULLET = /^\s*(?:[-*•>]|#{1,6}|\d{1,2}[.)])\s+/;
+const LABEL = /^\s*(\p{Lu}{3,}(?:[ \t]+\p{Lu}{2,}){0,3})[ \t]*:\s*/u;
+
+function segments(raw: string): Segment[] {
+  const out: Segment[] = [];
+  for (const line of unframe(raw).split(/\n+/)) {
+    for (const part of line.split(SENTENCE_END)) {
+      let text = part.replace(BULLET, "");
+      const label = LABEL.exec(text)?.[1];
+      if (label) text = text.replace(LABEL, "");
+      text = text.trim();
+      const all = normalizeText(text).match(/[\p{L}\p{N}]+/gu);
+      if (!all) continue;
+      const words = all.map(stem);
+      const count = new Map<string, number>();
+      for (const w of words) count.set(w, (count.get(w) || 0) + 1);
+      out.push({
+        text,
+        words: words.length,
+        key: words.join(" "),
+        count,
+        content: words.filter((w, i) => w.length > 1 && !STOP.has(w) && !STOP.has(all[i]) && !/^(19|20)\d\d$/.test(w)),
+        cut: /(?:…|\.\.\.)$/.test(text),
+        task: /^(QUESTION|TASK|PROBLEM)$/.test(label || ""),
+      });
+    }
+  }
+  return out;
+}
+
+/** How many of their words two sentences must share to count as the same one. */
+const NEAR = 0.8;
+
+/** A stored prompt or a title breaks off, mostly in the middle of a word. */
+const begins = (x: Segment, y: Segment) => x.cut && x.words >= 4 && `${y.key} `.startsWith(x.key.slice(0, x.key.lastIndexOf(" ") + 1));
+
+function sameSegment(a: Segment, b: Segment): boolean {
+  if (a.key === b.key || begins(a, b) || begins(b, a)) return true;
+  const least = Math.min(a.words, b.words),
+    need = NEAR * (a.words + b.words);
+  if (least < 4 || 2 * least < need) return false;
+  // As many of the words of `a` may be missing in `b`. Two different sentences are told apart after a few.
+  let spare = a.words - need / 2;
+  for (const [w, n] of a.count) {
+    spare -= n - Math.min(n, b.count.get(w) || 0);
+    if (spare < 0) return false;
+  }
+  return true;
+}
+
+/** Fewer words that mean something than this is "next to nothing". */
+const SPECIFIC = 3;
+function little(list: Segment[]): boolean {
+  const seen = new Set<string>();
+  for (const s of list) {
+    for (const w of s.content) if (seen.add(w).size >= SPECIFIC) return false;
+  }
+  return true;
+}
+
+/**
+ * What the two prompts, and the candidate's title, say beyond what both say. Null when they have to be compared as a whole: they share
+ * nothing, too little is left on one side, or they state the same task in so many words.
+ */
+function ownParts(q: Segment[], d: Segment[], title: Segment[]): { q: Segment[]; d: Segment[]; title: Segment[] } | null {
+  const inD = new Array<boolean>(q.length).fill(false),
+    inQ = new Array<boolean>(d.length).fill(false);
+  const byKey = new Map(d.map((b, j) => [b.key, j]));
+  for (let i = 0; i < q.length; i++) {
+    const at = byKey.get(q[i].key);
+    if (at !== undefined) inD[i] = inQ[at] = true;
+  }
+  for (let i = 0; i < q.length; i++) {
+    for (let j = 0; j < d.length; j++) if (!(inD[i] && inQ[j]) && sameSegment(q[i], d[j])) inD[i] = inQ[j] = true;
+  }
+  if (!inD.includes(true) || q.some((a, i) => inD[i] && a.task && a.words >= 5)) return null;
+  const own = { q: q.filter((_, i) => !inD[i]), d: d.filter((_, j) => !inQ[j]) };
+  if (little(own.q) || little(own.d)) return null;
+  return { ...own, title: title.filter((t) => !q.some((a) => sameSegment(a, t))) };
+}
+
 // ---------------------------------------------------------------- lightweight in-memory caches
-const tokCache = new Map<string, { sig: string; pt: Tokenized; ht?: Tokenized }>();
+/** The longest beginning of a prompt that is looked at sentence by sentence. */
+const LOOK = 12_000;
+interface Tokens {
+  sig: string;
+  pt: Tokenized;
+  ht?: Tokenized;
+  /** Made when the session can match: from the whole prompt. */
+  whole?: { pt: Tokenized; segs: Segment[]; title: Segment[] };
+}
+const tokCache = new Map<string, Tokens>();
 const rootCache = new Map<string, string>();
 
 function cachedGitRoot(p: string): string {
@@ -556,7 +681,7 @@ function cachedGitRoot(p: string): string {
   return r;
 }
 
-function getTokens(c: DuplicateCandidate): { pt: Tokenized; ht?: Tokenized } {
+function getTokens(c: DuplicateCandidate): Tokens {
   const sig = `${c.updated}|${c.title.length}|${c.firstPrompt.length}|${c.history?.summarizedAt || 0}|${c.history?.title.length || 0}`;
   const hit = tokCache.get(c.uid);
   if (hit && hit.sig === sig) return hit;
@@ -566,6 +691,13 @@ function getTokens(c: DuplicateCandidate): { pt: Tokenized; ht?: Tokenized } {
   const rec = { sig, pt, ht };
   tokCache.set(c.uid, rec);
   return rec;
+}
+
+function getWhole(c: DuplicateCandidate, rec: Tokens): NonNullable<Tokens["whole"]> {
+  if (rec.whole) return rec.whole;
+  const full = c.wholePrompt?.() || c.firstPrompt || "";
+  const pt = full === c.firstPrompt ? rec.pt : tokenize(`${c.title}\n${full}`, true);
+  return (rec.whole = { pt, segs: segments(full.slice(0, LOOK)), title: segments(c.title) });
 }
 
 function buildIdf(docs: Tokenized[]): (term: string) => number {
@@ -662,6 +794,8 @@ function similarity(
   };
 }
 
+const viewScore = (m: ReturnType<typeof similarity>) => Math.max(m.exactNorm, 0.58 * m.cosine + 0.24 * m.coverage + 0.18 * m.bigramSim);
+
 // ---------------------------------------------------------------- folder relationship
 const UMBRELLA = () => new Set([HOME, `${HOME}/workspace`]);
 
@@ -697,7 +831,7 @@ const RECENT_OPEN_MS = 14 * 86400_000;
 const RECENT_NOHIST_MS = 3 * 86400_000;
 
 export function findDuplicates(
-  query: { prompt: string; cwd: string; place?: string; ideaId?: string; private?: boolean; nowMs?: number },
+  query: { prompt: string; cwd: string; place?: string; ideaIds?: string[]; private?: boolean; nowMs?: number },
   allCandidates: DuplicateCandidate[],
   opts: { excludeUids?: Set<string>; limit?: number } = {},
 ): DuplicateMatch[] {
@@ -719,7 +853,7 @@ export function findDuplicates(
     if (opts.excludeUids?.has(s.uid)) continue;
     if (s.lead || s.idea || s.origin === "automated") continue;
     if (s.cwd?.startsWith("/tmp/") || s.cwd?.startsWith("/private/tmp/")) continue;
-    if (query.ideaId && s.from === query.ideaId) continue;
+    if (query.ideaIds?.some((id) => s.from === id || s.ideas?.includes(id))) continue;
 
     const isActive = s.status === "working" || s.status === "waiting" || s.status === "starting" || !!s.hasLiveTimer || !!s.hasLiveWork;
     const isSuggested = !!s.suggest;
@@ -741,26 +875,43 @@ export function findDuplicates(
   if (!eligible.length) return [];
 
   const corpusDocs: Tokenized[] = [];
-  const candToks = new Map<string, { pt: Tokenized; ht?: Tokenized; st?: Tokenized }>();
+  const candToks = new Map<string, { rec: Tokens; st?: Tokenized }>();
   for (const s of allCandidates) {
     if (s.private || s.lead || s.origin === "automated") continue;
-    const { pt, ht } = getTokens(s);
+    const rec = getTokens(s);
+    const { pt, ht } = rec;
     corpusDocs.push(pt);
     if (ht) corpusDocs.push(ht);
     const st = s.suggest ? tokenize(`${s.suggest.title}\n${s.suggest.why}\n${s.suggest.prompt}`, true) : undefined;
-    candToks.set(s.uid, { pt, ht, st });
+    candToks.set(s.uid, { rec, st });
   }
   const idf = buildIdf(corpusDocs);
 
   const results: DuplicateMatch[] = [];
+  const qSegs = segments((query.prompt || "").slice(0, LOOK));
+  // Candidates from one template leave the same sentences over, and a long text is not read twice.
+  const lefts = new Map<string, Tokenized>();
+  const left = (list: Segment[]) => {
+    const text = list.map((s) => s.text).join("\n");
+    let t = lefts.get(text);
+    if (!t) lefts.set(text, (t = tokenize(text, true)));
+    return t;
+  };
   for (const c of eligible) {
     const toks = candToks.get(c.uid);
     if (!toks) continue;
-    const sp = similarity(qTok, toks.pt, idf);
-    const sh = toks.ht ? similarity(qTok, toks.ht, idf) : null;
-    const ss = toks.st ? similarity(qTok, toks.st, idf) : null;
-
-    const viewScore = (m: ReturnType<typeof similarity>) => Math.max(m.exactNorm, 0.58 * m.cosine + 0.24 * m.coverage + 0.18 * m.bigramSim);
+    const whole = getWhole(c, toks.rec);
+    const own = ownParts(qSegs, whole.segs, whole.title);
+    // The start of what is left gets the extra weight.
+    const q = own ? left(own.q) : qTok;
+    let sp = similarity(q, own ? left([...own.title, ...own.d]) : whole.pt, idf);
+    // A few words about a very long prompt can be nearer to its beginning than to all of it.
+    if (!own && whole.pt !== toks.rec.pt) {
+      const begin = similarity(q, toks.rec.pt, idf);
+      if (viewScore(begin) > viewScore(sp)) sp = begin;
+    }
+    const sh = toks.rec.ht ? similarity(q, toks.rec.ht, idf) : null;
+    const ss = toks.st ? similarity(q, toks.st, idf) : null;
 
     const sPrompt = viewScore(sp);
     const sHist = sh ? viewScore(sh) : 0;
@@ -829,6 +980,18 @@ export function findDuplicates(
 }
 
 // ---------------------------------------------------------------- live core integration
+/** The stored first prompt ends after 1,200 characters. The search index has all of it. */
+function wholePrompt(s: Pick<Session, "uid" | "firstPrompt">): string {
+  if (!s.firstPrompt.endsWith("…")) return s.firstPrompt;
+  const begin = s.firstPrompt.slice(0, -1);
+  const said = db
+    .query(
+      "SELECT fts.text AS text FROM ftsmap JOIN fts ON fts.rowid=ftsmap.rowid WHERE ftsmap.uid=? AND ftsmap.role='user' ORDER BY ftsmap.ts LIMIT 5",
+    )
+    .all(s.uid) as { text: string }[];
+  return said.map((x) => bare(x.text)).find((x) => x.startsWith(begin)) || s.firstPrompt;
+}
+
 export function checkDuplicates(req: DuplicateCheckReq): DuplicateMatch[] {
   if (req.private === true) return [];
   const prompt = String(req.prompt || "").trim();
@@ -860,6 +1023,7 @@ export function checkDuplicates(req: DuplicateCheckReq): DuplicateMatch[] {
       place: s.place,
       title: s.title,
       firstPrompt: s.firstPrompt,
+      wholePrompt: () => wholePrompt(s),
       created: s.created,
       updated: s.updated,
       status: s.status,
@@ -873,6 +1037,7 @@ export function checkDuplicates(req: DuplicateCheckReq): DuplicateMatch[] {
       lead: s.lead,
       idea: s.idea,
       from: s.from,
+      ideas: s.ideas,
       next: s.next,
       origin: s.origin,
       history: h,
@@ -883,7 +1048,7 @@ export function checkDuplicates(req: DuplicateCheckReq): DuplicateMatch[] {
   const place = String(req.place || "").trim();
   const cwd = place ? String(req.cwd || "").trim() : expand(String(req.cwd || "").trim());
   const limit = Math.min(3, Math.max(1, Number(req.limit) || 2));
-  return findDuplicates({ prompt, cwd, place, ideaId: req.ideaId, private: false, nowMs: t }, candidates, { limit });
+  return findDuplicates({ prompt, cwd, place, ideaIds: req.ideaIds, private: false, nowMs: t }, candidates, { limit });
 }
 
 export function beginDuplicate() {

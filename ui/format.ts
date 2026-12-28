@@ -116,6 +116,7 @@ export function summary(items: Item[]) {
     .join(", ");
   return s ? s[0].toUpperCase() + s.slice(1) : "Worked";
 }
+export { strip } from "./plain.ts";
 export const statusWord = (s: Session) =>
   s.status === "waiting"
     ? s.statusText || "Needs you"

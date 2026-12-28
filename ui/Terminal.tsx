@@ -3,14 +3,17 @@ import { Terminal } from "@xterm/xterm";
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Btn } from "./bits.tsx";
+import { colour, repaint } from "./look.ts";
 import { onLost, rpc, termSink, toast } from "./store.ts";
 
-/** Where a terminal runs: a session's folder with its account, a shell on a machine, or the login to one. */
+/** Where a terminal runs: a session's folder with its account, a shell on a machine, a CLI resume/sign-in, or a login. */
 export type TermSpec =
   | { cwd: string; account: string; place?: string }
   | { machine: string; shell?: string }
   | { machine: string; setup: string }
-  | { login: string };
+  | { login: string }
+  | { resume: string }
+  | { signIn: string; cwd?: string };
 interface Open {
   t: Terminal;
   fit: FitAddon;
@@ -52,16 +55,24 @@ const soon = (f: () => void) => {
   requestAnimationFrame(once);
   setTimeout(once, 150);
 };
+const colours = () => ({
+  background: colour("--term"),
+  foreground: colour("--ink"),
+  cursor: colour("--accent"),
+  selectionBackground: colour("--sel"),
+});
+// Another appearance: those that are open change with it.
+repaint.subscribe(() => {
+  if (open.size) for (const o of open.values()) o.t.options.theme = colours();
+});
 function start(key: string, spec: TermSpec, gone: (e?: Ended) => void): Open {
-  const css = getComputedStyle(document.documentElement);
-  const v = (n: string) => css.getPropertyValue(n).trim();
   const t = new Terminal({
     fontFamily: "ui-monospace, Menlo, monospace",
     fontSize: 12,
     lineHeight: 1.25,
     cursorBlink: true,
     scrollback: 8000,
-    theme: { background: v("--term"), foreground: v("--ink"), cursor: v("--accent"), selectionBackground: v("--sel") },
+    theme: colours(),
   });
   const o: Open = { t, fit: new FitAddon(), el: document.createElement("div"), id: "" };
   o.el.className = "term-x";

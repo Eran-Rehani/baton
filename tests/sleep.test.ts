@@ -69,6 +69,7 @@ beforeAll(async () => {
     BATON_SLEEP_SETTLE_MS: "80",
     BATON_SLEEP_TIMER_GRACE_MS: "120",
     BATON_SLEEP_ONLINE: "1",
+    BATON_SLEEP_LID_CLOSED: "0",
     BATON_GRACE: "400",
   });
   await up();
@@ -198,8 +199,8 @@ test("Missed one-shot reminder fires on wake and overdue agent timer nudges idle
   const sRem = await start("claude-1", "hello");
   await has(sRem, "You said hello");
 
-  // Create a session with a backdated ScheduleWakeup timer that is already overdue
-  const sTimer = await start("claude-2", "overdue-timer");
+  // A session with a timer of its own that comes due while the Mac sleeps
+  const sTimer = await start("claude-2", "timer in 3");
   await has(sTimer, "Timer armed");
   await Bun.sleep(1100); // wait for jsonl indexer (900ms debounce)
 
@@ -212,7 +213,7 @@ test("Missed one-shot reminder fires on wake and overdue agent timer nudges idle
 
   await call("sleepStart", {});
   await until(() => sleepState()?.phase === "ready");
-  await Bun.sleep(450); // one-shot reminder is now past due while held in sleep
+  await Bun.sleep(1900); // both are now past due while held in sleep
 
   // Reminder must NOT have fired yet while asleep
   expect((await users(sRem)).includes("reminder after wake")).toBe(false);
@@ -366,7 +367,7 @@ test("DarkWakes (lid closed or shell connected) never cancel ready state prematu
 
   // 3. Explicit "I'm back" from awake recovers a disconnect-errored session without double-messaging an already-working one
   delete extra.BATON_SLEEP_JUMP_MS;
-  delete extra.BATON_SLEEP_LID_CLOSED;
+  extra.BATON_SLEEP_LID_CLOSED = "0";
   await restart();
   await call("prefs", { reserve: {} });
 

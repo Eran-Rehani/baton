@@ -23,7 +23,7 @@ import {
   isPhone,
   list,
   modal,
-  nativeCall,
+  pickFolderOnMac,
   quotas,
   rpc,
   sessions,
@@ -105,7 +105,7 @@ function Where({ at, from, set }: { at: Seat; from: Seat[]; set: (x: Seat) => vo
           label: "Other…",
           icon: "folder",
           run: async () => {
-            const cwd = await nativeCall<string>("pickFolder", { path: at.cwd });
+            const cwd = await pickFolderOnMac(at.cwd);
             if (cwd) set({ cwd });
           },
         },

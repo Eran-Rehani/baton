@@ -4,14 +4,17 @@ import { words } from "../core/calendar.ts";
 import type { QuotaWindow, Session } from "../core/types.ts";
 import { ago, pctLeft, plural, span, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
+import { useLeaving } from "./look.ts";
 import {
   acc,
   checkNotices,
   clock,
   isBusy,
+  isNative,
   isPhone,
   native,
   notices,
+  openFileOnMac,
   openNoticeSettings,
   rpc,
   slow,
@@ -37,15 +40,15 @@ export const Badge = ({ a, name }: { a: string; name?: boolean }) => {
     tile
   );
 };
-export const Beat = () => (
-  <span class="beat" title="Working">
+export const Beat = ({ title = "Working" }: { title?: string } = {}) => (
+  <span class="beat" title={title}>
     <i />
     <i />
     <i />
   </span>
 );
 export function State({ s }: { s: Session }) {
-  if (s.status === "working" || s.status === "starting") return <Beat />;
+  if (s.status === "working" || s.status === "starting") return <Beat title={s.statusText || "Working"} />;
   if (s.status === "waiting") return <span class="dot need" title="Needs you" />;
   if (s.status === "error") return <span class="dot err" title={s.statusText || "Stopped with an error"} />;
   if (s.unread) return <span class="dot new" title="New answer" />;
@@ -80,6 +83,11 @@ export const Marks = ({ s }: { s: Session }) => {
           {s.shells}
         </span>
       ) : null}
+      {s.inView && isNative && (
+        <span class="mk" title="Kept in view above other apps">
+          <Icon n="pip" s={12} />
+        </span>
+      )}
       {s.paints ? (
         <span class="mk" title={`${plural(s.paints, "picture")} being made on the PC`}>
           <Icon n="picture" s={12} />
@@ -173,7 +181,8 @@ export function Menu({
   const [open, set] = useState(false),
     ref = useRef<HTMLDivElement>(null),
     pop = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // At once, so that Escape works as soon as the menu is there.
+  useLayoutEffect(() => {
     if (!open) return;
     const f = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && set(false),
       k = (e: KeyboardEvent) => {
@@ -196,60 +205,186 @@ export function Menu({
       document.removeEventListener("keydown", k, true);
     };
   }, [open]);
-  useLayoutEffect(() => {
-    const p = pop.current;
-    if (!open || !p) return;
-    if (isPhone) return; // a sheet at the bottom, placed by the style sheet
-    const r = p.getBoundingClientRect();
-    if (r.right > innerWidth - 8) p.style.transform = `translateX(${innerWidth - 8 - r.right}px)`;
-    if (r.left < 8) p.style.transform = `translateX(${8 - r.left}px)`;
-    (p.querySelector("button.on") || p).scrollIntoView?.({ block: "nearest" });
-  }, [open]);
   return (
     <div class={`menu ${cls}`} ref={ref}>
       <div class="menu-b" onClick={() => set(!open)}>
         {button}
       </div>
       {open && isPhone && <div class="shade" onClick={() => set(false)} />}
-      {open && (
-        <div class={`pop ${align} ${up ? "up" : ""}`} ref={pop} role="menu">
-          {items()
-            .filter(Boolean)
-            .filter((x, n, l) => x !== "-" || (n > 0 && n < l.length - 1 && l[n - 1] !== "-"))
-            .map((i: any, n) =>
-              i === "-" ? (
-                <hr key={n} />
-              ) : i.note ? (
-                <p key={n}>{i.label}</p>
-              ) : i.head ? (
-                <div class="mh" key={n}>
-                  {i.label}
-                </div>
-              ) : (
-                <button
-                  key={n}
-                  role="menuitem"
-                  type="button"
-                  disabled={i.off}
-                  class={`${i.on ? "on" : ""} ${i.danger ? "danger" : ""}`}
-                  onClick={() => {
-                    set(false);
-                    i.run?.();
-                  }}
-                >
-                  <span class="mi">{i.on ? <Icon n="check" s={14} /> : i.icon ? <Icon n={i.icon} s={15} /> : null}</span>
-                  <span class="ml">
-                    <span dir="auto">{i.label}</span>
-                    {i.sub && <small dir="auto">{i.sub}</small>}
-                  </span>
-                </button>
-              ),
-            )}
-        </div>
-      )}
+      {open && <Pop at={pop} cls={`${align} ${up ? "up" : ""}`} items={items()} off={() => set(false)} />}
     </div>
   );
 }
+/** Where a right click has asked for a menu: the next one opens there. */
+let spot: { x: number; y: number } | null = null;
+/** A right click opens the menu that stands at the end of a row, where the pointer is. */
+export function byRight(e: MouseEvent, row: HTMLElement) {
+  const m = row.querySelector<HTMLElement>(".menu-b");
+  if (!m || isPhone || (e.target as HTMLElement).closest(".pop")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (m.parentElement!.querySelector(".pop")) return;
+  spot = { x: e.clientX, y: e.clientY };
+  m.click();
+}
+/** The menu itself. It lies above everything, goes to where it fits, stays at its button when that is scrolled, and leaves softly. */
+function Pop({ at, cls, items, off }: { at: { current: HTMLDivElement | null }; cls: string; items: any[]; off: () => void }) {
+  useLeaving(at);
+  useLayoutEffect(() => {
+    const p = at.current,
+      here = spot;
+    spot = null;
+    if (!p || isPhone) return; // there it is a sheet at the bottom, placed by the style sheet
+    p.showPopover?.();
+    const place = () => {
+      const r = here ? new DOMRect(here.x, here.y, 0, 0) : p.parentElement!.getBoundingClientRect(),
+        gap = here ? 1 : 6;
+      p.style.maxHeight = "";
+      const w = p.offsetWidth,
+        h = p.offsetHeight,
+        below = innerHeight - 8 - gap - r.bottom,
+        above = r.top - gap - 8,
+        up = /\bup\b/.test(cls) ? above >= h || above >= below : below < h && above > below;
+      p.style.maxHeight = `${Math.max(90, Math.min(460, up ? above : below))}px`;
+      const x = here || /\bleft\b/.test(cls) ? r.left : r.right - w;
+      p.style.left = `${Math.max(8, Math.min(innerWidth - 8 - w, x))}px`;
+      p.style.top = `${up ? r.top - gap - p.offsetHeight : r.bottom + gap}px`;
+      p.style.transformOrigin = `${here || /\bleft\b/.test(cls) ? "0" : "100%"} ${up ? "100%" : "0"}`;
+    };
+    place();
+    p.querySelector("button.on")?.scrollIntoView?.({ block: "nearest" });
+    const moved = (e: Event) => {
+      const t = e.target as Node;
+      if (t === p || !t.contains(p)) return;
+      here ? off() : place();
+    };
+    document.addEventListener("scroll", moved, true);
+    addEventListener("resize", off);
+    return () => {
+      document.removeEventListener("scroll", moved, true);
+      removeEventListener("resize", off);
+    };
+  }, []);
+  return (
+    <div class={`pop ${cls}`} ref={at} role="menu" {...(isPhone ? {} : { popover: "manual" as const })}>
+      {items
+        .filter(Boolean)
+        .filter((x, n, l) => x !== "-" || (n > 0 && n < l.length - 1 && l[n - 1] !== "-"))
+        .map((i: any, n) =>
+          i === "-" ? (
+            <hr key={n} />
+          ) : i.note ? (
+            <p key={n}>{i.label}</p>
+          ) : i.head ? (
+            <div class="mh" key={n}>
+              {i.label}
+            </div>
+          ) : (
+            <button
+              key={n}
+              role="menuitem"
+              type="button"
+              disabled={i.off}
+              class={`${i.on ? "on" : ""} ${i.danger ? "danger" : ""}`}
+              onClick={() => {
+                off();
+                i.run?.();
+              }}
+            >
+              <span class="mi">{i.on ? <Icon n="check" s={14} /> : i.icon ? <Icon n={i.icon} s={15} /> : null}</span>
+              <span class="ml">
+                <span dir="auto">{i.label}</span>
+                {i.sub && <small dir="auto">{i.sub}</small>}
+              </span>
+            </button>
+          ),
+        )}
+    </div>
+  );
+}
+/** A gauge: how much is left. "two": a second ring inside it. The number stands in the middle where there is room for one. */
+export function Ring({
+  v,
+  two,
+  s = 40,
+  w = 4,
+  text,
+  tone = "",
+  tone2 = "",
+  stale,
+  title,
+  children,
+}: {
+  v: number | null;
+  two?: number | null;
+  s?: number;
+  w?: number;
+  text?: string;
+  tone?: string;
+  tone2?: string;
+  stale?: boolean;
+  title?: string;
+  children?: ComponentChildren;
+}) {
+  const one = (x: number | null, r: number, cls: string) => {
+    const c = 2 * Math.PI * r,
+      p = Math.max(0, Math.min(1, (x ?? 0) / 100));
+    return (
+      <>
+        <circle class="t" cx={s / 2} cy={s / 2} r={r} stroke-width={w} />
+        {x != null && p > 0 && (
+          <circle
+            class={`v ${cls}`}
+            cx={s / 2}
+            cy={s / 2}
+            r={r}
+            stroke-width={w}
+            stroke-dasharray={`${c} ${c}`}
+            stroke-dashoffset={c * (1 - p)}
+            transform={`rotate(-90 ${s / 2} ${s / 2})`}
+          />
+        )}
+      </>
+    );
+  };
+  return (
+    <svg
+      class={`ringg ${stale ? "stale" : ""}`}
+      width={s}
+      height={s}
+      viewBox={`0 0 ${s} ${s}`}
+      role={title ? "img" : undefined}
+      aria-label={title}
+      aria-hidden={title ? undefined : true}
+    >
+      {one(v, (s - w) / 2, tone)}
+      {two !== undefined && one(two, (s - w) / 2 - w - 1.5, `v2 ${tone2}`)}
+      {text != null && (
+        <text
+          x={s / 2}
+          y={s / 2}
+          font-size={Math.round((two === undefined ? s * 1.02 - 2 * w : s - 4 * w) * (text.length > 3 ? 0.36 : 0.42) * 10) / 10}
+        >
+          {text.replace("%", "")}
+          {text.endsWith("%") && <tspan class="pc">%</tspan>}
+        </text>
+      )}
+      {children}
+    </svg>
+  );
+}
+/** How far an agent has come with its own list of tasks: a piece for each of them, the one it is at in motion. */
+export const Steps = ({ todo: [done, all] }: { todo: [number, number] }) => (
+  <span class="stepb" title={`${done} of ${plural(all, "task")} done`}>
+    {all <= 14 ? (
+      Array.from({ length: all }, (_, i) => <i class={i < done ? "done" : i === done ? "cur" : ""} />)
+    ) : (
+      <i class="many" style={{ "--v": `${(done / all) * 100}%` } as any} />
+    )}
+  </span>
+);
+/** How worrying it is that so little is left. */
+export const toneOf = (left: number | null, keep = 0) => (left == null ? "" : left <= 5 ? "bad" : left <= 20 || left <= keep ? "low" : "");
 const soon = (w: QuotaWindow) => (w.fullAt && w.fullAt > slow.value ? w.fullAt : null);
 /** Everything known about a capacity window, for tooltips. */
 export const tip = (w: QuotaWindow) => {
@@ -300,7 +435,7 @@ export function openLink(href: string, cwd?: string) {
   );
   if (!p) return;
   if (!/^[/~]/.test(p) && cwd) p = cwd + "/" + p;
-  rpc("openPath", { path: p }).catch(() => toast("Could not open " + p, "error"));
+  openFileOnMac(p);
 }
 export const Empty = ({ icon, title, children }: { icon: string; title: string; children?: ComponentChildren }) => (
   <div class="empty">
@@ -335,15 +470,48 @@ export const Info = ({ children }: { children: ComponentChildren }) => (
     items={() => [{ label: children as string, note: true }]}
   />
 );
-export const Seg = <T extends string>({ value, options, on }: { value: T; options: [T, string][]; on: (v: T) => void }) => (
-  <div class="seg" role="tablist">
-    {options.map(([v, l]) => (
-      <button type="button" role="tab" aria-selected={v === value} class={v === value ? "on" : ""} onClick={() => on(v)}>
-        {l}
-      </button>
-    ))}
-  </div>
-);
+/** Marks which of several children is in use, for a thumb that slides there: --x and --w, or --y. */
+export function useThumb(box: { current: HTMLElement | null }) {
+  useLayoutEffect(() => {
+    const e = box.current;
+    if (!e) return;
+    const on = e.querySelector<HTMLElement>(":scope > .on");
+    e.style.setProperty("--there", on ? "1" : "0");
+    if (!on || !on.offsetWidth) return;
+    e.style.setProperty("--x", `${on.offsetLeft}px`);
+    e.style.setProperty("--y", `${on.offsetTop}px`);
+    e.style.setProperty("--w", `${on.offsetWidth}px`);
+    // It is there at once and moves only from the second time on.
+    if (!e.classList.contains("ready")) requestAnimationFrame(() => e.classList.add("ready"));
+  });
+  // Another text size, or a phone that is turned.
+  useEffect(() => {
+    const e = box.current;
+    if (!e) return;
+    const o = new ResizeObserver(() => {
+      const on = e.querySelector<HTMLElement>(":scope > .on");
+      if (!on?.offsetWidth) return;
+      e.style.setProperty("--x", `${on.offsetLeft}px`);
+      e.style.setProperty("--y", `${on.offsetTop}px`);
+      e.style.setProperty("--w", `${on.offsetWidth}px`);
+    });
+    o.observe(e);
+    return () => o.disconnect();
+  }, []);
+}
+export const Seg = <T extends string>({ value, options, on }: { value: T; options: [T, string][]; on: (v: T) => void }) => {
+  const box = useRef<HTMLDivElement>(null);
+  useThumb(box);
+  return (
+    <div class="seg" role="tablist" ref={box}>
+      {options.map(([v, l]) => (
+        <button type="button" role="tab" aria-selected={v === value} class={v === value ? "on" : ""} onClick={() => on(v)}>
+          {l}
+        </button>
+      ))}
+    </div>
+  );
+};
 export const Toggle = ({
   on,
   set,
@@ -362,7 +530,16 @@ export const Toggle = ({
       <b>{label}</b>
       {sub && <small>{sub}</small>}
     </span>
-    <input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={(e) => set((e.target as HTMLInputElement).checked)} />
+    <input
+      type="checkbox"
+      role="switch"
+      {
+        ...(isPhone ? { switch: true } : {}) /* iOS gives a tick for a real switch that is really touched */
+      }
+      checked={on}
+      disabled={disabled}
+      onChange={(e) => set((e.target as HTMLInputElement).checked)}
+    />
     <i />
   </label>
 );
@@ -382,4 +559,83 @@ export function useOnce<T>(f: () => Promise<T>, deps: any[]): [T | null, string 
     };
   }, [...deps, n]);
   return [v, e, () => again((x) => x + 1)];
+}
+/** Grey lines where something is on its way. */
+export const Skel = () => (
+  <div class="skel" role="status" aria-label="Loading">
+    <i />
+    <i />
+    <i />
+  </div>
+);
+/**
+ * What a pointer rests on says what it is, with its keys as caps. The words stand in "title", as they always did, so that screen readers and
+ * tests find them; the title is taken away only while the pointer is there, or the system would show its own label as well.
+ */
+export function Tips() {
+  const [t, set] = useState<{ text: string; keys: string[]; r: DOMRect; side: boolean } | null>(null),
+    box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let on: HTMLElement | null = null,
+      had = "",
+      wait: any = 0,
+      last = 0;
+    const off = () => {
+      clearTimeout(wait);
+      if (on && !on.hasAttribute("title")) on.setAttribute("title", had); // one that was changed meanwhile is right already
+      if (on) last = Date.now();
+      on = null;
+      set(null);
+    };
+    const over = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      const x = (e.target as HTMLElement).closest?.<HTMLElement>("[title]") || null;
+      if (on && on.contains(e.target as Node) && (!x || x === on)) return;
+      if (on) off();
+      if (!x || !x.getAttribute("title")!.trim()) return;
+      on = x;
+      had = x.getAttribute("title")!;
+      x.removeAttribute("title");
+      if (x.closest(".side-l .hit-a")) return; // a row of the list has a card of its own (Peek.tsx)
+      const show = () => {
+        if (!on?.isConnected) return off();
+        const keys = [...had.matchAll(/ ?\(((?:[⌃⌥⇧⌘]+[^\s)]*|⏎|Esc))\)/g)].map((m) => m[1]),
+          text = had.replace(/ ?\((?:[⌃⌥⇧⌘]+[^\s)]*|⏎|Esc)\)/g, "").trim();
+        if (on.dataset.keys) keys.push(on.dataset.keys);
+        set({ text, keys, r: on.getBoundingClientRect(), side });
+      };
+      const side = !!x.closest(".rail, .side-l");
+      // The first one takes a moment. Whoever looks around sees the next ones at once, but not beside every row of the list.
+      wait = setTimeout(show, x.closest(".side-l") ? 1100 : Date.now() - last < 400 ? 60 : 620);
+    };
+    const leave = (e: PointerEvent) => !e.relatedTarget && off();
+    document.addEventListener("pointerover", over);
+    document.addEventListener("pointerout", leave);
+    for (const n of ["pointerdown", "keydown", "wheel", "blur"]) addEventListener(n, off, { capture: true, passive: true });
+    return () => {
+      off();
+      document.removeEventListener("pointerover", over);
+      document.removeEventListener("pointerout", leave);
+      for (const n of ["pointerdown", "keydown", "wheel", "blur"]) removeEventListener(n, off, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const e = box.current;
+    if (!e || !t) return;
+    const w = e.offsetWidth,
+      h = e.offsetHeight,
+      below = t.r.bottom + 7 + h < innerHeight - 6,
+      x = t.side ? t.r.right + 8 : Math.max(8, Math.min(innerWidth - w - 8, t.r.left + t.r.width / 2 - w / 2)),
+      y = t.side ? t.r.top + t.r.height / 2 - h / 2 : below ? t.r.bottom + 7 : t.r.top - 7 - h;
+    e.style.left = `${x}px`;
+    e.style.top = `${Math.max(6, y)}px`;
+  }, [t]);
+  return t ? (
+    <div class="tipb" ref={box} role="presentation">
+      <span>{t.text}</span>
+      {t.keys.map((k) => (
+        <kbd>{k}</kbd>
+      ))}
+    </div>
+  ) : null;
 }

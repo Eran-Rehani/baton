@@ -2,21 +2,31 @@
 // (core/remote.ts); this file only leaves out what makes no sense here.
 import { effect, signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
-import { Btn, Notices, Toggle } from "./bits.tsx";
+import { useRef, useState } from "preact/hooks";
+import { Badge, Btn, Notices, Seg, Toggle, useOnce, useThumb } from "./bits.tsx";
+import { Gauge } from "./Capacity.tsx";
+import { Day, useDay } from "./Day.tsx";
+import { plural, span, usd, when } from "./format.ts";
 import { Icon, Mark } from "./icons.tsx";
+import { IdeaBar, selecting } from "./Ideas.tsx";
+import { colour, painted } from "./look.ts";
 import { Page } from "./Pages.tsx";
 import { nearEnd, sections } from "./list.ts";
 import { SelectBar, picking, select } from "./Select.tsx";
 import { Filter, List } from "./Sidebar.tsx";
 import {
+  accounts,
   act,
   armedCount,
   checkNotices,
   commands,
   connect,
+  drafts,
+  expiring,
   go,
   ideaNews,
+  isPhone,
+  machines,
   mayAct,
   modal,
   needs,
@@ -24,10 +34,15 @@ import {
   online,
   palette,
   presence,
+  quotas,
   ready,
+  rpc,
   sessions,
   setNotifier,
+  slow,
+  systems,
   toast,
+  triggers,
   unread,
   view,
   type View,
@@ -41,6 +56,7 @@ interface Me {
   details?: boolean;
   push?: boolean;
   /** Public key for notifications. */ key?: string;
+  /** The build of the page that the Mac has now. */ page?: string;
   version?: string;
 }
 export const me = signal<Me | null>(null);
@@ -64,6 +80,24 @@ async function know() {
     found.value = false;
     return false;
   }
+}
+
+// ---------------------------------------------------------------- light and dark
+type Theme = "system" | "light" | "dark";
+/** The phone has its own: it is often dark around it when it is light around the Mac. Only this phone knows it. */
+const theme = signal<Theme>((localStorage.getItem("baton.theme") as Theme) || "system");
+function dress() {
+  const r = document.documentElement;
+  if (theme.value === "system") delete r.dataset.theme;
+  else r.dataset.theme = theme.value;
+  painted();
+  // The strip behind the clock has the colour of the page.
+  const c = colour("--bg");
+  document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => (m.content = c));
+}
+if (isPhone) {
+  dress();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", dress);
 }
 
 // ---------------------------------------------------------------- notifications
@@ -120,6 +154,21 @@ const openWanted = () => {
   wanted = null;
   commands.open(u);
 };
+/**
+ * The phone can keep a page asleep for days, and Baton may have been updated since. Then the page begins anew at the same place, so that it fits
+ * the Mac again: not while something is written in it, and once for each build, so that a bad connection never makes it go round in circles.
+ */
+function renew() {
+  const now = me.value?.page,
+    own = document.querySelector<HTMLScriptElement>('script[src^="/app.js"]')?.src.split("?v=")[1];
+  if (!now || !own || now === own || sessionStorage.getItem("baton.page") === now) return;
+  const written = [...document.querySelectorAll<HTMLInputElement>("textarea, input:not([type=checkbox])")].some((e) => e.value);
+  if (written || drafts.size || modal.value) return;
+  sessionStorage.setItem("baton.page", now);
+  const v = view.value,
+    uid = wanted || (v.v === "session" ? v.uid : "");
+  location.replace(uid ? `/?s=${encodeURIComponent(uid)}` : "/");
+}
 export async function startPhone() {
   history.replaceState(null, "", "/");
   setNotifier((ask) =>
@@ -161,7 +210,7 @@ export async function startPhone() {
     if (!found.value || !me.value?.scope) return void enter();
     wake();
     checkNotices();
-    know(); // rights may have changed on the Mac
+    know().then((there) => there && renew()); // rights may have changed on the Mac, and Baton itself
   });
   effect(() => {
     if (ready.value) openWanted();
@@ -231,7 +280,7 @@ function Pair() {
     );
   return (
     <Hello title="Enter the code from your Mac">
-      <p>Baton › Settings › iPhone</p>
+      <p>Baton › Settings › Devices › iPhone</p>
       <input
         class="field code"
         inputMode="numeric"
@@ -255,62 +304,193 @@ const TABS: [View["v"], string, string][] = [
   ["now", "now", "Now"],
   ["sessions", "sessions", "Sessions"],
   ["ideas", "ideas", "Ideas"],
-  ["relay", "relay", "Relay"],
-  ["capacity", "capacity", "Capacity"],
-  ["systems", "systems", "Machines"],
+  ["control", "control", "Control"],
 ];
-const Tabs = () => {
-  const v = view.value.v;
+/** What lies on top of Control. */
+const UNDER = ["relay", "capacity", "systems", "insights", "settings"];
+/** The bar of glass: four places, and the button for what one does most. A second tap on a place goes to its top. */
+const Dock = () => {
+  const box = useRef<HTMLElement>(null),
+    v = view.value.v,
+    at = UNDER.includes(v) ? "control" : v,
+    asks = needs.value.length,
+    n: Partial<Record<View["v"], number>> = { now: asks || unread.value.length, ideas: ideaNews.value, control: troubles().length };
+  useThumb(box);
   return (
-    <nav class="tabs">
-      {TABS.map(([to, icon, label]) => {
-        const n =
-          to === "now"
-            ? needs.value.length || unread.value.length
-            : to === "relay"
-              ? armedCount.value
-              : to === "ideas"
-                ? ideaNews.value
-                : 0;
-        return (
-          <button type="button" class={v === to ? "on" : ""} aria-current={v === to} onClick={() => go({ v: to } as View)}>
-            <Icon n={icon} s={21} />
+    <div class="dock">
+      <nav class="tabs" ref={box}>
+        {TABS.map(([to, icon, label]) => (
+          <button
+            type="button"
+            key={to}
+            class={at === to ? "on" : ""}
+            aria-current={at === to}
+            onClick={() => (v === to ? document.querySelector(".page")?.scrollTo({ top: 0, behavior: "smooth" }) : go({ v: to } as View))}
+          >
+            <Icon n={icon} s={22} />
             {label}
-            {n > 0 && <span class={`cnt ${to === "now" && needs.value.length ? "need" : to === "relay" ? "" : "live"}`}>{n}</span>}
+            {n[to]! > 0 && (
+              <span class={`cnt ${to === "now" && asks ? "need" : to === "control" ? "warn" : "live"}`} key={n[to]}>
+                {n[to]}
+              </span>
+            )}
           </button>
-        );
-      })}
-    </nav>
+        ))}
+      </nav>
+      {mayAct.value && (
+        <button type="button" class="fab" title="New session" aria-label="New session" onClick={() => (modal.value = { m: "new" })}>
+          <Icon n="plus" s={25} />
+        </button>
+      )}
+    </div>
   );
 };
+const troubles = () => systems.value.filter((m) => m.state === "bad" || m.state === "warn");
 export const Sessions = () => (
-  <main class="view page" onScroll={nearEnd}>
-    <div class="pg">
-      <header class="ph">
-        <h1>Sessions</h1>
-        <div class="row">
-          {mayAct.value && !picking.value && (
-            <Btn kind="quiet" onClick={() => select()}>
-              Select
-            </Btn>
-          )}
-          <Filter />
-          <Btn kind="quiet" icon="search" title="Search" onClick={() => (palette.value = true)} />
-          {me.value?.scope === "act" && (
-            <Btn kind="quiet" icon="lock" title="New private session" onClick={() => (modal.value = { m: "new", priv: true })} />
-          )}
-          {me.value?.scope === "act" && <Btn kind="quiet" icon="plus" title="New session" onClick={() => (modal.value = { m: "new" })} />}
-        </div>
-      </header>
-      <List s={sections()} />
-    </div>
-  </main>
+  <Page
+    title="Sessions"
+    onScroll={nearEnd}
+    first={
+      mayAct.value &&
+      !picking.value && (
+        <Btn kind="quiet" sm onClick={() => select()}>
+          Select
+        </Btn>
+      )
+    }
+    acts={
+      <>
+        <span class="sp" />
+        <Filter />
+        <Btn kind="quiet" icon="search" title="Search" onClick={() => (palette.value = true)} />
+      </>
+    }
+  >
+    <List s={sections()} />
+  </Page>
 );
+/** Everything that has no place in the bar, each as a tile that says already what one would look up there. */
+export function Control() {
+  const [week] = useOnce<any>(() => rpc("insights", { days: 7 }), [Math.floor(slow.value / 600e3)]),
+    bad = troubles(),
+    next = triggers.value.filter((t) => t.state === "armed" && t.dueAt).sort((a, b) => a.dueAt! - b.dueAt!)[0],
+    missed = triggers.value.filter((t) => t.state === "missed").length,
+    days = [...Array(7)].map((_, i) => {
+      const t = new Date(slow.value),
+        d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 6 + i),
+        k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      return (week?.days || []).filter((x: any) => x.day === k).reduce((s: number, x: any) => s + (x.cost || x.tokens / 1e7), 0) as number;
+    }),
+    most = Math.max(...days, 1e-9),
+    ran = useDay(12);
+  return (
+    <Page title="Control">
+      <div class="hub">
+        <button type="button" class="tile w2" onClick={() => go({ v: "capacity" })}>
+          <header>
+            <Icon n="capacity" s={20} />
+            Capacity
+          </header>
+          <span class="rings">
+            {quotas.value
+              .filter((q) => q.windows.length && accounts.value.some((a) => a.id === q.account))
+              .slice(0, 5)
+              .map((q) => {
+                const w = q.windows.find((x) => x.id === q.binding) || q.windows[0];
+                return (
+                  <span
+                    class={`k-${accounts.value.find((a) => a.id === q.account)!.color} ${q.account === expiring.value ? "next" : ""}`}
+                    key={q.account}
+                  >
+                    <Gauge q={q} s={62} w={5.5} />
+                    <span>
+                      <Badge a={q.account} /> {w.resetsAt ? span(w.resetsAt - slow.value).split(" ")[0] : ""}
+                    </span>
+                  </span>
+                );
+              })}
+          </span>
+        </button>
+        <button type="button" class="tile" onClick={() => go({ v: "systems" })}>
+          <header>
+            <Icon n="systems" s={20} />
+            Machines
+          </header>
+          {bad.length ? (
+            <p class="warn-t">{bad.length === 1 ? `${bad[0].label}: ${bad[0].value}` : plural(bad.length, "problem")}</p>
+          ) : (
+            <ul>
+              {machines.value.slice(0, 3).map((m) => (
+                <li key={m.id}>
+                  <span class={`dot ${m.state === "on" ? "up" : m.state === "locked" ? "lock" : "down"}`} />
+                  <span>{m.name}</span>
+                  {(m.jobs || []).some((j) => j.state === "running") && (
+                    <em title="Jobs that run">{m.jobs!.filter((j) => j.state === "running").length}</em>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </button>
+        <button type="button" class="tile" onClick={() => go({ v: "insights" })}>
+          <header>
+            <Icon n="insights" s={20} />
+            Insights
+          </header>
+          <span>
+            <b class="big">{week?.total ? (week.total.cost ? usd(week.total.cost) : `${Math.round(week.total.tokens / 1e6)}M`) : "–"}</b>
+            <p>in 7 days</p>
+          </span>
+          <span class="minib" aria-hidden="true">
+            {days.map((d) => (
+              <i style={{ height: `${Math.max(4, (d / most) * 100)}%` }} />
+            ))}
+          </span>
+        </button>
+        <button type="button" class="tile w2" onClick={() => go({ v: "relay" })}>
+          <header>
+            <Icon n="relay" s={20} />
+            Relay
+            {armedCount.value > 0 && <span class="cnt">{armedCount.value}</span>}
+          </header>
+          {ran && ran.list.length > 0 && <Day d={ran} h={12} small />}
+          {missed ? (
+            <p class="warn-t">{plural(missed, "message")} missed</p>
+          ) : next ? (
+            <p class="one">
+              <Icon n="clock" s={14} />
+              {when(next.dueAt!)}
+              <span dir="auto">{next.label}</span>
+            </p>
+          ) : (
+            !ran?.list.length && <p>Hand-offs, comparisons, and what waits for its time</p>
+          )}
+        </button>
+        <button type="button" class="tile flat w2" onClick={() => (modal.value = { m: "suggest" })}>
+          <Icon n="spark" s={21} />
+          <span>
+            <b>Suggest</b>
+            <p>What to go on with, and what was done</p>
+          </span>
+          <Icon n="chev" s={13} />
+        </button>
+        <button type="button" class="tile flat w2" onClick={() => go({ v: "settings" })}>
+          <Icon n="phone" s={21} />
+          <span>
+            <b>This phone</b>
+            <p>Notifications, light and dark</p>
+          </span>
+          <Icon n="chev" s={13} />
+        </button>
+      </div>
+    </Page>
+  );
+}
 export const ThisPhone = () => {
   const m = me.value || {};
   return (
     <Page title="This phone">
-      <section>
+      <section class="grp">
         <Notices />
         <Toggle label="Notifications" on={!!m.push} set={(v) => act(v ? checkNotices(true) : silence())} />
         <Toggle
@@ -321,7 +501,27 @@ export const ThisPhone = () => {
           set={(v) => act(post("/push", { details: v }).then(() => (me.value = { ...me.value, details: v })))}
         />
       </section>
-      <section>
+      <section class="grp">
+        <div class="toggle">
+          <span>
+            <b>Theme</b>
+          </span>
+          <Seg
+            value={theme.value}
+            options={[
+              ["system", "Auto"],
+              ["light", "Light"],
+              ["dark", "Dark"],
+            ]}
+            on={(v) => {
+              theme.value = v;
+              localStorage.setItem("baton.theme", v);
+              dress();
+            }}
+          />
+        </div>
+      </section>
+      <section class="grp">
         <dl>
           <dt>Name</dt>
           <dd>{m.name}</dd>
@@ -370,7 +570,7 @@ export function PhoneFrame({ children }: { children: ComponentChildren }) {
   return (
     <>
       {children}
-      {!deep && (picking.value ? <SelectBar /> : <Tabs />)}
+      {!deep && (picking.value ? <SelectBar /> : selecting.value ? <IdeaBar /> : <Dock />)}
     </>
   );
 }

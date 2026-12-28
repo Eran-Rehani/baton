@@ -1,7 +1,7 @@
 // Unified session History log (SQLite `history` table + atomic `HISTORY.md` on disk).
 // Summarizes sessions incrementally once they go quiet (or on demand via "Update History" / before Suggestions), always using the same
-// chosen Claude model (Haiku or Sonnet) on the soonest-expiring personal Claude subscription (Claude 1 or Claude 2). Never uses the
-// institutional account for personal history, and never records private sessions or pictures.
+// chosen Claude model (Haiku or Sonnet) on the soonest-expiring Claude subscription. The account of an institution takes part only if the owner
+// has allowed that (policy.ts, `unasked`). Never records private sessions or pictures.
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { byExpiry, outlook, type Outlook } from "./advice.ts";
@@ -12,7 +12,7 @@ import { changed, framed } from "./digest.ts";
 import * as hub from "./hub.ts";
 import { ideaOf } from "./ideas.ts";
 import { NoAnswer, once } from "./oneshot.ts";
-import { folderVerdict, isMetered, missing } from "./policy.ts";
+import { folderVerdict, isMetered, missing, unasked } from "./policy.ts";
 import { quotaOf, quotas, reserved } from "./quota.ts";
 import * as relay from "./relay.ts";
 import { holding as sleepHolding } from "./sleep.ts";
@@ -92,7 +92,7 @@ function resolveClaudeModel(a: Account, id: "haiku" | "sonnet" | "opus"): ModelI
 }
 
 /**
- * Picks the soonest-expiring personal Claude subscription (Claude 1 or Claude 2 — never Claude Work)
+ * Picks the soonest-expiring Claude subscription that Baton may choose by itself (Claude Work only if the owner has allowed that)
  * while always keeping the exact requested model consistent across accounts.
  */
 export function pickPersonalClaude(
@@ -101,7 +101,7 @@ export function pickPersonalClaude(
 ): { account: Account; model: ModelInfo } | { why: string } {
   const known = quotas();
   const candidates = accounts
-    .filter((a) => a.provider === "claude" && a.group === "personal" && a.enabled && a.installed && !tried.has(a.id))
+    .filter((a) => a.provider === "claude" && a.group === "personal" && unasked(a) && a.enabled && a.installed && !tried.has(a.id))
     .map((a) => {
       const m = resolveClaudeModel(a, modelId);
       const o = outlookOf(
@@ -349,10 +349,10 @@ function flagLines(s: Session): string[] {
   const f: string[] = [];
   if (s.idea) {
     const idObj = ideaOf(s.idea);
-    const hasProject = hub.all().some((x) => !x.private && x.from === s.idea);
+    const hasProject = hub.all().some((x) => !x.private && (x.from === s.idea || x.ideas?.includes(s.idea!)));
     f.push(`IDEA-CHAT (id=${s.idea}, stage=${idObj?.stage || "unknown"}, hasProject=${hasProject})`);
   }
-  if (s.from) f.push(`FROM-IDEA:${s.from}`);
+  if (s.from) f.push(`FROM-IDEA:${(s.ideas || [s.from]).join(",")}`);
   if (s.pinned) f.push("PINNED");
   if (s.archived) f.push("ARCHIVED");
   if (s.readOnly) f.push("READ-ONLY");
@@ -577,7 +577,7 @@ export async function summarizeSession(uid: string, force = false): Promise<Hist
     } catch (e) {
       if (e instanceof NoAnswer) {
         lastErr = `${a.label}: ${e.message}`;
-        if (e.why === "closing") throw e;
+        if (e.why === "closing" || e.why === "network") throw e;
         if (e.why === "limit") noteLimit(a.id, e.until);
         log("history fallback", a.id, e.why, e.message);
         continue;
@@ -725,8 +725,8 @@ export async function updateHistory(
           const msg = (e as Error).message || "History update failed";
           lastErr = msg;
           log("history sweep", s.uid, msg);
-          // Stop sweeping if no personal Claude subscription has capacity left or Baton is closing.
-          if (e instanceof NoAnswer && (e.why === "closing" || e.why === "limit")) break;
+          // Stop sweeping if no personal Claude subscription has capacity left, Claude is unreachable, or Baton is closing.
+          if (e instanceof NoAnswer && (e.why === "closing" || e.why === "limit" || e.why === "network")) break;
           if (/No (other )?personal Claude|at its limit|reserve|cooling down|signed out/i.test(msg)) break;
         }
         progressDone++;
@@ -787,8 +787,8 @@ export async function tickQuiet(): Promise<void> {
 // ---------------------------------------------------------------- agent MCP read-only query
 /**
  * Read-only query over History for agents via Baton's MCP door.
- * Enforces institutional isolation: `claude-work` only sees entries belonging to `claude-work` or approved work folders,
- * and never receives the path to the unified personal `HISTORY.md`.
+ * While the owner keeps an account apart, it only sees entries of its own or from approved work folders, and never receives the path to the
+ * unified `HISTORY.md`. Otherwise every account sees all of them.
  */
 export function queryForAgent(
   callerAccountId: string,

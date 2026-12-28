@@ -1,7 +1,22 @@
 // The Mac window's own door: only this Mac, only with the token of this start.
 import { existsSync, rmSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { RUN, VERSION, clients, join_, leave, onlyOnce, rpc, safePath, serveRequest, stay, stop, type Client } from "./api.ts";
+import {
+  RUN,
+  VERSION,
+  clients,
+  isSecretInternal,
+  join_,
+  leave,
+  onlyOnce,
+  rpc,
+  safePath,
+  serveRequest,
+  stay,
+  stop,
+  takeDownload,
+  type Client,
+} from "./api.ts";
 import * as hub from "./hub.ts";
 import { deliver } from "./away.ts";
 import { door, openDoor } from "./connections/door.ts";
@@ -11,7 +26,7 @@ import { fileOf } from "./pictures/index.ts";
 import * as priv from "./private.ts";
 import * as relay from "./relay.ts";
 import { blobs, mayShow } from "./tools.ts";
-import { DATA, log, now, rid, run, writeJson } from "./util.ts";
+import { DATA, log, now, openMode, rid, run, within, writeJson } from "./util.ts";
 import { forMac } from "./wording.ts";
 
 const TOKEN = process.env.BATON_TOKEN || rid(40);
@@ -72,6 +87,76 @@ export function picture(u: URL): Response | null {
   } catch {}
   return new Response("Not found", { status: 404 });
 }
+const FILE_MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".md": "text/plain; charset=utf-8",
+  ".markdown": "text/plain; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".log": "text/plain; charset=utf-8",
+  ".csv": "text/plain; charset=utf-8",
+  ".tsv": "text/plain; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".tex": "text/plain; charset=utf-8",
+  ".bib": "text/plain; charset=utf-8",
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+};
+const SAFE_INLINE = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "text/plain; charset=utf-8",
+  "video/mp4",
+  "video/quicktime",
+]);
+/** Streams a file to a local or paired Mac client (never phones). Respects safePath and openMode. */
+export function openFile(u: URL): Response | null {
+  const fetched = /^\/fetch-file\/([a-z2-7]{24})$/.exec(u.pathname);
+  if (fetched) {
+    const item = takeDownload(fetched[1]);
+    if (!item || !existsSync(item.path)) return new Response("Gone", { status: 404, headers: SAFE });
+    const name = item.name.replace(/["\\\r\n]/g, "_");
+    if (item.removeAfter) setTimeout(() => rmSync(item.path, { force: true }), 60_000);
+    return new Response(Bun.file(item.path), {
+      headers: {
+        ...SAFE,
+        "content-security-policy": "default-src 'none'",
+        "content-disposition": `attachment; filename="${name}"`,
+      },
+    });
+  }
+  if (u.pathname !== "/open-file") return null;
+  try {
+    const f = safePath(u.searchParams.get("path") || "");
+    if (isSecretInternal(f)) return new Response("Forbidden", { status: 403, headers: SAFE });
+    const st = statSync(f);
+    if (!st.isFile()) return new Response("Not a file", { status: 400, headers: SAFE });
+    if (st.size > 500e6) return new Response("File is larger than 500 MB", { status: 413, headers: SAFE });
+    const mode = openMode(f, st),
+      mime = FILE_MIME[extname(f).toLowerCase()] || "application/octet-stream",
+      inline = u.searchParams.get("inline") === "1" && mode === "open" && SAFE_INLINE.has(mime),
+      name = basename(f).replace(/["\\\r\n]/g, "_");
+    return new Response(Bun.file(f), {
+      headers: {
+        ...SAFE,
+        "content-type": mime,
+        "content-security-policy": "default-src 'none'",
+        "x-baton-open-mode": mode,
+        "content-disposition": `${inline ? "inline" : "attachment"}; filename="${name}"`,
+      },
+    });
+  } catch {
+    return new Response("Not found", { status: 404, headers: SAFE });
+  }
+}
 /** Any file that the owner attaches. It goes to the disk as it comes, not through memory. */
 export async function upload(req: Request, max: number): Promise<Response> {
   const mime = (req.headers.get("content-type") || "application/octet-stream").split(";")[0].slice(0, 100),
@@ -126,7 +211,8 @@ export function serve() {
         continue;
       }
       if ((e.t === "items" || e.t === "drop" || e.t === "pictures" || e.t === "recap") && !c.subs.has(e.uid)) continue;
-      if (c.kind === "shell" && !["notify", "badge", "prefs"].includes(e.t)) continue;
+      if (e.t === "quit" && (c.kind !== "shell" || c.remote)) continue; // for the app on this Mac, not for one that looks in from another
+      if (c.kind === "shell" && !["notify", "badge", "prefs", "quit"].includes(e.t)) continue;
       c.send(e);
     }
   });
@@ -159,6 +245,8 @@ export function serve() {
       if (req.method !== "GET") return new Response("Not found", { status: 404 });
       const pic = picture(u);
       if (pic) return pic;
+      const dl = openFile(u);
+      if (dl) return dl;
       const f = u.pathname === "/" ? "/index.html" : u.pathname;
       return asset(f, f === "/index.html" ? { "set-cookie": `baton=${TOKEN}; Path=/; HttpOnly; SameSite=Strict` } : {});
     },

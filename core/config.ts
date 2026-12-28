@@ -1,11 +1,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PIC_DEFAULTS } from "./pictures/kinds.ts";
+import { SITES } from "./sites.ts";
 import type { Account, Prefs } from "./types.ts";
 import { DATA, HOME, expand, readJson, which, writeJson } from "./util.ts";
 
 const WB = "~/workspace";
-/** An example of a rule for a company seat: where it may work, where it never may, and what to ask elsewhere. */
+/** An example of a rule for a company seat: where it may work while it is kept apart (Settings › Safety), where it never
+ * may, and what to ask elsewhere. */
 const WORK_FOLDERS = ["research", "simulations", "report", "studies", "analysis", "data", "cluster-ops", "automation"].map(
   (d) => `${WB}/${d}`,
 );
@@ -142,7 +144,10 @@ export function loadAccounts() {
       allow: own.policy?.allow ?? d.policy.allow,
       deny: [...new Set([...(d.policy.deny || []), ...(own.policy?.deny || [])])],
     };
-    return { ...d, ...own, policy: policy ?? own.policy };
+    const a: Account = { ...d, ...own, policy: policy ?? own.policy };
+    if (d.group !== "institutional") return a;
+    const kept = !!prefs.apart[d.id];
+    return { ...a, group: kept ? "institutional" : "personal", policy: kept ? a.policy : undefined, seat: a.policy ?? {} };
   });
   for (const s of saved)
     if (!base.some((d) => d.id === s.id) && s.id && s.provider && s.bin) accounts.push({ ...s, terminal: s.terminal || s.bin });
@@ -160,8 +165,10 @@ export function saveAccounts() {
   const base = new Map(defaults().map((d) => [d.id, d as unknown as Record<string, unknown>]));
   writeJson(
     ACCOUNTS,
-    accounts.map(({ installed, signedOut, ...a }) => {
-      const d = base.get(a.id);
+    accounts.map(({ installed, signedOut, seat, ...x }) => {
+      // Whether it is kept apart stands in the settings, so its own rules are written down as if it were.
+      const a = seat ? { ...x, group: "institutional", policy: seat } : x,
+        d = base.get(a.id);
       return d ? Object.fromEntries(Object.entries(a).filter(([k, v]) => k === "id" || JSON.stringify(v) !== JSON.stringify(d[k]))) : a;
     }),
   );
@@ -177,6 +184,8 @@ const PREF_DEFAULTS: Prefs = {
   notify: { needs: true, done: true, external: true },
   ring: "always",
   overageBreaker: true,
+  apart: {},
+  unasked: {},
   goOn: true,
   anew: true,
   shrink: true,
@@ -184,6 +193,7 @@ const PREF_DEFAULTS: Prefs = {
   leaseGuard: true,
   team: { on: true, most: 4 },
   ideas: {},
+  ideaWeb: { on: false, sites: SITES },
   history: { auto: true, quietMin: 60, sweepModel: "haiku", suggestModel: "sonnet" },
   pictures: PIC_DEFAULTS,
   allowMetered: false,
@@ -193,6 +203,7 @@ const PREF_DEFAULTS: Prefs = {
   policyOk: {},
   showAutomated: false,
   theme: "system",
+  look: { accent: "lime", rows: "calm", bar: true, quick: true, float: false },
   backupTo: "",
   privacy: false,
   fontScale: 1,
@@ -203,15 +214,20 @@ export function loadPrefs() {
   prefs = {
     ...structuredClone(PREF_DEFAULTS),
     ...s,
+    apart: { ...(s.apart || {}) },
+    unasked: { ...(s.unasked || {}) },
     notify: { ...PREF_DEFAULTS.notify, ...(s.notify || {}) },
     team: { ...PREF_DEFAULTS.team, ...(s.team || {}) },
+    ideaWeb: { ...structuredClone(PREF_DEFAULTS.ideaWeb), ...(s.ideaWeb || {}) },
     history: { ...PREF_DEFAULTS.history, ...(s.history || {}) },
     pictures: { ...PREF_DEFAULTS.pictures, ...(s.pictures || {}) },
+    look: { ...PREF_DEFAULTS.look, ...(s.look || {}) },
   };
 }
 export function setPrefs(p: Partial<Prefs>) {
   prefs = { ...prefs, ...p };
   writeJson(PREFS, prefs);
+  if (p.apart) loadAccounts();
   return prefs;
 }
 export const quotaBarApp = join(HOME, "Applications/AIQuotaBar.app");

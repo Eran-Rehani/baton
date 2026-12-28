@@ -1,5 +1,5 @@
 // Builds a synthetic home folder: three Claude profiles, Quota Bar caches, automations and a scripted agent. Used by the tests and for screenshots.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const iso = (t: number) => new Date(t).toISOString();
 export function claudeSession(
@@ -163,7 +163,7 @@ export function makeHome(home: string, bun: string, opts: { fakeClaude?: boolean
             err: true,
           },
         ],
-        say: "The blow-up is numerical, not physical. The step is fixed at $\\Delta t = 0.04$, but the fastest ions reach\n\n$$v_{\\max} \\simeq \\frac{qE}{m}\\,\\tau_s \\approx 31, \\qquad \\Delta t_{\\rm CFL} = C\\,\\frac{\\Delta x}{v_{\\max}} \\approx 0.016$$\n\nso the scheme violates the CFL condition from step 180 on. I would limit the step instead of adding viscosity, because viscosity would change the momentum balance.",
+        say: "The blow-up is numerical, not physical. The step is fixed at $\\Delta t = 0.04$, but the fastest particles reach\n\n$$v_{\\max} \\simeq \\frac{qE}{m}\\,\\tau_s \\approx 31, \\qquad \\Delta t_{\\rm CFL} = C\\,\\frac{\\Delta x}{v_{\\max}} \\approx 0.016$$\n\nso the scheme violates the CFL condition from step 180 on. I would limit the step instead of adding viscosity, because viscosity would change the momentum balance.",
       },
       {
         ask: "Good. Do it, and keep the old behaviour when the limit is not reached.",
@@ -323,6 +323,8 @@ export function makeHome(home: string, bun: string, opts: { fakeClaude?: boolean
       `#!/bin/sh\nexec ${JSON.stringify(bun)} run ${JSON.stringify(join(import.meta.dir, "fake-claude.ts"))} "$@"\n`,
       { mode: 0o755 },
     );
+  // Most tests watch over the rules of an account that is kept apart. What holds when it is not is in apart.test.ts.
+  if (!existsSync(join(data, "prefs.json"))) writeFileSync(join(data, "prefs.json"), JSON.stringify({ apart: { "claude-work": true } }));
   const cb = opts.fakeClaude ? { bin: join(home, "fake-claude") } : {};
   writeFileSync(
     join(data, "accounts.json"),

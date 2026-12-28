@@ -2,7 +2,8 @@
 
 **Are you bringing Baton to another system or another person? Read [PORTING.md](PORTING.md) first.**
 
-Personal Mac app that watches, drives and coordinates the owner's AI coding agents. Read `docs/ARCHITECTURE.md` first.
+Personal Mac app that watches, drives and coordinates the owner's AI coding agents. Read `docs/ARCHITECTURE.md` first, and `docs/DESIGN.md` before
+you change the interface.
 
 ## Hard rules
 - **Provider data is read-only.** Never write to `~/.claude*`, `~/.codex`, `~/.gemini`, OpenCode's database or AI Quota Bar's
@@ -17,22 +18,26 @@ Personal Mac app that watches, drives and coordinates the owner's AI coding agen
   Pay-per-token models need a confirmation; paid overage stops the turn.
 - **Fable 5.2 only with Claude Work**: no other subscription of the owner includes it, although every account lists it. `ONLY` in `config.ts`,
   checked by `missing()` in `policy.ts` on every way that leads to a model. Do not start it elsewhere, also not for helpers of your own.
-- **Claude Work** (`group: "institutional"`): policy checks belong in the core (`policy.ts`), on every path that starts or continues
-  work or sends content. The interface only explains them. Raw personal transcripts never enter that profile.
+- **Claude Work**: what it is used for is the owner's decision (27 Dec 2026). Do not build in a refusal for it. Whether it is kept apart is the owner's switch
+  (`prefs.apart`, read in `loadAccounts()` only); while it is on, `group` is "institutional" and the checks in `policy.ts` hold on every path that starts
+  or continues work or sends content, and raw personal transcripts never enter that profile. What Baton chooses by itself goes through `unasked()`.
 - **Official interfaces only**: stream-json, app-server, ACP. No terminal scraping, no private sockets or key files.
 - **Nothing is approved without the person.** Never add automatic answers to permission requests. This includes the questions that a
   connected service asks itself: they are shown as they come.
 - **A connected account is changed only through `use()`** in `core/connections/index.ts`, which asks first. What is on the card is what is
-  sent: cards are never cut (`CARD` refuses what is too large), and a lasting yes names account, tool, way of using it and target. The
-  company's account gets a connection only by an explicit yes, reviewers never.
+  sent: cards are never cut (`CARD` refuses what is too large), and a lasting yes names account, tool, way of using it and target. An
+  account that is kept apart gets a connection only by an explicit yes, reviewers never.
 - **Phones get nothing by default.** A call reaches a phone only through a rule in `core/remote.ts`, with every parameter checked and the
-  answer trimmed. Trust questions, money, lasting permission rules, full access, terminals, files and settings stay on the Mac.
+  answer trimmed. Trust questions, money, lasting permission rules, full access, terminals, files and settings stay on the Mac. Another Mac of the
+  owner (`scope: "mac"`) may do everything. It is paired with a code of its own; a phone's right is never raised to that.
+- **"I got a Mac mini"**, or any other Mac that is to hold the sessions: follow `docs/MAC_MINI_SETUP.md`. Signing in, keys, permissions and the
+  access through Tailscale are the owner's.
 - **Never switch on Tailscale Serve, Funnel or certificates yourself**, also not for a test. Tests use `tests/phone-proxy.ts`.
 - **Other machines**: only through `core/machines/ssh.ts` (no passwords, known hosts only, the cluster only through the owner's open
   connection). Values travel as Base64. Paths with `sealed-runs` or `embargo` are closed; keep the check on the machine and in the tests.
 - **System monitors and machine probes only read.**
 - **Pictures reach no agent by the way.** They never go into a transcript, a hand-off, a summary, a log or the search. An agent gets a number and no
-  path; what shows it a picture needs the owner's hand or yes, and the company's account gets nothing. Do not open the owner's pictures.
+  path; what shows it a picture needs the owner's hand or yes, and an account that is kept apart gets nothing. Do not open the owner's pictures.
 - **On the PC end only what Baton has started** (`end()` in `pictures/pc.ts`: process number and start time), never with the owner's stop scripts,
   and delete only in folders named `baton`.
 - Commit locally when asked to work on Baton; never push or publish without a new, explicit request.
@@ -44,35 +49,51 @@ Personal Mac app that watches, drives and coordinates the owner's AI coding agen
 - When testing, never print or screenshot the owner's real sessions. Use `tests/home.ts` (synthetic home) and the scripted agents.
 
 ## Layout
-`core/`: `api` (all calls), `server` (Mac door), `gateway` + `remote` + `devices` + `push` + `away` + `tailnet` (phone door), `hub` (live
+`core/`: `api` (all calls), `server` (Mac door), `gateway` + `remote` + `devices` + `push` + `away` + `tailnet` (door for phones and other Macs), `standby` (does another Mac lead?), `host-cli` (commands on that Mac), `hub` (live
 state), `private` (ephemeral sessions, self-cleaning workspace, crash sweep), `*-driver`/`codex`/`acp` (agents), `signin` (who is signed out), `claude-index`/`opencode-db` (history), `codex-usage` (tokens of
-Codex), `insights`, `activity` (running commands, timers), `files` (what the owner attaches), `folders` (of the list), `bin` (deleting),
+Codex), `insights`, `stretches` + `day` + `lanes` (when each agent worked or waited for the owner, and the line of time), `activity` (running commands, timers), `files` (what the owner attaches), `folders` (of the list), `bin` (deleting),
 `relay`, `merge` + `digest` (several sessions become one; what a conversation holds), `team` (agents of agents), `lease` +
 `commands` (who leads the research, what a shell line really runs), `notices` + `notify-cli` + `wording` (messages, and how they read),
 `repeat` + `calendar` (schedules that come again), `prompts` + `prompt` (saved ones), `copies` + `copy-notes` (separate copies), `ideas` +
-`sorting` + `oneshot` (ideas, and single/multi-step questions to a model), `recap` (fast session summary since the last prompt), `history` + `suggest` + `duplicate` (unified `HISTORY.md` log with quiet auto-updates, agent `history` MCP tool, verified 3+3 session suggestions, and local duplicate-task warning on New Session), `quota`, `advice` (which subscription first), `cache` (what a long
-conversation costs), `spare` (summaries in time, helpers), `anew` (goes on in a new session), `sleep` (prepare for lid-close, countdown, wake and recovery), `policy`, `systems`, `machines/` (`probe`
-looks, `ssh` leads there, `tunnels` keeps ports open, `agents` lets Claude work there), `local/` (Baton's own agent for local models: `servers`,
+`sorting` + `oneshot` (ideas, and single/multi-step questions to a model), `sites` (what conversations about ideas look up without asking), `recap` (fast session summary since the last prompt), `history` + `suggest` + `duplicate` (unified `HISTORY.md` log with quiet auto-updates, agent `history` MCP tool, verified 3+3 session suggestions, and local duplicate-task warning on New Session), `quota`, `advice` (which subscription first), `flagged` (what a safety check of a model stops), `cache` (what a long
+conversation costs), `spare` (summaries in time, helpers), `anew` (goes on in a new session), `updates` (which build is installed, ready, or waited for; the rules of `install.sh`), `sleep` + `sleep-words` (prepare for lid-close, countdown, wake and recovery, and what agents hear of it), `policy`, `systems`, `machines/` (`probe`
+looks, `use` keeps the last hour of load and memory, `ssh` leads there, `tunnels` keeps ports open, `agents` lets Claude work there), `local/` (Baton's own agent for local models: `servers`,
 `wire`, `driver`, `tools`, `exec` + `sandbox`, `context`, `store`), `pictures/` (`index` store and line, `comfy` + `recipes`, `card` + `pc` the
 graphics card, `clean`, `tool` for agents), `connections/` (other accounts: `catalog` services, `connect` sign-in, `index` rules and requests,
 `door` the tools agents get, `client` + `mcp` the protocol, `overleaf` over Git) · `ui/` Preact, the same bundle for Mac and phone
-(`isPhone`) · `shell/` Swift window and icon · `tests/` · `scripts/`
+(`isPhone`) · `shell/` Swift: `main` the window, `panel` the menu bar and the quick entry, `inview` what is kept above other apps, `icon` · `tests/` · `scripts/`
 
 ## Work on it
 `scripts/dev.sh` runs the core from source with its own data and prints a browser link. `scripts/test.sh` runs everything in about two
 minutes (`JOBS=8` for eight files at a time); the interface tests need a fresh `scripts/build.sh`. `scripts/demo.sh` starts a synthetic world
 (agents, machines, a paired phone) and prints two addresses for a browser; `scripts/screenshots.sh` takes the pictures of the documentation
-from it. `tests/native.sh` opens the real window for some seconds: run it when nobody uses the Mac.
+from it. `tests/native.sh` opens the real window for some seconds: run it when nobody uses the Mac. `bun tests/native-mac.ts` (half a minute, nothing on the
+screen) runs the real app against a pretend Mac mini behind TLS: after every change in `shell/`, of `gateway.ts` or `ui/RemoteHost.tsx`.
+`bun tests/native-quit.ts` (15 seconds, nothing on the screen): after a crash the app starts its core again, after a quit it does not.
+`bun tests/native-leak.ts` (half a minute, nothing on the screen): whether WebKit gives back what it draws. After every change of an area that scrolls.
 
 `tests/real-claude.ts` (run it with Bun) puts the installed Claude Code into Baton, in a synthetic home and against a pretend API
 (`tests/fake-api.ts`): no login, no quota, a few seconds. Do that after an update of Claude Code and whenever its driver, the hook or the door
 has changed. The scripted agents only do what somebody believed that Claude Code does.
 
 ## Lessons that cost time
+- `homeDirectoryForCurrentUser` and `NSHomeDirectory()` ignore `HOME`: a test of the app wrote into the owner's Downloads. Use `homeFolder`. And
+  `UserDefaults` ignores it as well: a test wrote two settings into the owner's own. Nothing is written there while a test runs the app (`tested`).
+- `pgrep` and `pkill` leave out their own ancestors unless `-a` is given. In a session of Baton that is Baton itself: `install.sh` took it for closed
+  and put the new app under agents that worked. And what is started in a session ends with Baton, so an installer there starts itself anew on
+  its own (`apart` in `scripts/guard.ts`). For Baton it is `scripts/install.sh --when-free` and nothing else, no script of your own beside it:
+  the guard only knows who reports to it. Look first with `--status`.
+- The bash of macOS (3.2) cannot read a here-document inside `$( )`: it runs the text on *this* Mac. Put it into a function. Its `rsync` is
+  openrsync and knows no `--info`.
+- `until(async () => …)` in a test waits for nothing: a promise is true. And `install.sh` run from the repository in a test would replace the
+  owner's `dist/previous.app`; run a copy of the scripts.
 - `x ??= (async () => { try … finally { x = null } })()` hangs forever if the function ends before its first await. Use `shared()`.
 - One process per session: start agents only through `ensure()`, stop them only through `retire()`. Late events of a replaced process
   must not reach its successor (`sink()` checks this).
-- Animation frames and `useEffect` stall in hidden windows. Transcript updates have a timer fallback; keep it.
+- Animation frames and `useEffect` stall in hidden windows. Transcript updates have a timer fallback; keep it. What has to listen at once (Escape in a
+  menu, a finger on a row) is attached in `useLayoutEffect`.
+- A signal that an `effect` reads and writes makes it wait for itself: `x.value++` does both. It ended the start of the window without a word. Use
+  `peek()`.
 - Swift starts the core with a clean signal mask. Without it, agents and their commands ignore SIGTERM.
 - `USER` must be set for agents: Claude Code looks up its login by user name.
 - Codex's `total_token_usage` leaves out the requests that compact a conversation, and goes on from the origin in a branch. Count
@@ -96,7 +117,8 @@ has changed. The scripted agents only do what somebody believed that Claude Code
   `git merge-tree` ends with 1 for a conflict and for a mistake: look at what it prints.
 - The tools of Google alone are 800 kB of descriptions. Agents get two tools and look up the rest.
 - WebKit slows the timers of hidden pages to one second; long interface tests take longer for that reason only.
-- Class names in `styles.css` are global. `.off`, `.go` and `.pick` each hit two different things once. Look whether a name is in use first.
+- Class names in `ui/styles/` are global. `.off`, `.go`, `.pick`, `.now` and `.tile` each hit two different things once. Look whether a name is in use
+  first.
 - In a grid like `.sheet-b` a list that scrolls by itself is squeezed to nothing when the sheet is long (`grid-auto-rows: max-content`). And in
   a grid row of a fixed size WebKit leaves an item with `align: end` where it was when its content grows. Limit the item, not the row.
 - A row of buttons that cannot wrap loses its last one on a phone, and that is the one that does something: on 25 Dec 2026 a fourth choice in
@@ -124,11 +146,19 @@ has changed. The scripted agents only do what somebody believed that Claude Code
   `set -m` makes ssh a job of its own. With a pretend ssh all tests had passed; `login-gateway.test.ts` has the real one and two servers here.
 - With `ControlPersist` ssh drops what the gateway says. All that is left of a refusal is `Connection closed by UNKNOWN port 65535`.
 - A terminal writes out what is typed before a program asks, passwords too. `openTerm(…, hidden)` switches that off before anything starts.
-- Run the tests, read the result, and commit in a separate step: a pipe hides the exit code. `ui/styles.css` has one rule per line and is not
-  formatted by Prettier.
+- Run the tests, read the result, and commit in a separate step: a pipe hides the exit code. The sheets in `ui/styles/` have one rule per line and are
+  not formatted by Prettier.
 - Files with scripts in them are written with a file tool. A safety check of Claude Code stops long here-documents that it cannot read.
+- A closed Mac is not off. Every few minutes macOS wakes it for some seconds, processes run, and a command that ends then wakes its agent: on
+  27 Dec 2026 one fought with `ENOTFOUND` for 25 minutes in the bag. What holds while the lid is closed has to be tried against dark wakes.
+- `track()` keeps a `ScheduleWakeup` after it has rung. Whether it did is seen by `updated` of its session, not by the list.
 - The owner's Claude profiles have `autoCompactWindow` at 1,000,000, so conversations can grow that far. Baton leaves that alone and offers
   less under Settings › Agents › *Longest conversation*. It is the owner's decision.
+- What Claude Code says and `claude-parse.ts` does not know is dropped without a word. On 27 Dec 2026 it changed the model of the owner's sessions nine
+  times and explained it each time, and all that could be seen was another name in the corner. After an update of Claude Code look for new kinds of
+  `system` records in the transcripts, and in `sdk.d.ts` of its Agent SDK.
+- An `interrupt` does not close a question that Claude Code has asked with `request_user_dialog`. It has to be answered, or the turn never ends. The
+  scripted agent did close it, and only `tests/real-claude.ts` showed that.
 - Windows cuts a command line at 8,191 characters. A PowerShell script that is sent encoded has almost three times its length.
 - A process that WMI starts on the PC may have another temporary folder than the SSH session that started it. Notes between the two need a fixed place.
 - Windows' counter `GPU Process Memory(*)\Dedicated Usage` is wrong for some programs: on 25 Dec 2026 it gave an overlay 5.8 TB and the desktop
@@ -139,3 +169,6 @@ has changed. The scripted agents only do what somebody believed that Claude Code
   half a file for a moment, and a test that read one all the time failed once in forty runs, in a place that had nothing to do with it.
 - A test that looks for one event right after another one passes on a free Mac and fails on a busy one. Wait for what is checked. Before a
   release run everything once with `yes > /dev/null` in the background.
+- WebKit on macOS 26 loses memory where something scrolls: when the content grows beyond 2048 points it gets another layer, and the first one is never
+  freed. On 28 Dec 2026 that was 1 GB in Baton's window after 19 hours, as "owned unmapped (graphics)" of the page and held by the app itself, so that
+  loading the page again does not help. An area that scrolls must draw nothing itself: no background, and `will-change: opacity` on what is in it.

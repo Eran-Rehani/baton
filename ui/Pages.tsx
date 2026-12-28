@@ -1,146 +1,133 @@
-import { useMemo, useState } from "preact/hooks";
-import type { Ensemble, Monitor, Quota, Reserve, Session } from "../core/types.ts";
-import { Badge, Beat, Btn, Empty, Info, Menu, Meter, Notices, Seg, State, Toggle, useOnce } from "./bits.tsx";
-import { Bars, Lines } from "./Charts.tsx";
-import { ago, model, num, plural, project, span, tilde, usd, when } from "./format.ts";
-import { IdeaModel } from "./Ideas.tsx";
-import { HistorySettings } from "./History.tsx";
+// What several pages share, and the page for work between agents: comparisons, hand-offs, what waits for its time.
+import type { ComponentChildren } from "preact";
+import { useRef, useState } from "preact/hooks";
+import type { Ensemble, Monitor } from "../core/types.ts";
+import { Badge, Btn, Empty, Info, Menu, State, useOnce } from "./bits.tsx";
 import { CopyActs, CopyList, useCopies } from "./Copies.tsx";
-import { Icon } from "./icons.tsx";
-import { archived, showAway } from "./list.ts";
+import { DayPanel } from "./Day.tsx";
+import { ago, model, project, span, when } from "./format.ts";
+import { Icon, Mark } from "./icons.tsx";
 import { PendingCard } from "./Pending.tsx";
-import { Backup } from "./Backup.tsx";
-import { Deleted } from "./Bin.tsx";
-import { LocalModels } from "./Local.tsx";
-import { PictureSettings } from "./PictureSettings.tsx";
-import { PhoneAccess } from "./PhoneAccess.tsx";
-import { SavedPrompts } from "./Prompts.tsx";
 import { Once, Repeating } from "./Schedules.tsx";
+import { usePull } from "./touch.ts";
 import { copy, Md } from "./Transcript.tsx";
-import { ModelPick } from "./Composer.tsx";
 import {
-  acc,
-  accounts,
   act,
+  below,
   clock,
-  disk,
   ensembles,
-  expiring,
   go,
+  goBack,
   guarded,
+  hostInfo,
   isPhone,
-  kept,
-  lease,
+  isRemote,
   links,
   modal,
-  openDiskSettings,
-  prefs,
-  quotas,
+  revealPathOnMac,
   rpc,
   sessions,
+  signInAccount,
+  toast,
   triggers,
-  version,
+  view,
+  type View,
+  wake,
 } from "./store.ts";
-export const Page = ({ title, info, acts, children }: { title: string; info?: string; acts?: any; children: any }) => (
-  <main class="view page">
-    <div class="bar" data-drag />
-    <div class="pg">
+
+/** Pages of the phone that have a place in its bar at the bottom. The others lie on top of one of them. */
+export const ROOT = ["now", "sessions", "ideas", "control"];
+const NAME: Partial<Record<View["v"], string>> = { now: "Now", sessions: "Sessions", ideas: "Ideas", control: "Control" };
+/** Phone: back to the page below this one. */
+export const BackBtn = () => (
+  <button type="button" class="btn backb" title="Back" onClick={() => goBack()}>
+    <Icon n="back" s={20} />
+    {NAME[below()] || "Back"}
+  </button>
+);
+/** The page itself, which on the phone can be drawn down to refresh it. "first": what stands in the bar at its beginning. */
+export function Scroll({
+  title,
+  first,
+  acts,
+  pull,
+  onScroll,
+  children,
+}: {
+  title: ComponentChildren;
+  first?: ComponentChildren;
+  acts?: ComponentChildren;
+  pull?: () => Promise<unknown>;
+  onScroll?: (e: Event) => void;
+  children: ComponentChildren;
+}) {
+  const page = useRef<HTMLDivElement>(null),
+    mark = useRef<HTMLSpanElement>(null);
+  usePull(page, mark, pull || refresh);
+  return (
+    <main class="view">
+      <div class="page" ref={page} onScroll={onScroll}>
+        <div class="bar" data-drag>
+          {isPhone && (first || (!ROOT.includes(view.value.v) && <BackBtn />))}
+          <b>{title}</b>
+          {isPhone && acts}
+        </div>
+        {isPhone && (
+          <span class="pullr" ref={mark} aria-hidden="true">
+            <Mark s={18} />
+          </span>
+        )}
+        {children}
+      </div>
+    </main>
+  );
+}
+/** What there is comes by itself. Drawing a page down makes sure that the connection is really alive, and asks for new readings. */
+const refresh = async () => {
+  await wake();
+  await rpc("refreshQuota").catch(() => {});
+};
+/** A page with its title. The title goes up into the bar as soon as the page is scrolled. On the phone the buttons stand in the bar, and what
+ * is wider than a button ("tools") below the title. */
+export const Page = ({
+  title,
+  info,
+  acts,
+  tools,
+  first,
+  cls = "",
+  pull,
+  onScroll,
+  children,
+}: {
+  title: string;
+  info?: string;
+  acts?: any;
+  tools?: any;
+  first?: any;
+  cls?: string;
+  pull?: () => Promise<unknown>;
+  onScroll?: (e: Event) => void;
+  children: any;
+}) => (
+  <Scroll title={title} first={first} acts={acts} pull={pull} onScroll={onScroll}>
+    <div class={`pg ${cls}`}>
       <header class="ph">
         <h1>
           {title}
           {info && <Info>{info}</Info>}
         </h1>
-        <div class="row">{acts}</div>
+        {(tools || (acts && !isPhone)) && (
+          <div class="row">
+            {tools}
+            {!isPhone && acts}
+          </div>
+        )}
       </header>
       {children}
     </div>
-  </main>
+  </Scroll>
 );
-
-// ---------------------------------------------------------------- capacity
-export function Capacity() {
-  const [busy, set] = useState(false),
-    refresh = async () => {
-      set(true);
-      await act(rpc("refreshQuota"));
-      set(false);
-    };
-  return (
-    <Page
-      title="Capacity"
-      info="What is left on each subscription, from AI Quota Bar and from running sessions. The one that resets soonest is highlighted: use it first, before it expires. Refreshing uses no quota. Faded values are older than 30 minutes."
-      acts={
-        <>
-          {isPhone ? (
-            <Btn kind="quiet" icon="insights" title="Insights" onClick={() => go({ v: "insights" })} />
-          ) : (
-            <Btn kind="quiet" icon="ext" title="Open AI Quota Bar" onClick={() => act(rpc("quotabar"))} />
-          )}
-          <Btn kind="quiet" icon="refresh" title="Refresh" busy={busy} onClick={refresh} />
-        </>
-      }
-    >
-      {quotas.value.map((q) => (
-        <CapRow key={q.account} q={q} />
-      ))}
-    </Page>
-  );
-}
-function CapRow({ q }: { q: Quota }) {
-  const a = acc(q.account)!,
-    [h] = useOnce<any[]>(() => rpc("quotaHistory", { account: q.account, hours: 24 * 7 }), [q.account, Math.floor(q.at / 300e3)]),
-    use = [...sessions.value.values()].filter((s) => s.account === a.id && (s.status === "working" || s.status === "waiting")),
-    ser = useMemo(
-      () =>
-        q.windows
-          .filter((w) => !w.scope)
-          .map((w) => ({
-            name: w.label,
-            main: w.span > 1000,
-            pts: (h || []).filter((x) => x.id === w.id).map((x) => [x.at, 100 - x.used] as [number, number]),
-          }))
-          .filter((s) => s.pts.length > 1),
-      [h],
-    );
-  return (
-    <article class="cap">
-      <header>
-        <Badge a={a.id} />
-        <b>{a.label}</b>
-        <span>{q.plan || (a.group === "institutional" ? "Company" : "")}</span>
-        <span class="sp" />
-        {q.overage && <span class="tag bad">Paid usage</span>}
-        {use.length > 0 && (
-          <span class="mst" title={`${plural(use.length, "agent")} using it now`}>
-            <Beat />
-            {use.length}
-          </span>
-        )}
-        {q.loginExpires && q.loginExpires - clock.value < 4 * 86400e3 && (
-          <Btn sm icon="term" onClick={() => act(rpc("terminal", { account: a.id }))}>
-            Sign in before {when(q.loginExpires)}
-          </Btn>
-        )}
-      </header>
-      {q.windows.length ? (
-        <div class="cap-b">
-          <div class="cap-m">
-            {q.windows.map((w) => (
-              <Meter w={w} wide first={q.account === expiring.value && w.span > 1000 && !w.scope} keep={kept(q.account, w.span)} />
-            ))}
-          </div>
-          {ser.length > 0 && (
-            <div class="cap-c">
-              <Lines series={ser} color={a.color} label={`${a.label}: share left, last 7 days`} />
-            </div>
-          )}
-        </div>
-      ) : (
-        <p class="quiet">{q.note}</p>
-      )}
-    </article>
-  );
-}
 
 // ---------------------------------------------------------------- relay
 const Mini = ({ uid }: { uid: string }) => {
@@ -178,7 +165,7 @@ export function Relay() {
   return (
     <Page
       title="Relay"
-      info="Work that involves more than one agent: comparisons, hand-offs and cross-checks. Work that waits for its time, once or again and again. And the separate copies that agents work in."
+      info="Who worked when, and what comes next; red is the time in which an agent had asked you something. Below it work that involves more than one agent (comparisons, hand-offs, cross-checks), work that waits for its time, and the separate copies that agents work in."
       acts={
         <>
           {!isPhone && (
@@ -192,6 +179,7 @@ export function Relay() {
         </>
       }
     >
+      <DayPanel />
       <Repeating />
       {live.length + done.length > 0 && (
         <section>
@@ -372,150 +360,15 @@ export function EnsembleView({ id }: { id: string }) {
   );
 }
 
-// ---------------------------------------------------------------- insights
-export function Insights() {
-  const [days, set] = useState("30"),
-    [pick, setBy] = useState<"cost" | "tokens" | null>(null),
-    [d, e] = useOnce<any>(() => rpc("insights", { days: +days }), [days]),
-    // Without a single price every amount would be zero. Then the tokens are what there is to see.
-    bare = !!d?.total?.unpriced && !d.total.cost,
-    by = pick ?? (bare ? "tokens" : "cost"),
-    order = accounts.value.map((a) => a.id),
-    val = (x: any) => (by === "cost" ? x.cost : x.tokens),
-    fmt = by === "cost" ? usd : num;
-  const bars = useMemo(() => {
-    if (!d) return null;
-    const m = new Map<string, Record<string, number>>(),
-      n = +days,
-      today = new Date();
-    const first = d.days.reduce((a: string, x: any) => (x.day < a ? x.day : a), "9999");
-    const start = n ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - n + 1) : new Date(first + "T00:00");
-    for (const t = start; t <= today && m.size < 400; t.setDate(t.getDate() + 1))
-      m.set(`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`, {});
-    for (const x of d.days) {
-      const r = m.get(x.day);
-      if (r) r[x.account] = val(x);
-    }
-    return [...m].map(([day, v]) => ({ day, v }));
-  }, [d, by]);
-  const T = ({ title, rows, name }: { title: string; rows: any[]; name: (r: any) => any }) => {
-    const mx = Math.max(...rows.map(val), 1e-9);
-    return (
-      <section class="tb">
-        <h2>{title}</h2>
-        <table>
-          <tbody>
-            {rows
-              .slice()
-              .sort((a, b) => val(b) - val(a))
-              .slice(0, 10)
-              .map((r) => (
-                <tr title={`${num(r.tokens)} tokens, ${plural(r.msgs, "response")}`}>
-                  <td>{name(r)}</td>
-                  <td class="bar-c">{val(r) > 0 && <i style={{ width: `${(val(r) / mx) * 100}%` }} />}</td>
-                  <td class="n">{by === "cost" && r.unpriced ? (r.cost ? `${fmt(r.cost)}*` : "no price") : fmt(val(r))}</td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </section>
-    );
-  };
-  return (
-    <Page
-      title="Insights"
-      info="Every token your agents used on this Mac, subagents included. The price is what it would cost at API list prices; your plans are flat fees. OpenCode reports its own costs. For Codex there is no price list on this Mac, so it counts in the tokens only."
-      acts={
-        <>
-          <Seg
-            value={by}
-            options={[
-              ["cost", "Price"],
-              ["tokens", "Tokens"],
-            ]}
-            on={setBy}
-          />
-          <Seg
-            value={days}
-            options={[
-              ["7", "7d"],
-              ["30", "30d"],
-              ["90", "90d"],
-              ["0", "All"],
-            ]}
-            on={set}
-          />
-        </>
-      }
-    >
-      {e ? (
-        <p class="quiet">{e}</p>
-      ) : !d ? (
-        <div class="skel">
-          <i />
-          <i />
-        </div>
-      ) : !d.total ? (
-        <Empty icon="insights" title="No usage" />
-      ) : (
-        <>
-          <div class="kpis">
-            <div>
-              <b>{bare ? "–" : usd(d.total.cost)}</b>
-              <span>{bare ? "no price known" : `at API prices${d.total.unpriced ? "*" : ""}`}</span>
-            </div>
-            <div>
-              <b>{num(d.total.tokens)}</b>
-              <span>tokens</span>
-            </div>
-            <div>
-              <b>{Math.round((d.total.cached / Math.max(1, d.total.tokens)) * 100)}%</b>
-              <span>cached</span>
-            </div>
-            <div>
-              <b>{d.total.sessions}</b>
-              <span>sessions</span>
-            </div>
-          </div>
-          {d.accounts.some(val) && (
-            <Bars data={bars!} keys={order.filter((k) => d.accounts.some((a: any) => a.key === k && val(a) > 0))} fmt={fmt} />
-          )}
-          <div class="cols2">
-            <T title="Projects" rows={d.projects} name={(r) => <span title={r.key}>{project(r.key)}</span>} />
-            <T title="Models" rows={d.models} name={(r) => model(r.key)} />
-          </div>
-          <T
-            title="Sessions"
-            rows={d.sessions}
-            name={(r) => (
-              <button type="button" class="tl" onClick={() => go({ v: "session", uid: r.key })}>
-                <Badge a={r.account} />
-                <span dir="auto">{r.title}</span>
-              </button>
-            )}
-          />
-          {d.total.unpriced > 0 && (
-            <p class="quiet">
-              * Without a known price, so not included:{" "}
-              {d.accounts
-                .filter((a: any) => a.unpriced)
-                .map((a: any) => `${num(a.noPrice)} tokens of ${acc(a.key)?.label || a.key}`)
-                .join(", ")}
-            </p>
-          )}
-        </>
-      )}
-    </Page>
-  );
-}
-
 /** One monitored thing on one line; what it means and what can be done opens below it. */
 export function Mon({ m }: { m: Monitor }) {
   const [open, set] = useState(false);
   const run = (id: string) => {
     if (id.startsWith("copy:")) copy(id.slice(5));
-    else if (id === "quotabar") act(rpc("quotabar"));
-    else if (id.startsWith("login:")) act(rpc("signIn", { id: id.slice(6) }));
+    else if (id === "quotabar") {
+      if (isRemote.value) toast(`AI Quota Bar runs on ${hostInfo.value?.name || "the other Mac"}`);
+      else act(rpc("quotabar"));
+    } else if (id.startsWith("login:")) signInAccount(id.slice(6));
     else if (id.startsWith("login-machine:")) modal.value = { m: "login", id: id.slice(14) };
   };
   return (
@@ -531,7 +384,7 @@ export function Mon({ m }: { m: Monitor }) {
           <div class="row">
             {m.at ? <span>{ago(m.at) === "now" ? "Just now" : `${ago(m.at)} ago`}</span> : null}
             {m.path && (
-              <button type="button" class="tl" onClick={() => act(rpc("reveal", { path: m.path }))}>
+              <button type="button" class="tl" onClick={() => revealPathOnMac(m.path!)}>
                 Show file
               </button>
             )}
@@ -551,313 +404,3 @@ export function Mon({ m }: { m: Monitor }) {
     </>
   );
 }
-
-// ---------------------------------------------------------------- settings
-export function Settings() {
-  const p = prefs.value!,
-    set = (x: any) => act(rpc("prefs", x));
-  const ord = accounts.value.map((a) => a.id),
-    move = (i: number, d: number) => {
-      const o = ord.slice();
-      [o[i], o[i + d]] = [o[i + d], o[i]];
-      act(rpc("account", { id: ord[i], set: {}, order: o }));
-    };
-  return (
-    <Page
-      title="Settings"
-      acts={
-        <Btn icon="info" onClick={() => (modal.value = { m: "help" })}>
-          Guide
-        </Btn>
-      }
-    >
-      <section>
-        <h2>
-          New sessions
-          <Info>
-            The model, effort and permission level a new session starts with. Each agent keeps its own login; Baton never sees it.
-          </Info>
-        </h2>
-        {accounts.value.map((a, i) => {
-          const d = p.defaults[a.id] || {};
-          return (
-            <div class="acc">
-              <Badge a={a.id} />
-              <div class="acc-t" title={a.policy?.note || tilde(a.configDir || (a.provider === "claude" ? "~/.claude" : a.bin))}>
-                <b>{a.label}</b>
-                {!a.installed && <small class="quiet">{a.provider === "local" ? " no models yet" : " not installed"}</small>}
-              </div>
-              {a.installed && a.enabled && (
-                <div class="row">
-                  <ModelPick
-                    up={false}
-                    account={a.id}
-                    model={d.model || ""}
-                    effort={d.effort || ""}
-                    access={d.access || "ask"}
-                    set={(x) => set({ defaults: { ...p.defaults, [a.id]: { ...d, ...x } } })}
-                  />
-                </div>
-              )}
-              <Btn sm kind="quiet" icon="up" title="Move up" disabled={!i} onClick={() => move(i, -1)} />
-              <Btn sm kind="quiet" icon="down" title="Move down" disabled={i === accounts.value.length - 1} onClick={() => move(i, 1)} />
-              <Toggle label="" on={a.enabled} set={(v) => act(rpc("account", { id: a.id, set: { enabled: v } }))} />
-            </div>
-          );
-        })}
-      </section>
-      <LocalModels />
-      <PictureSettings />
-      <IdeaModel />
-      <HistorySettings />
-      <SavedPrompts />
-      <section>
-        <h2>Safety</h2>
-        <Toggle
-          label="Stop before paid overage"
-          sub="When a plan is used up, the turn stops instead of costing money"
-          on={p.overageBreaker}
-          set={(v) => set({ overageBreaker: v })}
-        />
-        <Toggle
-          label="Show pay-per-token models"
-          sub="Baton still asks before using one"
-          on={p.allowMetered}
-          set={(v) => set({ allowMetered: v })}
-        />
-        {lease.value && (
-          <Toggle
-            label="Only the research lead submits cluster jobs"
-            sub="Other sessions in the programme are stopped before sbatch, scancel and the like. Claude is stopped for certain; for Codex and Antigravity the card says so when they ask"
-            on={p.leaseGuard}
-            set={(v) => set({ leaseGuard: v })}
-          />
-        )}
-        {accounts.value
-          .filter((a) => p.reserve[a.id])
-          .map((a) => {
-            const r = p.reserve[a.id],
-              pick = (k: keyof Reserve) => (
-                <Seg value={String(r[k])} options={FLOORS} on={(v) => set({ reserve: { ...p.reserve, [a.id]: { ...r, [k]: +v } } })} />
-              );
-            return (
-              <div class="toggle">
-                <span>
-                  <b>Keep {a.label} for me</b>
-                  <small>Agents stop here and ask first</small>
-                </span>
-                <div class="floors">
-                  Week {pick("week")}
-                  5-hour {pick("five")}
-                </div>
-              </div>
-            );
-          })}
-      </section>
-      <section>
-        <h2>Agents</h2>
-        <div class="toggle">
-          <span>
-            <b>Put idle agents to sleep</b>
-            <small>Frees 100 to 200 MB each. The conversation stays, and the next message wakes them</small>
-          </span>
-          <Seg
-            value={String(p.hibernateMin)}
-            options={[
-              ["5", "5 min"],
-              ["10", "10 min"],
-              ["30", "30 min"],
-              ["0", "Never"],
-            ]}
-            on={(v) => set({ hibernateMin: +v })}
-          />
-        </div>
-        <Toggle
-          label="Agents may start other agents"
-          sub="For separate parts of a task, on the accounts and models they choose. You see each of them, and none may do more than the one that started it"
-          on={p.team.on}
-          set={(v) => set({ team: { ...p.team, on: v } })}
-        />
-        {p.team.on && (
-          <div class="toggle">
-            <span>
-              <b>At the same time</b>
-              <small>For each session. An agent takes 100 to 200 MB of memory and uses quota</small>
-            </span>
-            <Seg
-              value={String(p.team.most)}
-              options={[
-                ["2", "2"],
-                ["4", "4"],
-                ["6", "6"],
-                ["8", "8"],
-              ]}
-              on={(v) => set({ team: { ...p.team, most: +v } })}
-            />
-          </div>
-        )}
-        <Toggle
-          label="Go on after a limit resets"
-          sub="By itself, up to three times in a row, when the reset is less than a day away"
-          on={p.goOn}
-          set={(v) => set({ goOn: v })}
-        />
-        <Toggle
-          label="After a long pause, go on in a new session"
-          sub="When something goes on by itself in a conversation of more than 200k tokens that has left the cache. Otherwise all of it is read again, a good part of a 5-hour window"
-          on={p.anew}
-          set={(v) => set({ anew: v })}
-        />
-        <Toggle
-          label="Summarize long conversations while it is cheap"
-          sub="Shortly before a limit, and before an idle one leaves the cache. The agent writes the summary and goes on from it"
-          on={p.shrink}
-          set={(v) => set({ shrink: v })}
-        />
-        <div class="toggle">
-          <span>
-            <b>
-              Longest conversation{" "}
-              <Info>
-                From this size on Claude Code summarizes a conversation and those of its helpers. Every step reads the whole conversation,
-                so long ones use much quota also while they are in the cache. “Its own” is what you have set in Claude Code with
-                /autocompact.
-              </Info>
-            </b>
-            <small>Claude Code summarizes from here on. Counts for agents that start from now on</small>
-          </span>
-          <Seg
-            value={String(p.compactAt)}
-            options={[
-              ["0", "Its own"],
-              ["600000", "600k"],
-              ["400000", "400k"],
-              ["300000", "300k"],
-            ]}
-            on={(v) => set({ compactAt: +v })}
-          />
-        </div>
-        {disk.value && (
-          <div class="toggle">
-            <span>
-              <b>
-                Use all folders{" "}
-                <Info>
-                  macOS asks for Desktop, Documents, other disks and the data of other apps one by one. With “Full Disk Access” it asks no
-                  more. That holds for every agent in Baton, also for mail and messages on this Mac. Baton has to be opened again
-                  afterwards.
-                </Info>
-              </b>
-              <small>{disk.value === "on" ? "macOS asks no more" : "macOS asks for each of them once"}</small>
-            </span>
-            <Btn sm onClick={openDiskSettings}>
-              {disk.value === "on" ? "Change" : "Allow in macOS"}
-            </Btn>
-          </div>
-        )}
-        <Toggle label="Stay awake while agents work" sub="On the power adapter" on={p.keepAwake} set={(v) => set({ keepAwake: v })} />
-      </section>
-      <section>
-        <h2>Notifications</h2>
-        <Notices />
-        <Toggle
-          label="Needs me"
-          sub="A question, a permission, or something that went wrong"
-          on={p.notify.needs}
-          set={(v) => set({ notify: { ...p.notify, needs: v } })}
-        />
-        <Toggle
-          label="Finished"
-          sub="With how long it took and the beginning of the answer"
-          on={p.notify.done}
-          set={(v) => set({ notify: { ...p.notify, done: v } })}
-        />
-        <Toggle label="Also for sessions in terminals" on={p.notify.external} set={(v) => set({ notify: { ...p.notify, external: v } })} />
-        <div class="toggle">
-          <span>
-            <b>Ring the phone</b>
-            <small>Never for a session that you have in front of you on the Mac</small>
-          </span>
-          <Seg
-            value={p.ring}
-            options={[
-              ["always", "Always"],
-              ["away", "When I am away"],
-            ]}
-            on={(v) => set({ ring: v })}
-          />
-        </div>
-        <Toggle
-          label="Hide message text"
-          sub="Notices then say who needs you, not what about"
-          on={p.privacy}
-          set={(v) => set({ privacy: v })}
-        />
-      </section>
-      <PhoneAccess />
-      <section>
-        <h2>Appearance</h2>
-        <div class="toggle">
-          <span>
-            <b>Theme</b>
-          </span>
-          <Seg
-            value={p.theme}
-            options={[
-              ["system", "System"],
-              ["light", "Light"],
-              ["dark", "Dark"],
-            ]}
-            on={(v) => set({ theme: v })}
-          />
-        </div>
-        <div class="toggle">
-          <span>
-            <b>Text size</b>
-          </span>
-          <Seg
-            value={String(p.fontScale)}
-            options={[
-              ["0.92", "Small"],
-              ["1", "Normal"],
-              ["1.1", "Large"],
-            ]}
-            on={(v) => set({ fontScale: +v })}
-          />
-        </div>
-      </section>
-      <Backup />
-      <Archive />
-      <Deleted />
-      <p class="quiet">
-        Baton {version.value} ·{" "}
-        <button type="button" class="tl" onClick={() => act(rpc("reveal", { path: "~/Library/Application Support/Baton" }))}>
-          Show data
-        </button>
-      </p>
-    </Page>
-  );
-}
-const FLOORS: [string, string][] = [
-  ["0", "Off"],
-  ["10", "10%"],
-  ["20", "20%"],
-  ["30", "30%"],
-  ["50", "50%"],
-];
-/** The archive itself is the list at the side, where several can be selected at once. */
-const Archive = () =>
-  archived.value.length ? (
-    <section>
-      <h2>Archive</h2>
-      <div class="toggle">
-        <span>
-          <b>{plural(archived.value.length, "session")}</b>
-          <small>Out of the list, but not deleted. There you can restore, merge or delete them</small>
-        </span>
-        <Btn sm onClick={() => showAway(true)}>
-          Show
-        </Btn>
-      </div>
-    </section>
-  ) : null;

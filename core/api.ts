@@ -1,6 +1,7 @@
 // Everything a client can ask of the core. The Mac window gets all of it; a phone gets the part that remote.ts lets through.
-import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { setShellAtMac } from "./away.ts";
 import { kv } from "./db.ts";
 import { account, accounts, accountEnv, loadAccounts, prefs, quotaBarApp, saveAccounts, setPrefs } from "./config.ts";
 import { DOES, PATIENCE } from "./calls.ts";
@@ -9,10 +10,12 @@ import RIGHTS from "../docs/SECURITY.md" with { type: "text" };
 import type { Device } from "./devices.ts";
 import * as hub from "./hub.ts";
 import * as connect from "./connections/connect.ts";
-import { connections } from "./connections/index.ts";
+import { connections, lately } from "./connections/index.ts";
+import { completeExternal } from "./connections/oauth.ts";
 import * as backups from "./backup.ts";
 import * as bin from "./bin.ts";
 import * as folders from "./folders.ts";
+import { diskAccess } from "./host-cli.ts";
 import * as research from "./lease.ts";
 import * as merging from "./merge.ts";
 import * as card from "./pictures/card.ts";
@@ -26,6 +29,7 @@ import * as recap from "./recap.ts";
 import * as history from "./history.ts";
 import * as suggestMod from "./suggest.ts";
 import { checkDuplicates } from "./duplicate.ts";
+import { readSites } from "./sites.ts";
 import { carryOn } from "./anew.ts";
 import * as sleep from "./sleep.ts";
 import { shrinkNow } from "./spare.ts";
@@ -35,10 +39,15 @@ import * as quota from "./quota.ts";
 import * as copies from "./copies.ts";
 import { changes, changesThere, findFiles, findFilesThere } from "./git.ts";
 import { recheck } from "./signin.ts";
+import { day } from "./day.ts";
+import { glance } from "./glance.ts";
 import { insights, search } from "./insights.ts";
 import { check as verdict } from "./policy.ts";
 import { closeTerm, openTerm, resizeTerm, termCount, writeTerm } from "./pty.ts";
+import { macName, standby } from "./standby.ts";
 import { check as sysCheck, monitors, refreshSystems } from "./systems.ts";
+import type { BrowseDir, BrowseEntry, HostInfo, Updates } from "./types.ts";
+import { cancel, updates } from "./updates.ts";
 import { DATA, HOME, ensureDir, expand, log, now, openMode, readJson, rid, run, tilde, which, within, writeJson } from "./util.ts";
 import { VERSION } from "./version.ts";
 
@@ -48,9 +57,10 @@ export const RUN = rid();
 export interface Client {
   id: string;
   kind: "ui" | "shell" | "phone";
+  /** True for a paired Mac client connected over the remote gateway rather than 127.0.0.1. */ remote?: boolean;
   /** Sessions whose items this client follows. */ subs: Set<string>;
   terms: Set<string>;
-  /** Set for phones only. */ device?: Device;
+  /** Set for paired remote devices (phones and paired Macs). */ device?: Device;
   send(m: unknown): void;
 }
 export const clients = new Set<Client>();
@@ -68,8 +78,8 @@ const noPriv = (uid: unknown) => {
   if (typeof uid === "string" && hub.isPrivate(uid))
     throw Object.assign(new Error("Not available in a private session"), { expected: true });
 };
-/** Opens Terminal.app with the account's own environment. Nothing is typed or sent for the user. */
-async function terminal(p: { uid?: string; account?: string; cwd?: string; login?: boolean }) {
+/** Resolves an account CLI command for opening or resuming a session in a terminal (local Terminal.app or embedded PTY). */
+async function cliCommand(p: { uid?: string; account?: string; cwd?: string }) {
   noPriv(p.uid);
   const s = p.uid ? hub.view(p.uid) : null,
     a = account(s?.account || p.account || "")!;
@@ -84,15 +94,24 @@ async function terminal(p: { uid?: string; account?: string; cwd?: string; login
     await hub.release(s.uid);
   }
   const bin = which(a.bin) || a.terminal,
-    args = !s
-      ? ""
+    argv = !s
+      ? [bin]
       : a.provider === "claude"
-        ? ` --resume ${shq(s.id)}`
+        ? [bin, "--resume", s.id]
         : a.provider === "codex"
-          ? ` resume ${shq(s.id)}`
+          ? [bin, "resume", s.id]
           : a.history === "opencode-db"
-            ? ` --session ${shq(s.id)}`
-            : ` --conversation ${shq(s.id)}`;
+            ? [bin, "--session", s.id]
+            : [bin, "--conversation", s.id];
+  return { a, s, cwd, argv };
+}
+/** Opens Terminal.app with the account's own environment. Nothing is typed or sent for the user. */
+async function terminal(p: { uid?: string; account?: string; cwd?: string; login?: boolean }) {
+  const { a, cwd, argv } = await cliCommand(p);
+  const args = argv
+    .slice(1)
+    .map((x) => ` ${shq(x)}`)
+    .join("");
   const env =
     a.provider === "claude"
       ? accountEnv(a).CLAUDE_CONFIG_DIR
@@ -102,16 +121,24 @@ async function terminal(p: { uid?: string; account?: string; cwd?: string; login
   const f = join(ensureDir(join(DATA, "run")), `${a.id}.command`);
   writeFileSync(
     f,
-    `#!/bin/zsh -l\nzmodload zsh/parameter\nfor v in \${(k)parameters}; do [[ $v == (ANTHROPIC_*|CLAUDE_CODE_*|CLAUDECODE|OPENAI_*|CODEX_*|GEMINI_*|GOOGLE_API*|GOOGLE_GENAI*|DEEPSEEK_*|OPENROUTER_*|MISTRAL_*|XAI_*|AI_GATEWAY*) ]] && unset $v; done\n${env}cd ${shq(cwd)} || exit 1\nclear\nexec ${shq(bin)}${args}\n`,
+    `#!/bin/zsh -l\nzmodload zsh/parameter\nfor v in \${(k)parameters}; do [[ $v == (ANTHROPIC_*|CLAUDE_CODE_*|CLAUDECODE|OPENAI_*|CODEX_*|GEMINI_*|GOOGLE_API*|GOOGLE_GENAI*|DEEPSEEK_*|OPENROUTER_*|MISTRAL_*|XAI_*|AI_GATEWAY*) ]] && unset $v; done\n${env}cd ${shq(cwd)} || exit 1\nclear\nexec ${shq(argv[0])}${args}\n`,
     { mode: 0o700 },
   );
   const r = await run(["/usr/bin/open", "-a", "Terminal", f]);
   if (r.code) throw new Error("Terminal could not be opened");
   return true;
 }
-export const boot = () => ({
+let disk = { at: 0, v: null as HostInfo["disk"] };
+const hostInfo = (c?: Client): HostInfo => ({
+  name: macName(),
+  remote: !!c?.remote,
+  fallback: standby() != null,
+  disk: (now() - disk.at < 15_000 ? disk : (disk = { at: now(), v: diskAccess() })).v,
+});
+export const boot = (c?: Client) => ({
   version: VERSION,
   home: HOME,
+  host: hostInfo(c),
   accounts: accounts.map((a) => ({ ...a, accountFile: undefined })),
   sessions: hub.list(),
   caps: Object.fromEntries(accounts.map((a) => [a.id, hub.capsOf(a.id)])),
@@ -119,7 +146,7 @@ export const boot = () => ({
   prefs,
   links: relay.links(),
   ensembles: relay.ensembles(),
-  triggers: relay.triggers(),
+  triggers: relay.planned(),
   prompts: prompts.prompts(),
   folders: folders.folders(),
   /** There is a PC that can make pictures. */ paints: !!card.pc(),
@@ -141,6 +168,85 @@ export const safePath = (p: string) => {
   if (!within(r, HOME) && !within(r, "/private/tmp") && !within(r, "/Volumes")) throw new Error("Outside your home folder");
   return r;
 };
+const SECRET_INTERNALS = () => [join(DATA, "signing"), join(DATA, "private"), join(DATA, "core.json"), join(DATA, "push-key.json")];
+export const isSecretInternal = (p: string) => SECRET_INTERNALS().some((s) => within(p, s));
+
+interface StagedDownload {
+  path: string;
+  name: string;
+  removeAfter: boolean;
+  at: number;
+}
+const stagedDownloads = new Map<string, StagedDownload>();
+/** Registers a temporary file for one-shot download by a paired Mac client. */
+export function stageDownload(path: string, name: string, removeAfter = true): string {
+  const t = now();
+  for (const [k, v] of stagedDownloads)
+    if (t - v.at > 600_000) {
+      stagedDownloads.delete(k);
+      if (v.removeAfter) rmSync(v.path, { force: true });
+    }
+  const token = rid(24);
+  stagedDownloads.set(token, { path, name, removeAfter, at: t });
+  return token;
+}
+export function takeDownload(token: string): StagedDownload | null {
+  const item = stagedDownloads.get(token);
+  if (!item) return null;
+  stagedDownloads.delete(token);
+  return item;
+}
+function browseDir(p: { path?: string; dirsOnly?: boolean; showHidden?: boolean }): BrowseDir {
+  const dir = safePath(String(p?.path || HOME));
+  if (isSecretInternal(dir)) throw new Error("Not allowed");
+  const st = statSync(dir);
+  if (!st.isDirectory()) throw new Error("Not a folder");
+  const dirsOnly = p?.dirsOnly === true,
+    showHidden = p?.showHidden === true;
+  const entries: BrowseEntry[] = [];
+  for (const d of readdirSync(dir, { withFileTypes: true })) {
+    if (!showHidden && d.name.startsWith(".")) continue;
+    let real = "";
+    try {
+      real = safePath(join(dir, d.name));
+    } catch {
+      continue;
+    }
+    if (isSecretInternal(real)) continue;
+    let s;
+    try {
+      s = statSync(real);
+    } catch {
+      continue;
+    }
+    const isDir = s.isDirectory();
+    if (dirsOnly && !isDir) continue;
+    entries.push({
+      name: d.name,
+      path: real,
+      isDir,
+      size: isDir ? 0 : s.size,
+      mtime: Math.round(s.mtimeMs),
+      mode: openMode(real, s),
+    });
+  }
+  entries.sort(
+    (a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+  );
+  const up = dirname(dir),
+    parent = up !== dir && (within(up, HOME) || within(up, "/private/tmp") || within(up, "/Volumes")) ? up : null;
+  return { path: dir, parent, entries: entries.slice(0, 400) };
+}
+function makeDir(p: { parent?: string; name?: string }) {
+  const parent = safePath(String(p?.parent || ""));
+  if (isSecretInternal(parent) || !statSync(parent).isDirectory()) throw new Error("Choose a folder first");
+  const name = String(p?.name || "").trim();
+  if (!name || name === "." || name === ".." || /[/\\\0]/.test(name) || name.length > 160) throw new Error("Enter a valid folder name");
+  const next = join(parent, name);
+  if (existsSync(next)) throw new Error("A folder with this name already exists");
+  mkdirSync(next, { mode: 0o755 });
+  return { path: realpathSync(next) };
+}
 
 /** One session, or all that the owner has selected. */
 const several = (p: any): string[] => (Array.isArray(p.uids) ? p.uids.map(String) : [String(p.uid)]);
@@ -149,11 +255,32 @@ const toldFolders = () => hub.emit({ t: "folders", list: folders.folders() });
 
 type H = (p: any, c: Client) => any;
 export const rpc: Record<string, H> = {
-  boot,
+  boot: (_p, c) => boot(c),
   hello: (p, c) => {
     if (c.kind !== "phone") c.kind = p.kind === "shell" ? "shell" : "ui";
     return { version: VERSION, run: RUN };
   },
+  glance: () => glance(),
+  shellPresence: (p, c) => {
+    setShellAtMac(c.id, p?.atMac === true);
+    return {}; // the shell takes the answer as a sign that the connection lives
+  },
+  oauthCallback: (p) => completeExternal(String(p?.query || "")),
+  statPath: (p) => {
+    const f = safePath(String(p?.path || ""));
+    if (isSecretInternal(f)) throw new Error("Not allowed");
+    const st = statSync(f);
+    return {
+      path: f,
+      name: basename(f),
+      isDir: st.isDirectory(),
+      size: st.isDirectory() ? 0 : st.size,
+      mtime: Math.round(st.mtimeMs),
+      mode: openMode(f, st),
+    };
+  },
+  browseDir,
+  makeDir,
   open: async (p, c) => {
     if (!c.subs.has(p.uid)) {
       c.subs.add(p.uid);
@@ -176,7 +303,7 @@ export const rpc: Record<string, H> = {
       prompt: String(p?.prompt || ""),
       cwd: String(p?.cwd || ""),
       place: p?.place ? String(p.place) : undefined,
-      ideaId: p?.ideaId ? String(p.ideaId) : undefined,
+      ideaIds: Array.isArray(p?.ideaIds) ? p.ideaIds.map(String) : undefined,
       private: p?.private === true,
       limit: p?.limit != null ? Number(p.limit) : undefined,
     }),
@@ -210,24 +337,21 @@ export const rpc: Record<string, H> = {
       relay.link("branch", p.uid, n);
       return n;
     }),
-  /** A copy that ends before one of the owner's messages; gives back that message, to be written anew. */
-  backTo: (p) =>
-    hub.backTo(p.uid, String(p.item), p.confirm).then((r) => {
-      relay.link("branch", p.uid, r.uid);
-      return r;
-    }),
+  /** Rewinds a session in place to before one of the owner's messages; gives back that message, to be written anew. */
+  backTo: (p, c) => hub.backTo(p.uid, String(p.item), p.confirm, c.kind === "phone"),
   rewindFiles: (p) => hub.rewindFiles(p.uid, String(p.item), p.dry !== false),
   takeover: (p) => hub.takeover(p.uid),
   tty: (p) => hub.ttyOf(p.uid),
   terminal,
   /** Opens the agent's own sign-in in Terminal, and notices when it is done. */
-  signIn: async (p) => {
+  signIn: async (p, c) => {
     const id = String(p.id);
-    await terminal({ account: id, cwd: p.cwd || "~" });
+    if (!c.remote) await terminal({ account: id, cwd: p.cwd || "~" });
     recheck(id, () => hub.refreshCaps(id, 0)).catch((e) => log("sign in", e));
-    return true;
+    return c.remote ? { remote: true, id, cwd: p.cwd || "~" } : true;
   },
   pin: (p) => hub.pin(p.uid, p.v),
+  keepInView: (p) => hub.keepInView(String(p.uid), p.v === true),
   archive: (p) => several(p).forEach((u) => hub.archive(u, p.v)),
   /** Puts sessions into a folder of the list: one that is there, a new one by its name, or none. */
   folderPut: (p) => {
@@ -323,19 +447,18 @@ export const rpc: Record<string, H> = {
   synthesize: (p) => relay.synthesize(p.id, p),
   winner: (p) => relay.pickWinner(p.id, p.uid),
   dropEnsemble: (p) => relay.deleteEnsemble(p.id),
-  exportMd: async (p) => {
+  exportMd: async (p, c) => {
     noPriv(p.uid);
     const s = hub.view(p.uid)!,
-      f = join(
-        ensureDir(join(HOME, "Downloads")),
-        `${
-          s.title
-            .replace(/[^\p{L}\p{N} _-]+/gu, "")
-            .slice(0, 60)
-            .trim() || "session"
-        }.md`,
-      );
-    writeFileSync(f, await relay.exportMarkdown(p.uid), { mode: 0o600 });
+      stem =
+        s.title
+          .replace(/[^\p{L}\p{N} _-]+/gu, "")
+          .slice(0, 60)
+          .trim() || "session",
+      text = await relay.exportMarkdown(p.uid);
+    if (c.remote) return { remote: true, name: `${stem}.md`, text };
+    const f = join(ensureDir(join(HOME, "Downloads")), `${stem}.md`);
+    writeFileSync(f, text, { mode: 0o600 });
     await run(["/usr/bin/open", "-R", f]);
     return tilde(f);
   },
@@ -356,6 +479,7 @@ export const rpc: Record<string, H> = {
   quotaHistory: (p) => quota.history(p.account, p.hours),
   caps: (p) => hub.refreshCaps(p.account, p.force ? 0 : undefined),
   search: (p) => search(p.q),
+  day: (p) => day(Math.min(96, Math.max(1, +p.hours || 24))),
   insights: async (p) => {
     if (hub.indexed) await hub.scanUsage();
     return insights(p.days);
@@ -374,14 +498,24 @@ export const rpc: Record<string, H> = {
   files: (p) => (p.place ? findFilesThere(String(p.place), String(p.cwd), String(p.q || "")) : findFiles(expand(p.cwd), p.q)),
   systems: (p) => refreshSystems(p?.force ? 0 : undefined),
   machines: (p) => machines.refresh(p.force === true, p.id),
+  machinePast: (p) => machines.past(p.id),
   machineJob: (p) => machines.jobDetail(p.id, p.job),
   machineLog: (p) => machines.jobLog(p.id, p.job),
   machineWatch: (p) => machines.watch(p),
   machineCancel: (p) => machines.jobCancel(p.id, p.job),
   machineFiles: (p) => machines.files(p.id, p.path),
   machinePreview: (p) => machines.preview(p.id, p.path),
-  machineFetch: (p) => machines.fetchFile(p.id, p.path).then(tilde),
-  machineScreen: (p) => machines.screen(p.id),
+  machineFetch: async (p, c) => {
+    if (c.remote) {
+      const dir = ensureDir(join(DATA, "run", `fetch-${rid(8)}`)),
+        to = await machines.fetchFile(p.id, p.path, dir),
+        name = basename(to),
+        token = stageDownload(to, name, true);
+      return { remote: true, name, url: `/fetch-file/${token}` };
+    }
+    return tilde(await machines.fetchFile(p.id, p.path));
+  },
+  machineScreen: (p, c) => machines.screen(p.id, !!c.remote),
   machineConnected: async (p) => {
     const ok = await machines.connected(p.id);
     if (ok) {
@@ -407,8 +541,10 @@ export const rpc: Record<string, H> = {
   connectionSet: (p) => connect.set(p.id, p.set || {}),
   connectionRemove: (p) => connect.remove(p.id),
   connectionInfo: (p) => connect.details(p.id),
+  connectionsLately: () => lately(),
   backup: () => backups.state(),
   backupNow: () => backups.backup(),
+  moveCopy: () => backups.moveCopy(),
   backupTo: (p) => {
     const r = backups.backupTo(p.path ? String(p.path) : null);
     hub.emit({ t: "prefs", prefs });
@@ -423,9 +559,9 @@ export const rpc: Record<string, H> = {
   leasePass: (p) => research.pass(p),
   leaseFree: (p) => research.release(p),
   leaseStop: () => research.endPassing(),
-  sleepLook: () => sleep.look(),
-  sleepStart: (p) => sleep.startPrepare({ quitAfter: p?.quitAfter }),
-  sleepCountdown: (p) => sleep.startCountdown({ minutes: p?.minutes, leaveAt: p?.leaveAt, quitAfter: p?.quitAfter }),
+  sleepLook: (p) => sleep.look({ short: p?.short === true }),
+  sleepStart: (p) => sleep.startPrepare({ quitAfter: p?.quitAfter, short: p?.short }),
+  sleepCountdown: (p) => sleep.startCountdown({ minutes: p?.minutes, leaveAt: p?.leaveAt, quitAfter: p?.quitAfter, short: p?.short }),
   sleepCancel: () => sleep.cancel(),
   sleepStopOne: (p) => sleep.stopOne(String(p?.uid || "")),
   sleepSkipWrap: () => sleep.skipWrap(),
@@ -438,8 +574,10 @@ export const rpc: Record<string, H> = {
   projectRemove: (p) => connect.projectRemove(p.id, p.project),
   check: (p) => sysCheck(p.id),
   prefs: (p) => {
+    if (p.ideaWeb) p = { ...p, ideaWeb: { on: !!p.ideaWeb.on, sites: readSites(p.ideaWeb.sites) } };
     const r = setPrefs(p);
-    if (p.reserve) quota.publish();
+    if (p.reserve || p.apart) quota.publish();
+    if (p.apart) hub.emit({ t: "accounts", list: boot().accounts });
     hub.emit({ t: "prefs", prefs: r });
     return r;
   },
@@ -465,8 +603,14 @@ export const rpc: Record<string, H> = {
     const d = expand(p.path);
     return { ok: existsSync(d) && statSync(d).isDirectory(), git: existsSync(join(d, ".git")), path: d };
   },
-  term: (p, c) => {
-    const on = (i: string, d: string | null, code?: number) => c.send({ t: "term", id: i, d, code }),
+  term: async (p, c) => {
+    const on = (i: string, d: string | null, code?: number) => c.send({ t: "term", id: i, d, code });
+    let id: string;
+    if (p.resume || p.signIn) {
+      const { a, cwd, argv } = await cliCommand({ uid: p.resume, account: p.signIn, cwd: p.cwd });
+      if (p.signIn) recheck(a.id, () => hub.refreshCaps(a.id, 0)).catch((e) => log("sign in", e));
+      id = openTerm(cwd, a.id, p.cols, p.rows, on, argv);
+    } else {
       id = p.setup
         ? openTerm(HOME, undefined, p.cols, p.rows, on, machines.setupThere(p.machine, p.setup))
         : p.place
@@ -476,6 +620,7 @@ export const rpc: Record<string, H> = {
             : p.machine
               ? openTerm(HOME, undefined, p.cols, p.rows, on, machines.shell(p.machine, p.shell))
               : openTerm(expand(p.cwd), p.account, p.cols, p.rows, on);
+    }
     c.terms.add(id);
     return id;
   },
@@ -500,6 +645,25 @@ export const rpc: Record<string, H> = {
     terms: termCount(),
     phones: gateOn(),
   }),
+  /** Which build is installed, which one is ready, who waits to install one, and for what. The same things as in `status`, by name. */
+  updates: async (): Promise<Updates> => {
+    const works = hub.working().map((l) => l.uid),
+      name = (uid: string) => (hub.isPrivate(uid) ? { what: "A private session" } : { uid, what: hub.view(uid)?.title || "A session" }),
+      many = (n: number, one: string, more: string) => (n ? [{ what: n === 1 ? `1 ${one}` : `${n} ${more}` }] : []);
+    return {
+      ...(await updates()),
+      holds: [
+        ...works.map(name),
+        ...hub
+          .timed()
+          .filter((l) => !works.includes(l.uid))
+          .map((l) => ({ ...name(l.uid), at: hub.view(l.uid)?.timers?.[0]?.at })),
+        ...many(pictures.open(), "picture being made", "pictures being made"),
+        ...many(termCount(), "open terminal", "open terminals"),
+      ],
+    };
+  },
+  updateCancel: async (p) => !!(await cancel(String(p?.id || ""))),
   quit: async (p) => {
     if (p.mode === "background") {
       stay(true);
@@ -586,6 +750,7 @@ export function join_(c: Client) {
 }
 export function leave(c: Client) {
   clients.delete(c);
+  setShellAtMac(c.id, null);
   for (const u of c.subs) hub.watching(u, -1);
   for (const [id, info] of [...loginTerms]) if (info.client === c.id) dropLoginTerm(id);
   for (const t of c.terms) closeTerm(t);

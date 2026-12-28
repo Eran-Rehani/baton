@@ -1,10 +1,15 @@
 import { db } from "./db.ts";
 import { projectOf, rowOf } from "./hub.ts";
 import { localDay } from "./claude-index.ts";
+const DAY = 86400_000,
+  /** The calendar shows half a year, whatever the rest of the page shows. */ HALF = 26 * 7;
 /** Usage by day, account, model and project from the local index. Cost is what the same tokens would cost at API list prices. */
 export function insights(days: number) {
-  const from = days ? localDay(Date.now() - (days - 1) * 86400_000) : "0000",
-    rows = db.query("SELECT src,uid,day,model,tin,tout,tcr,tcw,cost,msgs FROM usage WHERE day>=?").all(from) as any[];
+  const ago = (n: number) => localDay(Date.now() - n * DAY),
+    from = days ? ago(days - 1) : "0000",
+    /** Where the same stretch of time before it begins, to compare with. */ past = days ? ago(2 * days - 1) : from,
+    half = ago(HALF),
+    rows = db.query("SELECT src,uid,day,model,tin,tout,tcr,tcw,cost,msgs FROM usage WHERE day>=?").all(past < half ? past : half) as any[];
   const add = (m: Map<string, any>, k: string, r: any, x: any = {}) => {
     let o = m.get(k);
     if (!o) m.set(k, (o = { key: k, tokens: 0, out: 0, cached: 0, cost: 0, unpriced: 0, noPrice: 0, msgs: 0, sessions: new Set(), ...x }));
@@ -24,11 +29,18 @@ export function insights(days: number) {
     mod = new Map(),
     prj = new Map(),
     ses = new Map(),
-    tot = new Map();
+    tot = new Map(),
+    old = new Map(),
+    all = new Map();
   for (const r of rows) {
     const s = rowOf(r.uid);
     // Codex leaves out of its list what is archived there. That was used all the same, and so was what the owner has deleted.
     if (!s && !/^(codex|gone):/.test(r.src)) continue;
+    if (r.day >= half) add(all, r.day, r);
+    if (r.day < from) {
+      if (r.day >= past) add(old, "all", r);
+      continue;
+    }
     const a = s?.account ?? r.uid.slice(0, r.uid.indexOf(":"));
     add(day, r.day + "|" + a, r, { day: r.day, account: a });
     add(acc, a, r);
@@ -51,6 +63,14 @@ export function insights(days: number) {
     projects: out(prj, 14),
     sessions: out(ses, 12),
     total: out(tot)[0] || null,
+    /** Only when the index reaches back that far. Otherwise everything would look like growth. */
+    before: days && ((db.query("SELECT min(day) d FROM usage").get() as any)?.d || "9") <= past ? out(old)[0] || null : null,
+    heat: [...all.values()].map((o) => ({
+      day: o.key as string,
+      tokens: o.tokens as number,
+      cost: o.cost as number,
+      sessions: o.sessions.size as number,
+    })),
   };
 }
 const esc = (q: string) =>

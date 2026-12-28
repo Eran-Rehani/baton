@@ -29,12 +29,18 @@ import { beginSpare } from "./spare.ts";
 import { beginTeam } from "./team.ts";
 import { sweep as sweepPrivate } from "./private.ts";
 import { notifyFrom } from "./notify-cli.ts";
+import { hostCli, hostCommand } from "./host-cli.ts";
 import { beginNotices } from "./notices.ts";
 import { refreshSystems } from "./systems.ts";
 import { DATA, alive, ensureDir, loadLoginPath, log, readJson } from "./util.ts";
+import { BUILD } from "./version.ts";
 
 if (process.argv.includes("--version")) {
   console.log(VERSION);
+  process.exit(0);
+}
+if (process.argv.includes("--build")) {
+  console.log(JSON.stringify(BUILD));
   process.exit(0);
 }
 // Git asks for the key of an Overleaf project. Nothing else happens in this process, and nothing is written down.
@@ -49,6 +55,8 @@ if (process.argv.includes("notify")) {
   loadAccounts();
   process.exit(await notifyFrom(process.argv.slice(process.argv.indexOf("notify") + 1)));
 }
+// For the Mac that holds the sessions for others: "host-status", "pair-mac", "move-copy" and "take-up" (docs/MAC_MINI_SETUP.md).
+if (hostCommand(process.argv)) process.exit(await hostCli(process.argv));
 const cur = readJson(join(DATA, "core.json"));
 if (!process.argv.includes("index") && cur?.pid && cur.pid !== process.pid && alive(cur.pid)) {
   try {
@@ -79,7 +87,10 @@ if (process.argv.includes("index")) {
   process.exit(0);
 }
 beginDevices();
-takeUp();
+if (takeUp()) {
+  loadPrefs();
+  loadAccounts();
+}
 beginConnections();
 Object.assign(rpc, ideaCalls);
 beforeEnd(beginIdeas());
@@ -111,7 +122,7 @@ beginLease();
 beginSpare();
 beginAnew();
 setSleepQuit(stop);
-setShellConnected(() => [...clients].some((c) => c.kind === "shell"));
+setShellConnected(() => [...clients].some((c) => c.kind === "shell" && !c.remote));
 keepWhile(keepCoreAlive);
 beginSleep();
 beginGateway();

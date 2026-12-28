@@ -31,8 +31,17 @@ export async function pair(scope: "view" | "act") {
   expect(r.status).toBe(200);
   return r.headers.get("set-cookie")!.split(";")[0];
 }
-export async function phone(cookie: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers: from({ cookie, origin: `https://${NAME}` }) } as any),
+export const phone = (cookie: string) => device({ cookie });
+/** Another Mac: it names itself in a header, as the app does. */
+export async function pairMac(name = "Test MacBook") {
+  const { code } = await call("pairStart", { scope: "mac" }),
+    r = await post("/pair", { code, name });
+  expect(r.status).toBe(200);
+  return r.headers.get("set-cookie")!.match(/__Host-baton=([^;]+)/)![1];
+}
+export const mac = (secret: string) => device({ "x-baton-device": secret });
+async function device(who: Record<string, string>) {
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers: from({ ...who, origin: `https://${NAME}` }) } as any),
     waits = new Map<number, any>(),
     got: any[] = [];
   let n = 0,

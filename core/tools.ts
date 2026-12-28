@@ -197,7 +197,7 @@ export function describeTool(name: string, i: any = {}): ToolView {
     return { kind: "ask", title: oneLine((i.questions || []).map((q: any) => q.question).join(" · ") || "Question", 200) };
   if (n === "skill") return { kind: "other", title: String(i.skill ?? i.name ?? "skill"), detail: i.args };
   // Baton's own tools: what counts is the account and what is done there.
-  const crew = n.match(/(?:^|_)baton_+(agents|start_agent|wait_for_agents|message_agent|stop_agent|tell_user|save_idea)$/)?.[1];
+  const crew = n.match(/(?:^|_)baton_+(agents|start_agent|wait_for_agents|message_agent|stop_agent|tell_user|save_idea|idea_done)$/)?.[1];
   if (crew) {
     const who = String(i.agent || "");
     if (crew === "start_agent")
@@ -211,6 +211,7 @@ export function describeTool(name: string, i: any = {}): ToolView {
       return { kind: "mcp", title: `Message to you: ${oneLine(String(i.title || i.text || ""), 110)}`, input: i.text && String(i.text) };
     if (crew === "save_idea")
       return { kind: "mcp", title: `Kept for later: ${oneLine(String(i.text || ""), 110)}`, input: i.text && String(i.text) };
+    if (crew === "idea_done") return { kind: "mcp", title: `Idea ${i.number ?? ""} ${i.done === false ? "is open again" : "is done"}` };
     const l = Array.isArray(i.agents) ? i.agents.join(", ") : "";
     return {
       kind: "agent",

@@ -5,14 +5,17 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync,
 import { basename, join } from "node:path";
 import { prefs, setPrefs } from "./config.ts";
 import { db, kv } from "./db.ts";
+import { standby } from "./standby.ts";
 import { DATA, ensureDir, expand, log, now, readJson, tilde, writeJson } from "./util.ts";
 import { VERSION } from "./version.ts";
 
 const DIR = join(DATA, "backups"),
   /** Made anew from the agents' files, or a record of what happened. */
-  DERIVED = /^(sessions|files|usage|seen|spend|ftsmap|quota_samples|audit|connlog|sqlite_.*|fts.*)$/,
+  DERIVED = /^(sessions|files|usage|seen|spend|ftsmap|quota_samples|stretches|audit|connlog|sqlite_.*|fts.*)$/,
   /** What lets a phone in and rings it stays on this Mac. */
   HERE = /^(devices)$/,
+  /** The same in the table of single values: the owner's wish that phones reach this Mac, and where they do. */
+  HERE_KV = /^(phones|sleep.*)$/,
   FILES = ["prefs.json", "accounts.json", "machines.json", "models.json", "copies.json"],
   NAME = /^baton-(\d{4}-\d{2}-\d{2})\.json\.gz$/;
 interface Copy {
@@ -34,7 +37,7 @@ function collect(everything: boolean): Copy {
   for (const t of tables()) {
     if (!everything && HERE.test(t)) continue;
     const l = db.query(`SELECT * FROM "${t}"`).all() as Record<string, unknown>[];
-    out.tables[t] = t === "kv" ? l.filter((r) => !/^caps:/.test(String(r.k))) : l;
+    out.tables[t] = t === "kv" ? l.filter((r) => !/^caps:/.test(String(r.k)) && (everything || !HERE_KV.test(String(r.k)))) : l;
   }
   for (const f of FILES) {
     const v = readJson(join(DATA, f));
@@ -67,7 +70,7 @@ export function backup() {
   writeFileSync(join(DIR, f), pack(collect(true)), { mode: 0o600 });
   thin(DIR);
   trouble = "";
-  if (prefs.backupTo)
+  if (prefs.backupTo && standby() == null)
     try {
       const to = expand(prefs.backupTo);
       if (!existsSync(to)) throw new Error("the folder is not there");
@@ -89,6 +92,13 @@ export const state = () => {
     trouble,
   };
 };
+/** For another Mac that takes over: everything but what belongs to this one. Lies in a file until it is fetched. */
+export function moveCopy(): { path: string; name: string } {
+  const name = `baton-${day()}.json.gz`,
+    path = join(ensureDir(join(DATA, "run")), `move-${name}`);
+  writeFileSync(path, pack(collect(false)), { mode: 0o600 });
+  return { path, name };
+}
 /** A second folder for the copies, or none. */
 export function backupTo(path: string | null) {
   const p = path ? expand(path) : "";
@@ -119,16 +129,18 @@ export function restore(name: string) {
     if (FILES.includes(file) && !existsSync(join(DATA, file))) writeJson(join(DATA, file), v);
   return { entries: n, at: c.at };
 }
-/** Before anything is read from the database: a new one takes up the latest copy. */
-export function takeUp() {
+/** Before anything is read from the database: a new one takes up the latest copy. True if settings and accounts have to be read again. */
+export function takeUp(): boolean {
   const fresh = !kv.get("since") && !(db.query("SELECT count(*) n FROM meta").get() as { n: number }).n,
     f = list(DIR)[0];
-  if (!fresh || !f) return;
+  if (!fresh || !f) return false;
   try {
     const r = restore(f);
     log("backup", `new database: ${r.entries} entries taken from ${f}`);
+    return true;
   } catch (e) {
     log("backup", e as Error);
+    return false;
   }
 }
 /** The copy of today, soon after the start and then as soon as a new day has begun. Whoever starts over keeps the last ones. */

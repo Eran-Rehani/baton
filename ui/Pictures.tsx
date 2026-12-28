@@ -8,7 +8,26 @@ import type { Img, Session } from "../core/types.ts";
 import { Btn, Menu } from "./bits.tsx";
 import { span, time } from "./format.ts";
 import { Icon } from "./icons.tsx";
-import { acc, act, handed, isPhone, mayAct, modal, paints, pictures, prefs, rpc, sessions, sure, toast } from "./store.ts";
+import {
+  acc,
+  act,
+  handed,
+  isNative,
+  isPhone,
+  isRemote,
+  mayAct,
+  modal,
+  nativeJson,
+  paints,
+  pictures,
+  prefs,
+  revealPathOnMac,
+  rpc,
+  saveDownloadOnMac,
+  sessions,
+  sure,
+  toast,
+} from "./store.ts";
 
 export type Pic = Picture & { ts: number };
 export const picsOf = (uid: string): Pic[] => pictures.value.get(uid) || [];
@@ -335,8 +354,14 @@ const edit = (uid: string, n: number) => {
 /** On the Mac into a folder; on the phone what the phone itself offers, for example its photos. */
 async function save(uid: string, p: Pic) {
   if (!isPhone) {
+    if (isRemote.value) {
+      const name = `Picture ${p.n}.png`,
+        saved = await saveDownloadOnMac(src(uid, p.n), name);
+      if (saved) toast(`Saved as “${name}”`);
+      return;
+    }
     const f = await act(rpc<string>("pictureSave", { uid, n: p.n }));
-    if (f) toast(`Saved as “${f.slice(f.lastIndexOf("/") + 1)}”`, "info", { label: "Show", run: () => act(rpc("reveal", { path: f })) });
+    if (f) toast(`Saved as “${f.slice(f.lastIndexOf("/") + 1)}”`, "info", { label: "Show", run: () => revealPathOnMac(f) });
     return;
   }
   const b = await (await fetch(src(uid, p.n))).blob(),
@@ -346,8 +371,14 @@ async function save(uid: string, p: Pic) {
 }
 async function copy(uid: string, p: Pic) {
   try {
-    if (!isPhone) await rpc("pictureCopy", { uid, n: p.n });
-    else await navigator.clipboard.write([new ClipboardItem({ "image/png": fetch(src(uid, p.n)).then((r) => r.blob()) })]);
+    if (isRemote.value && isNative) {
+      const r = await nativeJson<{ ok?: boolean; error?: string }>("copyRemotePicture", { url: src(uid, p.n) });
+      if (r?.error) throw new Error(r.error);
+    } else if (!isPhone && !isRemote.value) {
+      await rpc("pictureCopy", { uid, n: p.n });
+    } else {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": fetch(src(uid, p.n)).then((r) => r.blob()) })]);
+    }
     toast("Copied");
   } catch (e: any) {
     toast(e.message || "The picture could not be copied", "error");
@@ -386,7 +417,7 @@ const more = (uid: string, p: Pic) => {
                 ? `“${f.slice(f.lastIndexOf("/") + 1)}” is in the temporary folder`
                 : `“${f.slice(f.lastIndexOf("/") + 1)}” is in the folder of the project`,
               "info",
-              s.private ? undefined : { label: "Show", run: () => act(rpc("reveal", { path: f })) },
+              s.private ? undefined : { label: "Show", run: () => revealPathOnMac(f) },
             );
           }),
       },
@@ -546,7 +577,7 @@ export function Large({ uid, n }: { uid: string; n: number }) {
   // Before the first drawing: a key that comes right after the click is meant for this as well.
   useLayoutEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (!["ArrowLeft", "ArrowRight", "Escape"].includes(e.key) || document.querySelector(".pop")) return;
+      if (!["ArrowLeft", "ArrowRight", "Escape"].includes(e.key) || document.querySelector(".pop:not(.out)")) return;
       // Nothing behind it hears of the key: there Escape would stop the agent.
       e.preventDefault();
       e.stopPropagation();

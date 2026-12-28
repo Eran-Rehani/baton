@@ -13,7 +13,7 @@ async function boot(grace = 900) {
     h = makeHome(home, process.execPath, { fakeClaude: true });
   homes.push(home);
   const core = Bun.spawn([process.execPath, "run", join(import.meta.dir, "../core/main.ts")], {
-    env: { PATH: process.env.PATH!, HOME: home, BATON_DATA: data, BATON_GRACE: String(grace) },
+    env: { PATH: process.env.PATH!, HOME: home, BATON_DATA: data, BATON_GRACE: String(grace), BATON_CLAUDE_PROBE: "off" },
     stdout: "ignore",
     stderr: "inherit",
   });

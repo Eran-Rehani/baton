@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { atReserve } from "../core/advice.ts";
 import { find } from "../core/prompt.ts";
 import type { Access, Img, Session } from "../core/types.ts";
-import { Btn, Menu } from "./bits.tsx";
-import { ColdHint, Way, wayOf, wayText } from "./Cost.tsx";
-import { ACCESS, EFFORT, model as nice, when } from "./format.ts";
+import { Btn, Menu, Ring } from "./bits.tsx";
+import { ColdHint, Way, tokens, wayOf, wayText } from "./Cost.tsx";
+import { ACCESS, EFFORT, model as nice, num, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { showTerminal } from "./Now.tsx";
 import { PictureField, paint, painting } from "./Pictures.tsx";
@@ -26,6 +26,7 @@ import {
   prompts,
   quota,
   rpc,
+  signInAccount,
   sure,
   toast,
   trOf,
@@ -413,6 +414,38 @@ const Picture = ({ uid, sm = true }: { uid: string; sm?: boolean }) =>
   paints.value && (!isPhone || prefs.value?.pictures.phone) ? (
     <Btn sm={sm} kind="quiet" icon="picture" title={`Make a picture on your PC${isPhone ? "" : " (⌘P)"}`} onClick={() => paint(uid)} />
   ) : null;
+/** How full the conversation is, always in sight, because a full one is slow, dear and forgetful. */
+function Context({ s }: { s: Session }) {
+  const v = s.ctxMax ? s.ctxUsed / s.ctxMax : 0;
+  if (isPhone || !v) return null;
+  return (
+    <Menu
+      up
+      align="left"
+      button={
+        <button type="button" class="cring" title={`${v < 0.01 ? "<1" : Math.round(v * 100)}% of the context is used`}>
+          <Ring v={Math.max(4, v * 100)} s={17} w={2.6} tone={v > 0.85 ? "low" : ""} />
+        </button>
+      }
+      items={() => [
+        { label: `${tokens(s.ctxUsed)} of ${num(s.ctxMax)} tokens`, head: true },
+        acc(s.account)?.provider === "claude" &&
+          s.status === "idle" && {
+            label: "Summarize it now",
+            sub: "The agent reads it once more and goes on from the summary",
+            icon: "merge",
+            run: () => act(guarded((confirm) => rpc("send", { uid: s.uid, text: "/compact", mode: "steer", confirm }))),
+          },
+        {
+          label: "Go on in a new session",
+          sub: "From a hand-over",
+          icon: "handoff",
+          run: () => (modal.value = { m: "handoff", uid: s.uid }),
+        },
+      ]}
+    />
+  );
+}
 /** What is written here goes to the agent, or to the picture models of the PC when the owner has switched to that. */
 export function Composer(p: { s: Session; quiet?: boolean }) {
   return painting.value.has(p.s.uid) ? <PictureField {...p} /> : <Messages {...p} />;
@@ -437,7 +470,11 @@ function Messages({ s, quiet }: { s: Session; quiet?: boolean }) {
   useLayoutEffect(() => {
     if (!given) return;
     handed.value = null;
-    setImages((l) => [...l, ...given.images]);
+    if (given.text === undefined) setImages((l) => [...l, ...(given.images || [])]);
+    else {
+      setText(given.text);
+      setImages(given.images || []);
+    }
   }, [given]);
   const said = quotes.value.get(s.uid) || [];
   const send = async (alt: boolean) => {
@@ -563,7 +600,7 @@ function Messages({ s, quiet }: { s: Session; quiet?: boolean }) {
           <Icon n="warn" s={16} />
           <span>{a.label} is signed out</span>
           {!isPhone && (
-            <Btn sm icon="term" title="Opens Terminal" onClick={() => act(rpc("signIn", { id: a.id, cwd: s.cwd }))}>
+            <Btn sm icon="term" title="Opens Terminal" onClick={() => signInAccount(a.id, s.cwd)}>
               Sign in
             </Btn>
           )}
@@ -696,6 +733,7 @@ function Messages({ s, quiet }: { s: Session; quiet?: boolean }) {
               set={set}
             />
           </div>
+          <Context s={s} />
           <span class="sp" />
           {isPhone && (
             <Btn

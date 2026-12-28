@@ -93,7 +93,7 @@ export function check(spec: Pick<StartSpec, "account" | "cwd" | "model" | "confi
       ok: false,
       refuse:
         a.provider === "local"
-          ? "No model server is known. Add one in Settings › Local models."
+          ? "No model server is known. Add one in Settings › Agents › Local models."
           : `${a.label} is not installed or not set up on this Mac.`,
     };
   const need: NonNullable<Verdict["confirm"]> = [],
@@ -136,4 +136,7 @@ export function canBrief(to: Account, sourceCwd: string): string | null {
 export const crosses = (from: Account, to: Account) => to.group === "institutional" && from.group !== "institutional";
 /** What is said in the sessions of the company's account does not belong among the owner's private notes. */
 export const mayNote = (a?: Pick<Account, "group">) => !!a && a.group !== "institutional";
+/** Baton chooses this account by itself, for summaries, History or ideas. One of an institution only if the owner has allowed that, who
+ * decides what it gets to read: here nobody asks. */
+export const unasked = (a: Pick<Account, "id" | "seat">) => !a.seat || !!prefs.unasked[a.id];
 export const families = () => [...new Set(accounts.map((a) => a.family))];

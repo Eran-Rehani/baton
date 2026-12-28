@@ -1,6 +1,7 @@
 // A pretend Anthropic API on this Mac for the real Claude Code: no login, no network, no quota. What "the model" does stands in the message
 // itself, a line for each step: "CALL <tool> <arguments as JSON>". After the last one it says what the last tool has answered. A message without
-// such lines is answered with "Read: <its first line>", without the line in which Baton says from whom it comes.
+// such lines is answered with "Read: <its first line>", without the line in which Baton says from whom it comes. As the safety check of Opus 5.6 it
+// refuses everything that has "flagme" in it, wherever that stands.
 export interface Seen {
   model: string;
   /** Every text of the conversation that was sent along, without what Claude Code itself adds. */ texts: string[];
@@ -19,23 +20,35 @@ const result = (m: any) =>
     .filter((b) => b.type === "tool_result")
     .map((b) => (typeof b.content === "string" ? b.content : (b.content || []).map((x: any) => x.text || "").join("\n")))
     .join("\n");
+const message = (model: string, size: number) => ({
+    id: `msg_${crypto.randomUUID().slice(0, 12)}`,
+    type: "message",
+    role: "assistant",
+    model,
+    content: [],
+    stop_reason: null,
+    stop_sequence: null,
+    usage: { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: size, output_tokens: 20 },
+  }),
+  send = (ev: any[]) =>
+    new Response(ev.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), {
+      headers: { "content-type": "text/event-stream", "request-id": `req_${crypto.randomUUID().slice(0, 8)}` },
+    }),
+  refusal = (model: string) =>
+    send([
+      { type: "message_start", message: message(model, 0) },
+      {
+        type: "message_delta",
+        delta: { stop_reason: "refusal", stop_sequence: null, stop_details: { type: "refusal", category: "bio", explanation: null } },
+        usage: { output_tokens: 0 },
+      },
+      { type: "message_stop" },
+    ]);
 /** The answer in the pieces in which it would come. */
 function stream(model: string, piece: any, size: number): Response {
   const call = piece.type === "tool_use",
     ev = [
-      {
-        type: "message_start",
-        message: {
-          id: `msg_${crypto.randomUUID().slice(0, 12)}`,
-          type: "message",
-          role: "assistant",
-          model,
-          content: [],
-          stop_reason: null,
-          stop_sequence: null,
-          usage: { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: size, output_tokens: 20 },
-        },
-      },
+      { type: "message_start", message: message(model, size) },
       { type: "content_block_start", index: 0, content_block: call ? { ...piece, input: {} } : { type: "text", text: "" } },
       {
         type: "content_block_delta",
@@ -50,14 +63,12 @@ function stream(model: string, piece: any, size: number): Response {
       },
       { type: "message_stop" },
     ];
-  return new Response(ev.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), {
-    headers: { "content-type": "text/event-stream", "request-id": `req_${crypto.randomUUID().slice(0, 8)}` },
-  });
+  return send(ev);
 }
-export function startApi() {
+export function startApi(port = 0) {
   const seen: Seen[] = [];
   const server = Bun.serve({
-    port: 0,
+    port,
     hostname: "127.0.0.1",
     idleTimeout: 60,
     async fetch(q) {
@@ -68,10 +79,29 @@ export function startApi() {
       const say = (text: string) => stream(b.model, { type: "text", text }, JSON.stringify(b.messages).length >> 2);
       if (/Respond with TEXT ONLY/.test(textOf(b.messages.at(-1))))
         return say("<analysis>x</analysis><summary>SUMMARY: the grid is open.</summary>");
+      if (!b.stream) return Response.json({ ...message(b.model, 0), content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }); // is there such a model?
       if (!b.tools?.length) return say("ok"); // a title, or a look at the quota
+      if (b.messages.some((m: any) => textOf(m) === "Session limit test.")) {
+        const reset = String(Math.ceil(Date.now() / 1000) + 3600);
+        return Response.json(
+          { type: "error", error: { type: "rate_limit_error", message: "You've hit your session limit" } },
+          {
+            status: 429,
+            headers: {
+              "retry-after": "3600",
+              "anthropic-ratelimit-unified-status": "rejected",
+              "anthropic-ratelimit-unified-representative-claim": "five_hour",
+              "anthropic-ratelimit-unified-reset": reset,
+              "anthropic-ratelimit-unified-overage-status": "rejected",
+            },
+          },
+        );
+      }
+      if (/opus-5-6/.test(b.model) && b.messages.some((m: any) => /flagme/.test(textOf(m) + result(m)))) return refusal(b.model);
       seen.push({ model: b.model, texts: b.messages.map(textOf).filter(Boolean), tools: b.tools.map((t: any) => t.name) });
       // The last message with words of its own; everything after it are the steps that it has led to.
-      const at = b.messages.findLastIndex((m: any) => m.role === "user" && textOf(m) && !result(m)),
+      // When a step was taken out, the next message stands beside the results of the step before it.
+      const at = b.messages.findLastIndex((m: any) => m.role === "user" && textOf(m) && (!result(m) || /^Go on, but/m.test(textOf(m)))),
         ask = textOf(b.messages[at] || { content: "" }),
         calls = [...ask.matchAll(/^CALL (\S+) (\{.*\})$/gm)],
         done = b.messages.slice(at + 1).filter((m: any) => m.role === "assistant" && blocks(m).some((x) => x.type === "tool_use")).length,

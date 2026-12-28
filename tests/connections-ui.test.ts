@@ -128,9 +128,14 @@ it("a card shows the whole request; the keys say yes only after a moment; removi
     K(document.body, "Enter", { metaKey: true });
     await U(() => !$(".pend"));
     await U(() => /send_message done/.test(txt(".col")));
+    // The first page of the connections says what was done there last, and by whom.
+    baton.command("connections");
+    await U(() => $(".cnl button"));
+    R.lately = txt(".cnl button > span:not(.badge)");
+    R.used = await U(() => txt(".mc .cn small"));
     // What was allowed for good can be taken back; the connection goes when it is removed.
     baton.command("connection", ${JSON.stringify(id)});
-    await U(() => $(".cnl button"));
+    await U(() => $(".mach .cnl button"));
     R.did = txt(".cnl button > span:not(.badge)");
     $(".mach .acts .menu button").click();
     B("Remove", await U(() => $(".pop"))).click();
@@ -144,6 +149,8 @@ it("a card shows the whole request; the keys say yes only after a moment; removi
     rows: ["To=a@example.org", "Bcc=b@example.org", "Subject=<b>Hi</b>", "Body=One\nTwo"],
     html: 0,
     early: true,
+    lately: "Notes: Send message<b>Hi</b>",
+    used: "Used just now",
     did: "Send message<b>Hi</b>",
     gone: true,
   });

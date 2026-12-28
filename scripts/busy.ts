@@ -1,11 +1,14 @@
 // Is the installed Baton doing something that must not be interrupted? Prints "free", "off", or what is going on; exit code 1 when busy.
-// --wait stays until Baton is free and says what it is waiting for. --close: see below.
+// --wait stays until Baton is free and says what it is waiting for. --claim=<name>: for that installer; ends with 3 when another one has taken
+// its place or the owner has cancelled it (core/updates.ts). --close: see below.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { lost } from "../core/updates.ts";
 
 // --close: first ends the access of phones, which also takes back Baton's entry in Tailscale. Used before uninstalling.
 const close = process.argv.includes("--close"),
   wait = process.argv.includes("--wait"),
+  claim = process.argv.find((a) => a.startsWith("--claim="))?.slice(8),
   every = +(process.env.BATON_BUSY_EVERY || 10_000),
   patience = +(process.env.BATON_BUSY_PATIENCE || 4000);
 const count = (n: number, what: string) => `${n} agent${n > 1 ? "s" : ""} ${what}`;
@@ -63,16 +66,31 @@ if (!wait) {
 // Free twice in a row: a turn that follows another at once (a queued message, a cross-check sent back) is not cut in between.
 let said = "",
   calm = 0;
+const given = () => {
+    const why = claim && lost(claim);
+    if (!why) return;
+    console.log(why);
+    process.exit(3);
+  },
+  /** Looks every second whether it is still wanted, more seldom at what the agents do. */
+  pause = async (ms: number) => {
+    for (const end = Date.now() + ms; Date.now() < end; given()) await Bun.sleep(Math.min(1000, end - Date.now()));
+  };
+given();
 for (;;) {
   const s = await look(false);
   if (s === "off" || (s === "free" && ++calm > 1)) break;
   if (s !== "free") {
     calm = 0;
-    if (s !== said) console.log(`Baton is busy: ${s}. Waiting until that is done; Ctrl-C gives up.`);
+    if (s !== said)
+      console.log(
+        `Baton is busy: ${s}. Waiting until that is done${claim ? ". To give up: Baton › Settings, or scripts/install.sh --cancel" : "; Ctrl-C gives up"}.`,
+      );
     said = s;
   }
-  await Bun.sleep(calm ? Math.min(every, 3000) : every);
+  await pause(calm ? Math.min(every, 3000) : every);
 }
+given();
 console.log("free");
 process.exit(0);
 export {};

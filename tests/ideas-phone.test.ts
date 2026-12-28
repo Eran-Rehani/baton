@@ -62,10 +62,12 @@ test("deleting, joining, renaming categories and the choice of the reader stay o
     ["ideaSplit", { id, n: 0 }],
     ["ideaCategory", { from: "Sky", to: "Air" }],
     ["ideaDrop", { id }],
+    ["prefs", { ideaWeb: { on: true, sites: ["example.org"] } }],
     ["ideaModel", { account: "claude-work", confirm: [`folder:claude-work|${join(data, "ideas")}`] }],
   ] as const)
     expect(await said(p.ask(m, x))).not.toStartWith("allowed");
   expect((await call("boot")).prefs.ideas).toEqual({});
+  expect((await call("boot")).prefs.ideaWeb.on).toBe(false);
   expect((await look.ask("ideas")).list).toHaveLength(2);
   expect((await look.ask("ideaBrief", { id })).title).toBe("Follow the comet");
   for (const [m, x] of [
@@ -91,6 +93,19 @@ test("a project from the phone: only in a folder that is known, never a new one,
   await until(() => S.get(u)?.status === "idle");
   expect(S.get(u)).toMatchObject({ from: id, cwd: th, title: "Follow the comet" });
   expect((await titled("Follow the comet")).stage).toBe("started");
+});
+test("several as one project from the phone: only entries that are there, and not without end", async () => {
+  const l = [await titled("Follow the comet"), await titled("clean the lens")],
+    ids = l.map((i) => i.id),
+    b = await p.ask("ideaBrief", { ids });
+  expect(b.title).toBe("2 ideas: Follow the comet and clean the lens");
+  const go = (x: any) => p.ask("ideaPush", { ids, account: "claude-2", prompt: b.text, model: "opus", cwd: th, ...x });
+  expect(await said(go({ ids: [ids[0], "nothing"] }))).toBe("This entry no longer exists");
+  expect(await said(go({ ids: Array(25).fill(ids[0]) }))).toBe("These are too many entries");
+  expect(await said(look.ask("ideaPush", { ids, account: "claude-1", cwd: th, prompt: "x" }))).not.toStartWith("allowed");
+  const u = await go({ ideas: ["something else"] });
+  await until(() => S.get(u)?.status === "idle");
+  expect(S.get(u)).toMatchObject({ from: ids[0], ideas: ids });
 });
 
 const LIB = `
@@ -158,6 +173,45 @@ it("the page on a phone: write, read, change", async () => {
     "ideas-phone-entry",
   );
   expect(e).toEqual({ errors: [], tabs: false, foot: ["Talk about it", "Make it a project"], wide: false, menu: ["Put away"] });
+}, 40000);
+it("selecting several on a phone: the bar takes the place of the tabs, and everything fits", async () => {
+  const r = await ui(
+    `
+    (await U(() => B("Ideas", $(".tabs")))).click();
+    await U(() => $$(".id-row").length === 4);
+    B("Select", $(".id-bar")).click();
+    await U(() => $(".id-sel") && !$(".tabs"));
+    for (const x of $$(".id-row .ln-m").slice(0, 2)) x.click();
+    await U(() => txt(".id-sel b") === "2 selected");
+    // It comes up from below, so it is looked at when it stands.
+    const out = () =>
+      $$(".id-sel button")
+        .map((x) => [x.textContent.trim(), x.getBoundingClientRect()])
+        .filter(([, q]) => q.left < 0 || q.right > innerWidth || q.bottom > innerHeight || q.width < 28 || q.height < 28)
+        .map(([t, q]) => t + " " + [q.left, q.right, q.bottom, q.width, q.height].map(Math.round));
+    await U(() => !out().length, 2000).catch(() => {});
+    R.out = out();
+    R.wide = wide();
+    const n = $(".id-sel b").getBoundingClientRect();
+    R.line = n.height < 30 && n.right <= B("All", $(".id-sel")).getBoundingClientRect().left;
+  `,
+    "ideas-phone-select",
+  );
+  expect(r).toEqual({ errors: [], out: [], wide: false, line: true });
+  const s = await ui(
+    `
+    (await U(() => B("Ideas", $(".tabs")))).click();
+    await U(() => $$(".id-row").length === 4);
+    B("Select", $(".id-bar")).click();
+    await U(() => $(".id-sel"));
+    for (const x of $$(".id-row .ln-m").slice(0, 2)) x.click();
+    await U(() => txt(".id-sel b") === "2 selected");
+    B("Make one project", $(".id-sel")).click();
+    R.title = await U(() => $(".sheet .editor textarea") && $(".sheet").textContent.includes("Make one project of 2 ideas"));
+  `,
+    "ideas-phone-together",
+  );
+  expect(s).toEqual({ errors: [], title: true });
 }, 40000);
 it("the conversation on a page of its own, back to the entry with the proposal, and the sheet for a project", async () => {
   const r = await ui(

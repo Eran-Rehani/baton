@@ -1,10 +1,11 @@
-// Settings › iPhone, on the Mac: what is still missing, the switch, pairing, and the phones that may connect.
+// Settings › Devices › iPhone, on the Mac: what is still missing, the switch, pairing, and the phones that may connect.
 import { useEffect, useState } from "preact/hooks";
 import { Btn, Info, Menu, Toggle } from "./bits.tsx";
 import { ago, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { qr } from "./qr.ts";
-import { act, clock, isNative, modal, native, nativeCall, phonesTick, rpc, toast } from "./store.ts";
+import { mayShut } from "./RemoteHost.tsx";
+import { act, clock, hostInfo, isNative, isRemote, modal, native, nativeCall, phonesTick, rpc, toast } from "./store.ts";
 
 interface Status {
   on: boolean;
@@ -14,7 +15,15 @@ interface Status {
   url: string;
   tailscale: { installed: boolean; running: boolean; https: boolean; phones: { name: string; online: boolean }[] };
   pairing: { until: number } | null;
-  devices: { id: string; name: string; scope: "view" | "act"; lastSeen: number; details: boolean; push: boolean; online: boolean }[];
+  devices: {
+    id: string;
+    name: string;
+    scope: "view" | "act" | "mac";
+    lastSeen: number;
+    details: boolean;
+    push: boolean;
+    online: boolean;
+  }[];
   activity: { at: number; device: string; action: string; target: string }[];
 }
 const DID: Record<string, string> = {
@@ -98,7 +107,9 @@ export function PhoneAccess() {
     rpc<Status>("phones").then(
       (x) => {
         set((old) => {
-          if (old && x.devices.length > old.devices.length) setPair(false);
+          const prev = old?.devices.filter((d) => d.scope !== "mac").length ?? 0,
+            cur = x.devices.filter((d) => d.scope !== "mac").length;
+          if (old && cur > prev) setPair(false);
           return x;
         });
       },
@@ -114,7 +125,8 @@ export function PhoneAccess() {
     };
   }, [phonesTick.value]);
   useEffect(() => void nativeCall<string>("loginItem").then((v) => setLogin(v == null ? null : v === "on")), []);
-  if (!s) return null;
+  if (!s || hostInfo.value?.fallback) return null;
+  const phoneDevices = s.devices.filter((d) => d.scope !== "mac");
   const t = s.tailscale,
     turn = async (on: boolean) => {
       setBusy(true);
@@ -160,14 +172,14 @@ export function PhoneAccess() {
         }
         on={s.on}
         disabled={busy}
-        set={turn}
+        set={(on) => (on ? turn(true) : mayShut(() => void turn(false)))}
       />
       {s.on && s.link && (
         <Btn sm onClick={() => web(s.link)}>
           Allow in Tailscale
         </Btn>
       )}
-      {s.devices.map((d) => (
+      {phoneDevices.map((d) => (
         <div class="dev">
           <Icon n="phone" s={18} />
           <div>
@@ -223,7 +235,7 @@ export function PhoneAccess() {
       {s.on && login != null && (
         <Toggle
           label="Open Baton at login"
-          sub="Otherwise the phone reaches it only after you have opened it"
+          sub={isRemote.value ? "On this Mac" : "Otherwise the phone reaches it only after you have opened it"}
           on={login}
           set={(v) =>
             nativeCall<string>("loginItem", { set: v }).then((x) => {

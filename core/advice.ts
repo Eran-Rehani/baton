@@ -31,6 +31,7 @@ export interface Outlook {
   /** When the week and the 5-hour window end; null when unknown or not started. */
   week: number | null;
   five: number | null;
+  /** When a used-up account works again: the reset of the window that is used up, not of the others. */ back?: number | null;
 }
 /** An old reading still tells when a window ends, and that it was used up: use never goes down before the reset. */
 export function outlook(q: Quota, model = "", keep?: Reserve): Outlook {
@@ -41,6 +42,7 @@ export function outlook(q: Quota, model = "", keep?: Reserve): Outlook {
     state: !l.length ? "unknown" : spent ? "spent" : atReserve(q, keep, model).length ? "kept" : "ok",
     week: end(true),
     five: end(false),
+    back: usableAt(q, model),
   };
 }
 export interface Ranked extends Outlook {

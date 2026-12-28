@@ -1,4 +1,5 @@
-import type { Access, Account, AccountCaps, Img, Item, Job, Pending, Status } from "./types.ts";
+import type { Access, Account, AccountCaps, Img, Item, Job, Pending, Prefs, Status } from "./types.ts";
+import type { Stop } from "./flagged.ts";
 import type { Place } from "./machines/types.ts";
 import type { Transcript } from "./transcript.ts";
 
@@ -29,7 +30,8 @@ export interface Sink {
     blocked?: boolean;
     resetsAt?: number | null;
   }): void;
-  turnEnd(r: { error?: string; limit?: boolean; resetsAt?: number | null; cancelled?: boolean }): void;
+  /** "stop": a safety check of the model has ended it, and the owner was not asked what to do. */
+  turnEnd(r: { error?: string; limit?: boolean; resetsAt?: number | null; cancelled?: boolean; stop?: Stop }): void;
   exit(reason: string | null): void;
 }
 /** Lets the process of one session reach the owner's connected accounts through Baton, and only as far as the owner allows it. */
@@ -48,12 +50,15 @@ export interface DriverOpts {
   title?: string;
   addDirs?: string[];
   readOnly?: boolean;
+  /** A conversation about an idea: what it may look up without asking. Its commands get no network and see no logins. */ lookup?: Prefs["ideaWeb"];
   /** Existing native session to continue. */ resume?: string;
   fork?: boolean;
-  /** Where a fork ends: the last message (Claude Code) or turn (Codex) that belongs to it. */ at?: string;
+  /** Where a fork or in-place rewind ends: the last message (Claude Code) or turn (Codex) that belongs to it. */ at?: string;
   newId?: string;
   accountSwitch?: boolean;
   /** A single question (oneshot.ts): no tools, nothing of the owner's setup, nothing is kept. This text takes the place of the agent's own instructions. */ once?: string;
+  /** The owner leads this session: when a safety check stops a message, the owner is asked. Otherwise the agent's program chooses another model. */
+  asks?: boolean;
   /** Ephemeral private session: no local history, no connected accounts, pure chatbot + web search + one self-cleaning folder. */ private?: boolean;
   pass?: Pass;
   /** The machine on which the agent's program runs; absent: this Mac. */ place?: Place;

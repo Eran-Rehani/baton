@@ -1,4 +1,4 @@
-// Settings › Local models: the programs on the owner's machines that run models, and what Baton should know about them.
+// Settings › Agents › Local models: the programs on the owner's machines that run models, and what Baton should know about them.
 import { useEffect, useState } from "preact/hooks";
 import type { ServerView } from "../core/local/types.ts";
 import type { Machine } from "../core/machines/types.ts";

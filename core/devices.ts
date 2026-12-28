@@ -3,8 +3,8 @@ import { db, kv } from "./db.ts";
 import type { Subscription } from "./push.ts";
 import { now, rid } from "./util.ts";
 
-/** view: look only. act: also answer, write, start and stop, within the limits of remote.ts. */
-export type Scope = "view" | "act";
+/** view: look only. act: also answer, write, start and stop, within the limits of remote.ts. mac: full paired Mac client. */
+export type Scope = "view" | "act" | "mac";
 export interface Device {
   id: string;
   name: string;
@@ -35,7 +35,7 @@ const same = (a: string, b: string) => a.length === b.length && crypto.timingSaf
 const row = (r: any): Device => ({
   id: r.id,
   name: r.name,
-  scope: r.scope === "act" ? "act" : "view",
+  scope: r.scope === "mac" ? "mac" : r.scope === "act" ? "act" : "view",
   createdAt: r.createdAt,
   lastSeen: r.lastSeen,
   push: r.push ? JSON.parse(r.push) : null,
@@ -68,7 +68,7 @@ export function redeem(code: string, name: string): { cookie: string; device: De
     name
       .replace(/[^\p{L}\p{N} .,'’()-]/gu, "")
       .trim()
-      .slice(0, 40) || "iPhone";
+      .slice(0, 40) || (offer.scope === "mac" ? "Mac" : "iPhone");
   db.query("INSERT INTO devices VALUES(?,?,?,?,?,?,NULL,1)").run(id, label, digest(secret), offer.scope, now(), now());
   offer = null;
   return { cookie: `${id}.${secret}`, device: device(id)! };
@@ -101,7 +101,9 @@ export function expire() {
 export function change(id: string, p: { name?: string; scope?: Scope; details?: boolean; push?: Subscription | null }) {
   const d = device(id);
   if (!d) return;
-  const n = { ...d, ...p };
+  // Never promote a phone to a full Mac client or turn a Mac client into a phone via change().
+  const scope = p.scope && (d.scope === "mac") === (p.scope === "mac") ? p.scope : d.scope;
+  const n = { ...d, ...p, scope };
   db.query("UPDATE devices SET name=?,scope=?,details=?,push=? WHERE id=?").run(
     n.name.slice(0, 40),
     n.scope,
@@ -109,7 +111,7 @@ export function change(id: string, p: { name?: string; scope?: Scope; details?: 
     n.push ? JSON.stringify(n.push) : null,
     id,
   );
-  if (p.scope && p.scope !== d.scope) for (const f of onRevoke) f(id); // open connections must not keep the old rights
+  if (scope !== d.scope) for (const f of onRevoke) f(id); // open connections must not keep the old rights
 }
 
 // ---------------------------------------------------------------- what phones did

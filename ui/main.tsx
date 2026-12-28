@@ -1,32 +1,45 @@
 import { render } from "preact";
-import { effect } from "@preact/signals";
+import { useRef } from "preact/hooks";
+import { effect, signal } from "@preact/signals";
+import { Tips, byRight } from "./bits.tsx";
 import { ConnectionView, Connections } from "./Connections.tsx";
 import { IdeaView, Ideas, wantIdeas } from "./Ideas.tsx";
-import { Sidebar } from "./Sidebar.tsx";
+import { Rail, SideToggle, Sidebar } from "./Sidebar.tsx";
 import { Now } from "./Now.tsx";
 import { finding } from "./Find.tsx";
 import { SessionView } from "./Session.tsx";
 import { MachineView, Systems } from "./Machines.tsx";
-import { Capacity, EnsembleView, Insights, Relay, Settings } from "./Pages.tsx";
+import { Capacity } from "./Capacity.tsx";
+import { Insights } from "./Insights.tsx";
+import { EnsembleView, Relay } from "./Pages.tsx";
+import { Settings } from "./Settings.tsx";
 import { Modals } from "./Dialogs.tsx";
+import { Carried } from "./drag.tsx";
 import { Palette } from "./Palette.tsx";
+import { Peek } from "./Peek.tsx";
 import { QuoteButton, take } from "./Quote.tsx";
 import { Icon, Mark } from "./icons.tsx";
 import { shut } from "./list.ts";
-import { PhoneFrame, Sessions, ThisPhone, startPhone } from "./Phone.tsx";
+import { setAccent, useLeaving } from "./look.ts";
+import { Control, PhoneFrame, Sessions, ThisPhone, startPhone } from "./Phone.tsx";
+import { HostStatusBar } from "./RemoteHost.tsx";
+import { step } from "./Transcript.tsx";
+import { NEWS_OF } from "./Welcome.tsx";
 import {
   active,
   commands,
   connect,
   isNative,
   isPhone,
+  look,
   modal,
+  narrow,
   native,
-  online,
   palette,
   prefs,
   ready,
   rpc,
+  sideOpen,
   sideW,
   split,
   toasts,
@@ -63,44 +76,86 @@ const Body = () => {
       return <Insights />;
     case "sessions":
       return <Sessions />;
+    case "control":
+      return <Control />;
     default:
       return isPhone ? <ThisPhone /> : <Settings />;
   }
 };
+function Toast({ t }: { t: (typeof toasts.value)[number] }) {
+  const ref = useRef<HTMLDivElement>(null),
+    off = () => (toasts.value = toasts.value.filter((x) => x !== t));
+  useLeaving(ref);
+  return (
+    <div class={`toast ${t.level}`} ref={ref}>
+      {t.level !== "info" && <Icon n="warn" s={15} />}
+      <span>{t.text}</span>
+      {t.act && (
+        <button
+          type="button"
+          onClick={() => {
+            t.act!.run();
+            off();
+          }}
+        >
+          {t.act.label}
+        </button>
+      )}
+      <button type="button" title="Dismiss" onClick={off}>
+        <Icon n="x" s={12} />
+      </button>
+    </div>
+  );
+}
 const Over = () => (
   <>
     <Modals />
     <QuoteButton />
     {palette.value && <Palette />}
-    {ready.value && !online.value && (
-      <div class="lostbar">
-        <span class="spin" />
-        Reconnecting
-      </div>
-    )}
+    <HostStatusBar />
     <div class="toasts" aria-live="polite">
       {toasts.value.map((t) => (
-        <div class={`toast ${t.level}`} key={t.id}>
-          {t.level !== "info" && <Icon n="warn" s={15} />}
-          <span>{t.text}</span>
-          {t.act && (
-            <button
-              type="button"
-              onClick={() => {
-                t.act!.run();
-                toasts.value = toasts.value.filter((x) => x !== t);
-              }}
-            >
-              {t.act.label}
-            </button>
-          )}
-          <button type="button" title="Dismiss" onClick={() => (toasts.value = toasts.value.filter((x) => x !== t))}>
-            <Icon n="x" s={12} />
-          </button>
-        </div>
+        <Toast key={t.id} t={t} />
       ))}
     </div>
+    {!isPhone && <Tips />}
+    {!isPhone && <Carried />}
+    {!isPhone && <Peek />}
   </>
+);
+const LIST = { min: 216, max: 420, usual: 272 },
+  /** The edge of the list follows the pointer, so nothing may glide after it. */ dragging = signal(false);
+/** The edge between the list and the page. Pushed far to the left it puts the list away, a double click gives it its usual width. */
+const Grip = () => (
+  <div
+    class="grip"
+    onDblClick={() => {
+      sideW.value = LIST.usual;
+      rpc("ui", { sideW: LIST.usual }).catch(() => {});
+    }}
+    onPointerDown={(e) => {
+      const x0 = e.clientX,
+        w0 = sideW.value,
+        mv = (m: PointerEvent) => {
+          const w = w0 + m.clientX - x0;
+          sideW.value = Math.max(LIST.min, Math.min(LIST.max, w));
+          if (w > LIST.min - 90) return;
+          native("haptic");
+          sideW.value = w0;
+          up();
+          commands.sidebar();
+        },
+        up = () => {
+          dragging.value = false;
+          removeEventListener("pointermove", mv);
+          removeEventListener("pointerup", up);
+          rpc("ui", { sideW: sideW.value }).catch(() => {});
+        };
+      dragging.value = true;
+      addEventListener("pointermove", mv);
+      addEventListener("pointerup", up);
+    }}
+  />
 );
 function App() {
   if (isPhone)
@@ -115,33 +170,26 @@ function App() {
   if (!ready.value)
     return (
       <div class="boot" data-drag>
-        <Mark s={40} />
+        <Mark s={44} />
       </div>
     );
   return (
-    <div class="app" style={{ "--side": `${sideW.value}px` } as any}>
+    <div
+      class={`app ${sideOpen.value ? "" : "solo"} ${dragging.value ? "drag" : ""} ${narrow.value ? "narrow" : ""} ${look.value.rows === "compact" ? "compact" : ""}`}
+      style={{ "--side": `${sideW.value}px`, "--list": `${sideW.value}px` } as any}
+    >
+      <Rail />
       <Sidebar />
-      <div
-        class="grip"
-        onPointerDown={(e) => {
-          const x0 = e.clientX,
-            w0 = sideW.value,
-            mv = (m: PointerEvent) => (sideW.value = Math.max(220, Math.min(420, w0 + m.clientX - x0))),
-            up = () => {
-              removeEventListener("pointermove", mv);
-              removeEventListener("pointerup", up);
-              rpc("ui", { sideW: sideW.value }).catch(() => {});
-            };
-          addEventListener("pointermove", mv);
-          addEventListener("pointerup", up);
-        }}
-      />
+      <SideToggle />
+      <Grip />
       <Body />
       <Over />
     </div>
   );
 }
 commands.quote = () => take();
+commands.prevTurn = () => step(-1);
+commands.nextTurn = () => step(1);
 commands.find = () => {
   if (!active.value) return void (palette.value = true);
   finding.value = finding.value === active.value ? null : active.value;
@@ -151,17 +199,28 @@ effect(() => {
   const p = prefs.value;
   if (!p) return;
   const r = document.documentElement;
-  if (isPhone) return; // the phone follows its own appearance and text size
-  if (p.theme === "system") r.removeAttribute("data-theme");
-  else r.setAttribute("data-theme", p.theme);
-  r.style.setProperty("--fs", String(p.fontScale));
-  native("theme", { theme: p.theme });
+  if (!isPhone) {
+    // The phone follows its own appearance and text size.
+    if (p.theme === "system") r.removeAttribute("data-theme");
+    else r.setAttribute("data-theme", p.theme);
+    r.style.setProperty("--fs", String(p.fontScale));
+    native("theme", { theme: p.theme });
+  }
+  setAccent(look.value.accent);
 });
 // In the app the menu bar owns these shortcuts; in a browser tab they are handled here.
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key === "`") {
     e.preventDefault();
     return commands.terminal();
+  }
+  if (e.metaKey && e.ctrlKey && e.key.toLowerCase() === "s" && !isNative) {
+    e.preventDefault();
+    return commands.sidebar();
+  }
+  if (!isNative && e.metaKey && e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    e.preventDefault();
+    return commands[e.key === "ArrowUp" ? "prevTurn" : "nextTurn"]();
   }
   if (isNative || !e.metaKey) return;
   const k = e.key.toLowerCase(),
@@ -183,6 +242,7 @@ document.addEventListener("keydown", (e) => {
       f: "find",
       p: "picture",
       "'": "quote",
+      "/": "keys",
     };
   if (e.shiftKey && k === "a") {
     e.preventDefault();
@@ -211,6 +271,10 @@ document.addEventListener("mousedown", (e) => {
     native(e.detail === 2 ? "zoom" : "drag");
 });
 document.addEventListener("contextmenu", (e) => {
+  // Whatever has a menu at its end opens it with a right click as well.
+  const row = (e.target as HTMLElement).closest<HTMLElement>(".ln, .tile, .mc, .sg-card");
+  if (row && !(e.target as HTMLElement).closest("input,textarea") && !getSelection()?.toString()) byRight(e, row);
+  if (e.defaultPrevented) return;
   if (isNative && !(e.target as HTMLElement).closest("input,textarea,.md,.bub,pre,.diff-b") && !getSelection()?.toString())
     e.preventDefault();
 });
@@ -224,11 +288,17 @@ else {
   setTimeout(wantIdeas, 1500); // the number at the icon, and where a project came from
   rpc("ui")
     .then((u) => {
-      if (u?.sideW) sideW.value = u.sideW;
+      if (u?.sideW) sideW.value = Math.max(LIST.min, Math.min(LIST.max, u.sideW));
+      if (u?.solo) sideOpen.value = false;
       if (u?.split) split.value = u.split;
       if (u?.panelW) panelW.value = { ...panelW.value, ...u.panelW };
       if (u?.termAt) termAt.value = u.termAt;
       if (u?.shut) shut.value = new Set(u.shut);
+      // After an update, once. Who has only just begun has nothing to compare it with.
+      if (u && u.seen !== NEWS_OF) {
+        rpc("ui", { seen: NEWS_OF }).catch(() => {});
+        if (Object.keys(u).length && !modal.value) commands.welcome();
+      }
     })
     .catch(() => {});
 }

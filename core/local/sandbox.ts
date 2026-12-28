@@ -10,7 +10,7 @@ export interface Box {
   /** Folders of the task that lie in a closed place, for example the working copy of a session in Baton's own folder. */ open: string[];
 }
 /** Logins and private records of agents, of the system and of common tools. No file tool of a local agent opens them, and no command. */
-const CLOSED = [
+export const CLOSED = [
   ...[
     ".ssh",
     ".codex",

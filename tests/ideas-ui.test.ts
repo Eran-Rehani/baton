@@ -312,6 +312,101 @@ it("a project out of it: brief, new folder, a strong model; the entry leads to t
   expect(readFileSync(join(home, ".claude/last-run.json"), "utf8")).not.toContain('"haiku"');
 }, 40000);
 
+it("several at once: select, one sheet with a numbered brief, one session that leads back to each of them", async () => {
+  await call("ideaPour", {
+    text: "A lamp that follows the sun #Tools\nA shelf that counts its books #Tools\nA door that knows the cat #Tools",
+  });
+  for (const t of ["A lamp that follows the sun", "A shelf that counts its books", "A door that knows the cat"]) await found(t);
+  const r = await ui(
+    `
+    baton.command("ideas");
+    const row = (t) => $$(".id-row").find((x) => x.textContent.includes(t)),
+      bar = () => txt(".id-sel b");
+    await U(() => row("the cat"));
+    B("Select", $(".id-bar")).click();
+    R.none = await U(() => bar());
+    R.off = B("Make one project", $(".id-sel")).disabled;
+    R.ticks = $$(".id-row button.id-tick").length; // a to-do is selected and not done
+    $(".ln-m", row("the cat")).click();
+    R.one = await U(() => bar() === "1 selected" && !!B("Make it a project", $(".id-sel")) && row("the cat").matches(".on"));
+    $(".id-tick", row("its books")).click();
+    await U(() => bar() === "2 selected");
+    // The selection stays while something else is searched for; Escape empties the field first.
+    const find = $(".id-find input");
+    find.focus();
+    V(find, "follows the sun");
+    await U(() => $$(".id-row").length === 1);
+    $(".ln-m", row("the sun")).click();
+    await U(() => bar() === "3 selected");
+    K(find, "Escape");
+    await U(() => $$(".id-row").length > 3);
+    R.kept = bar();
+    R.checked = $$(".id-row [role=checkbox][aria-checked=true]").length;
+    const seen = $(".id-sel").getBoundingClientRect();
+    R.inside = seen.bottom <= innerHeight && seen.right <= innerWidth;
+  `,
+    "ideas-select",
+  );
+  expect(r).toEqual({ none: "Select entries", off: true, ticks: 0, one: true, kept: "3 selected", checked: 3, inside: true });
+  await ui(`
+    baton.command("ideas");
+    const row = (t) => $$(".id-row").find((x) => x.textContent.includes(t)),
+      click = (t, x) => $(".ln-m", row(t)).dispatchEvent(new MouseEvent("click", { bubbles: true, ...x }));
+    await U(() => row("the cat"));
+    const l = $$(".id-row b").map((x) => x.textContent);
+    click(l[0], { metaKey: true }); // begins to select
+    await U(() => txt(".id-sel b") === "1 selected");
+    click(l[2], { shiftKey: true });
+    await U(() => txt(".id-sel b") === "3 selected");
+    B("All", $(".id-sel")).click();
+    await U(() => txt(".id-sel b") === l.length + " selected");
+    B("None", $(".id-sel")).click();
+    await U(() => txt(".id-sel b") === "Select entries");
+    K(document.body, "Escape");
+    await U(() => !$(".id-sel") && !$(".id-row .bx"));
+  `);
+  const s = await ui(
+    `
+    baton.command("ideas");
+    const row = (t) => $$(".id-row").find((x) => x.textContent.includes(t));
+    await U(() => row("the cat"));
+    B("Select", $(".id-bar")).click();
+    await U(() => $(".id-sel"));
+    for (const t of ["the cat", "the sun", "its books"]) {
+      $(".ln-m", row(t)).click();
+      await U(() => row(t).matches(".on"));
+    }
+    B("Make one project", $(".id-sel")).click();
+    const box = await U(() => $(".sheet .editor textarea"));
+    R.brief = box.value;
+    R.title = $(".sheet").textContent.includes("Make one project of 3 ideas");
+    R.takes = txt(".sheet .id-hint").trim().split("\\n").length;
+    R.folder = txt(".sheet .chip.big").trim();
+    await U(() => $$(".sheet .quiet").some((x) => x.textContent.startsWith("New, made")));
+    const go = await U(() => { const b = B("Start", $(".sheet footer")); return !b.disabled && b; });
+    go.click();
+    await U(() => !$(".sheet") && $(".ses .links"));
+    R.from = await U(() => txt(".links").includes("3 of your ideas") && txt(".links"));
+    $(".links .menu button").click();
+    R.list = (await U(() => $(".pop") && $$(".pop button"))).map((x) => x.textContent);
+    $$(".pop button")[1].click();
+    R.back = await U(() => txt(".id-p h1"));
+    R.tag = txt(".id-meta .tag");
+  `,
+    "ideas-together",
+  );
+  expect(s.brief).toStartWith("# 3 ideas: A door that knows the cat, A lamp that follows the sun and 1 more\n");
+  expect(s.brief).toContain("## 3. A shelf that counts its books");
+  expect(s).toMatchObject({ title: true, takes: 3, folder: "tools-ideas", back: "A lamp that follows the sun", tag: "Started" });
+  expect(s.from).toContain("0 done");
+  expect(s.list).toHaveLength(3);
+  expect(s.list[1]).toContain("2. A lamp that follows the sun");
+  const u = (await found("A lamp that follows the sun")).session;
+  for (const t of ["A shelf that counts its books", "A door that knows the cat"])
+    expect(await found(t)).toMatchObject({ stage: "started", session: u });
+  await until(() => S.get(u)?.status === "idle");
+}, 60000);
+
 it("a text that nobody can sort waits and says why; the palette keeps a thought; the settings say who reads them", async () => {
   for (const id of ["claude-1", "claude-2"]) await call("account", { id, set: { enabled: false } });
   const r = await ui(
@@ -345,10 +440,32 @@ it("a text that nobody can sort waits and says why; the palette keeps a thought;
     $(".chip.big", sec).click();
     R.offers = await U(() => $$(".pop button", sec).length > 1 && $$(".pop .mh", sec).map((x) => x.textContent));
     R.models = $$(".pop button .ml > span", sec).map((x) => x.textContent);
+    $(".chip.big", sec).click();
+    const web = $$(".toggle", sec).find((x) => x.textContent.startsWith("Look things up")),
+      sites = $$(".toggle", sec).find((x) => x.textContent.startsWith("Sites they may read"));
+    R.web = $("input", web).checked;
+    $("input", web).click();
+    await U(() => $("input", web).checked);
+    B("Show", sites).click();
+    const list = await U(() => $("textarea", sec));
+    R.sites = list.value.split("\\n");
+    V(list, "arxiv.org\\n*.example.com");
+    await W(80); // until the page knows what was typed
+    B("Save", sec).click();
+    R.bad = await U(() => $$(".toast").map((x) => x.textContent).find((x) => x.includes("Not the name")));
+    R.kept = $("textarea", sec).value;
+    V(list, "arxiv.org\\nhttps://www.example.org/a");
+    await W(80); // until the page knows what was typed
+    B("Save", sec).click();
+    await U(() => !$("textarea", sec) && sites.textContent.includes("2 sites"));
     sec.scrollIntoView();
   `,
     "ideas-settings",
   );
+  expect([s.web, s.kept]).toEqual([false, "arxiv.org\n*.example.com"]);
+  expect(s.sites).toContain("arxiv.org");
+  expect(s.bad).toContain("*.example.com");
+  expect((await call("boot")).prefs.ideaWeb).toEqual({ on: true, sites: ["arxiv.org", "example.org"] });
   expect(s.now).toBe("Automatic: Haiku 5, Claude 1");
   expect(s.offers).toContain("Claude Work");
   expect(s.models).toEqual(expect.arrayContaining(["Automatic", "Opus 5.6", "Haiku 5"]));

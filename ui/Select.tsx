@@ -7,6 +7,7 @@ import { Sheet } from "./Dialogs.tsx";
 import { plural } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { away, everyone, filter, isShut, fold, rows, showAway } from "./list.ts";
+import { closeRow } from "./touch.ts";
 import { act, asks, folders, go, isBusy, isPhone, list, modal, palette, rpc, sessions, sure, team, toast, view } from "./store.ts";
 
 export const picking = signal(false),
@@ -64,7 +65,7 @@ effect(() => {
   if (!picking.value) return;
   // Before the message field sees it, where Escape stops the agent.
   const k = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || modal.value || asks.value || palette.value || document.querySelector(".pop")) return;
+    if (e.key !== "Escape" || modal.value || asks.value || palette.value || document.querySelector(".pop:not(.out)")) return;
     e.preventDefault();
     e.stopPropagation();
     leave();
@@ -141,14 +142,17 @@ export function useLongPress(onHold: () => void, enabled: boolean) {
 // ---------------------------------------------------------------- what can be done with them
 /** It, or one of its agents. */
 export const atWork = (s: Session) => isBusy(s) || team(s.uid).some(isBusy);
-/** Into the archive, except for those that work: they would be out of sight while they ask for something. */
-export async function putAway(l: Session[]) {
+/** Into the archive, except for those that work: they would be out of sight while they ask for something. True when something went there. */
+export async function putAway(l: Session[]): Promise<boolean> {
   const go = l.filter((s) => !atWork(s)),
     uids = go.map((s) => s.uid),
     pins = go.filter((s) => s.pinned).map((s) => s.uid),
     stay = l.length - go.length;
-  if (!go.length) return toast(stay === 1 ? "It is still at work, so it stays" : "They are still at work, so they stay", "warn");
-  await act(async () => {
+  if (!go.length) {
+    toast(stay === 1 ? "It is still at work, so it stays" : "They are still at work, so they stay", "warn");
+    return false;
+  }
+  const done = await act(async () => {
     await rpc("archive", { uids, v: true });
     leave();
     toast(`${plural(go.length, "session")} archived${stay ? `. ${stay} still at work, not archived` : ""}`, "info", {
@@ -159,8 +163,49 @@ export async function putAway(l: Session[]) {
           for (const uid of pins) await rpc("pin", { uid, v: true });
         }),
     });
+    return true;
   });
+  return !!done;
 }
+/** Phone: the buttons behind a row of the list, and what is done when it is drawn far. Nothing here cannot be undone. */
+export const swipes = (s: Session) => ({
+  right: 156,
+  far: () => void (s.archived ? act(rpc("archive", { uid: s.uid, v: false })) : putAway([s])),
+  left: () => void act(rpc(s.unread ? "read" : "unread", { uid: s.uid })),
+});
+export const Behind = ({ s }: { s: Session }) => (
+  <div class="swp-a">
+    <button type="button" class="red" tabIndex={-1} onClick={swipes(s).left}>
+      <Icon n={s.unread ? "check" : "eye"} s={20} />
+      {s.unread ? "Read" : "Unread"}
+    </button>
+    <span class="sp" />
+    <button
+      type="button"
+      class="pin"
+      tabIndex={-1}
+      onClick={() => {
+        closeRow();
+        act(rpc("pin", { uid: s.uid, v: !s.pinned }));
+      }}
+    >
+      <Icon n="pin" s={20} />
+      {s.pinned ? "Unpin" : "Pin"}
+    </button>
+    <button
+      type="button"
+      class="arc"
+      tabIndex={-1}
+      onClick={() => {
+        closeRow();
+        swipes(s).far();
+      }}
+    >
+      <Icon n={s.archived ? "undo" : "archive"} s={20} />
+      {s.archived ? "Restore" : "Archive"}
+    </button>
+  </div>
+);
 const restore = (l: Session[]) =>
   act(async () => {
     await rpc("archive", { uids: l.map((s) => s.uid), v: false });

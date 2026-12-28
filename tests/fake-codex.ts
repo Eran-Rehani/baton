@@ -114,6 +114,18 @@ if (import.meta.main) {
           existsSync(slow) ? Number(readFileSync(slow, "utf8")) : 0,
         );
         continue;
+      } else if (m.method === "thread/revert") {
+        const l = past.get(p.threadId) || [],
+          idx = l.findIndex((t) => t.id === p.beforeTurnId),
+          t = threads.get(p.threadId);
+        log(`revert ${p.threadId} before ${p.beforeTurnId}`);
+        if (!t || idx < 0) {
+          out({ id: m.id, error: { code: -32600, message: `turn not found: ${p.beforeTurnId}` } });
+          continue;
+        }
+        past.set(p.threadId, l.slice(0, idx));
+        note("thread/reverted", { threadId: p.threadId });
+        r = { thread: { ...t, turns: [] }, turnsBackwardsCursor: null, itemsBackwardsCursor: null };
       } else if (m.method === "thread/delete") {
         const t = threads.get(p.threadId);
         log(`delete ${p.threadId}`);

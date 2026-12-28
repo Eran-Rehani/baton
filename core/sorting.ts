@@ -343,7 +343,7 @@ export const readSetup = (answer: string) => reader(object(answer), "").line("se
 
 // ---------------------------------------------------------------- what other models get to read
 const list = (l: string[]) => l.map((x) => `- ${x}`).join("\n");
-const part = (title: string, text: string) => (text.trim() ? [`## ${title}`, text.trim(), ""] : []);
+const part = (title: string, text: string, h = "##") => (text.trim() ? [`${h} ${title}`, text.trim(), ""] : []);
 const indent = (s: string) => s.replace(/\n+/g, "\n  ");
 /** The first message of a conversation about an idea. The interface shows it as the idea and leaves out what follows the line. */
 export const opening = (i: Idea) =>
@@ -367,29 +367,69 @@ export const opening = (i: Idea) =>
     "- We only talk: change no files, and use a tool only if I ask for something that needs one.",
     "- When it has become clear what to do, say so in a few sentences and stop asking.",
   ].join("\n");
-/** What the agent of a new project gets to read. It costs no quota, and the owner can change it before it is sent. */
-export function briefOf(i: Idea, talk: Said[] = []): string {
+/** All that is known about an idea, under headings of this level. */
+function known(i: Idea, talk: Said[], h = "##"): string[] {
   const mine = talk.filter((x) => x.who === "person").slice(-6),
     end = talk.at(-1)?.who === "ai" ? talk.at(-1)!.text : "",
     day = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   return [
-    `# ${i.title}`,
-    "",
-    "This project begins with an idea of mine. What follows is what I have so far. What a model has noted is a thought and not a checked fact.",
-    "",
-    ...part("Goal", i.text),
-    ...part("What is known", list(i.notes.map((n) => `${n.by ? `(${n.by})` : `(me, ${day(n.at)})`} ${indent(n.text)}`))),
-    ...part("Decided", list(i.decided)),
-    ...part("Open questions", list(i.open)),
+    ...part("Goal", i.text, h),
+    ...part("What is known", list(i.notes.map((n) => `${n.by ? `(${n.by})` : `(me, ${day(n.at)})`} ${indent(n.text)}`)), h),
+    ...part("Decided", list(i.decided), h),
+    ...part("Open questions", list(i.open), h),
     ...part(
       "From our conversation about it",
       [...mine.map((x) => `- I said: ${indent(clip(x.text, 900))}`), end && `\nWhere it ended (the model):\n${clip(end, 4000)}`]
         .filter(Boolean)
         .join("\n"),
+      h,
     ),
-    ...part("In my own words", i.words.map((w) => `> ${w.text.replace(/\n/g, "\n> ")}`).join("\n\n")),
-    ...part("First step", i.step),
-    "## Your task",
-    `${i.step ? "Begin with the first step." : "Find a good first step and begin with it."} Ask me before you settle something that is still open.`,
-  ].join("\n");
+    ...part("In my own words", i.words.map((w) => `> ${w.text.replace(/\n/g, "\n> ")}`).join("\n\n"), h),
+    ...part("First step", i.step, h),
+  ];
 }
+const NOTED = "What a model has noted is a thought and not a checked fact.",
+  ASK = "Ask me before you settle something that is still open.";
+/** What the agent of a new project gets to read. It costs no quota, and the owner can change it before it is sent. */
+export const briefOf = (i: Idea, talk: Said[] = []): string =>
+  [
+    `# ${i.title}`,
+    "",
+    `This project begins with an idea of mine. What follows is what I have so far. ${NOTED}`,
+    "",
+    ...known(i, talk),
+    "## Your task",
+    `${i.step ? "Begin with the first step." : "Find a good first step and begin with it."} ${ASK}`,
+  ].join("\n");
+/** The name of a project of several ideas. */
+export const titleOfAll = (l: Idea[]) =>
+  oneLine(
+    `${l.length} ideas: ${l
+      .slice(0, l.length > 2 ? 2 : 1)
+      .map((i) => i.title)
+      .join(", ")} and ${l.length > 2 ? `${l.length - 2} more` : l[1].title}`,
+    160,
+  );
+/**
+ * Several ideas that one session carries out. Their numbers are what the agent ticks them off by (idea_done), so they stay as they are here.
+ * The tool is not named: what the owner starts may be an agent that has none, and those that have it hear of it from the door.
+ */
+export const briefOfAll = (l: { idea: Idea; talk: Said[] }[]): string =>
+  [
+    `# ${titleOfAll(l.map((x) => x.idea))}`,
+    "",
+    `This project begins with ${l.length} ideas of mine that are carried out together. What follows is what I have so far. ${NOTED}`,
+    "",
+    ...l.map((x, n) => `${n + 1}. ${x.idea.title}`),
+    "",
+    ...l.flatMap((x, n) => [`## ${n + 1}. ${x.idea.title}`, "", ...known(x.idea, x.talk, "###")]),
+    "## Your task",
+    "Carry out all of these ideas in this session. I stay in it until every one of them is right.",
+    "- You choose the order. Look first which of them touch the same files or build on each other. Where they do not, several agents can work at the same time; bring their work together here.",
+    "- If one idea is stuck or unclear, ask me about it and go on with the others meanwhile.",
+    "- Keep the changes of each idea recognizable, so that one can be taken back without the others.",
+    "- One round of testing for all of it: while you build, check only what you need to go on. When everything is in place, test the whole once. If something fails, repair it and repeat only what the repair concerns.",
+    "- At the end, say for each number what has been done and what is left.",
+    "",
+    ASK,
+  ].join("\n");

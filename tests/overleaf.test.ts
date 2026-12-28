@@ -9,7 +9,7 @@ const KEY = "olp_" + "k".repeat(36),
   A = "0123456789abcdef01234567",
   B = "89abcdef0123456789abcdef",
   o = startOverleaf(KEY),
-  MAIN = "\\documentclass{article}\n\\title{On \\emph{ion} winds}\n\\begin{document}\nThe wind is slow.\n\\input{ch1}\n\\end{document}\n";
+  MAIN = "\\documentclass{article}\n\\title{On \\emph{sea} winds}\n\\begin{document}\nThe wind is slow.\n\\input{ch1}\n\\end{document}\n";
 let id = "",
   u = "";
 beforeAll(async () => {
@@ -22,7 +22,7 @@ afterAll(async () => {
   await down();
   o.stop();
 });
-const folder = join(home, "Overleaf/On ion winds"),
+const folder = join(home, "Overleaf/On sea winds"),
   local = (p: string) => readFileSync(join(folder, p), "utf8"),
   conn = () =>
     events
@@ -59,7 +59,7 @@ describe("overleaf", () => {
   });
   test("a project becomes a folder named after its title, without the key in it", async () => {
     ({ id } = await call("connectionAdd", { service: "overleaf", token: KEY, project: `https://www.overleaf.com/project/${A}#x` }));
-    expect(conn()).toMatchObject({ state: "ok", projects: [{ id: A, name: "On ion winds", folder: "~/Overleaf/On ion winds" }] });
+    expect(conn()).toMatchObject({ state: "ok", projects: [{ id: A, name: "On sea winds", folder: "~/Overleaf/On sea winds" }] });
     expect(local("main.tex")).toBe(MAIN);
     // Plain files, and nothing of Git: no settings that somebody could change.
     expect(readdirSync(folder).sort()).toEqual(["ch1.tex", "fig", "main.tex", "פרק.tex"]);
@@ -76,7 +76,7 @@ describe("overleaf", () => {
   test("agents read what is at Overleaf now", async () => {
     o.edit(A, { "ch1.tex": "One.\nTwo.\nTwo.\nThree!\n" });
     await Bun.sleep(50);
-    expect(await use("list_projects")).toContain("On ion winds: ~/Overleaf/On ion winds");
+    expect(await use("list_projects")).toContain("On sea winds: ~/Overleaf/On sea winds");
     await call("connectionSet", { id, set: { name: "Overleaf" } });
     const l = await use("list_files");
     expect(l).toContain("4 files");
@@ -97,7 +97,7 @@ describe("overleaf", () => {
         ],
       }),
       p = await card();
-    expect(p).toMatchObject({ tool: "Overleaf", title: "On ion winds: Faster wind" });
+    expect(p).toMatchObject({ tool: "Overleaf", title: "On sea winds: Faster wind" });
     expect(p.fields).toBeUndefined();
     expect(p.files.map((f: any) => [f.path, f.add, f.del])).toEqual([
       ["main.tex", 1, 1],

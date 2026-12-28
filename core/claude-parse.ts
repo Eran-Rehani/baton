@@ -1,4 +1,5 @@
 // Claude Code records (transcript JSONL and stream-json events share these shapes) → Items.
+import { changed, ended } from "./flagged.ts";
 import { summarizes } from "./wording.ts";
 import type { Img, Item, Todo } from "./types.ts";
 import { cutOut, describeTool, imgOf, makeDiff, patchDiff } from "./tools.ts";
@@ -40,7 +41,13 @@ export function cleanPrompt(raw: string): { text: string; notes: { text: string;
 const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 export const stripAnsi = strip;
 
+export function retryLabel(reason: string, attempt?: number, max?: number) {
+  if (!attempt) return `${reason}, retrying`;
+  return `${reason} · retry ${attempt}${max ? `/${max}` : ""}`;
+}
+
 export class ClaudeParser {
+  private retry?: { id: string; last: string; detail: string };
   private tools = new Map<string, Tool>();
   private orphans = new Map<string, any>();
   private tasks = new Map<string, Todo>();
@@ -70,6 +77,8 @@ export class ClaudeParser {
         .join("\n")
         .trim();
       if (!t || /^No response requested/.test(t)) return [];
+      const no = ended(m, t);
+      if (no) return [{ k: "note", id: r.uuid || m.id, ts: at, level: "warn", ...no }];
       return [{ k: "note", id: r.uuid || m.id, ts: at, level: "error", text: clip(t, 600) }];
     }
     (Array.isArray(m.content) ? m.content : []).forEach((b: any, i: number) => {
@@ -188,7 +197,8 @@ export class ClaudeParser {
           body: typeof c === "string" ? c : (c || []).map((b: any) => b.text || "").join("\n"),
         },
       ];
-    if (r.isMeta || r.isVisibleInTranscriptOnly) return out;
+    // What Claude Code itself says to the model is marked in two ways: "meta" in the transcript, "synthetic" in the stream.
+    if (r.isMeta || r.isVisibleInTranscriptOnly || (r.isSynthetic && !r.origin)) return out;
     const raw =
       typeof c === "string"
         ? c
@@ -259,17 +269,31 @@ export class ClaudeParser {
           },
         ];
       }
-      case "api_error":
+      case "api_error": {
+        const error = r.error?.error ?? r.error,
+          message = error?.isNetworkDown ? "Couldn’t reach Claude" : "Provider error",
+          detail = typeof error?.formatted === "string" ? error.formatted : JSON.stringify(error),
+          body = detail ? clip(detail, 1200) : undefined;
+        // Keep a single warning for consecutive retries of the same connection failure. A new request starts at 1.
+        let note = id;
+        if (error?.isNetworkDown && r.uuid && body) {
+          const prev = this.retry;
+          if (prev && r.retryAttempt > 1 && r.parentUuid === prev.last && body === prev.detail) note = prev.id;
+          this.retry = { id: note, last: r.uuid, detail: body };
+        }
         return [
           {
             k: "note",
-            id,
+            id: note,
             ts: at,
             level: "warn",
-            text: "Provider error, retrying" + (r.retryAttempt ? ` (${r.retryAttempt}/${r.maxRetries})` : ""),
-            body: r.error ? clip(JSON.stringify(r.error?.error ?? r.error), 1200) : undefined,
+            text: retryLabel(message, r.retryAttempt, r.maxRetries),
+            body,
           },
         ];
+      }
+      case "model_refusal_fallback":
+        return [changed(r, id, at)];
       case "away_summary":
         return r.content ? [{ k: "note", id, ts: at, level: "info", text: "Recap", body: String(r.content) }] : [];
       case "local_command": {
@@ -280,6 +304,8 @@ export class ClaudeParser {
         ];
       }
       case "informational":
+        if (r.tag === "blocked_prompt_withdrawn" || /^Claude no longer sees what you sent/.test(r.content || ""))
+          return [{ k: "note", id, ts: at, level: "info", text: "The message that was stopped is not part of the conversation any more" }];
         return r.content && !r.isMeta
           ? [
               {

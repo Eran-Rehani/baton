@@ -66,7 +66,7 @@ function hindrance(a: Account, cwd: string): string | undefined {
   const q = quotaOf(a.id);
   if (q?.overage) return "at its limit";
   const r = rank(cwd).find((x) => x.account === a.id);
-  if (r?.state === "spent") return `at its limit${r.five || r.week ? ` until ${clock(Math.max(r.five ?? 0, r.week ?? 0))}` : ""}`;
+  if (r?.state === "spent") return `at its limit${r.back ? ` until ${clock(r.back)}` : ""}`;
   if (q && atReserve(q, prefs.reserve[a.id], model(a)).length) return "what is left is kept for the user";
 }
 const clock = (t: number) => new Date(t).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }).replace(",", "");
@@ -257,6 +257,9 @@ export const resumeTeam = () => {
 };
 async function answerOf(s: Session): Promise<string> {
   const text = await relay.resultOf(s.uid).catch(() => ""),
+    end = text ? undefined : (await hub.transcript(s.uid, true).catch(() => undefined))?.items.at(-1),
+    /** Why there is none, for example because a safety check has stopped it. */ why =
+      end?.k === "note" && end.level !== "info" ? ` ${end.text}.` : "",
     bad = s.status === "error" || s.statusText === "Usage limit reached",
     copy = s.cwd !== hub.view(s.lead!)?.cwd && s.branch?.startsWith("baton/") ? `\nIts copy: ${s.cwd}, branch ${s.branch}.` : "";
   return `## ${named(s)}: ${bad ? `ended with "${s.statusText || "error"}"` : `finished after ${lasted(s)}`}\n${copy}\n${
@@ -264,7 +267,7 @@ async function answerOf(s: Session): Promise<string> {
       ? text.length > SHOWN
         ? `${text.slice(0, SHOWN)}\n\n(Shortened. Ask ${s.nick} for the rest with "message_agent".)`
         : text
-      : "(It gave no answer.)"
+      : `(It gave no answer.${why})`
   }`;
 }
 const told = (uid: string, v = true) => hub.adopt(uid, { told: v });

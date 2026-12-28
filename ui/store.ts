@@ -11,13 +11,16 @@ import type { Notice } from "../core/notices.ts";
 import type { Prompt } from "../core/prompt.ts";
 import type { Idea } from "../core/sorting.ts";
 import { forMac } from "../core/wording.ts";
+import { glide, wide } from "./look.ts";
 import type {
   Account,
   AccountCaps,
   Ensemble,
   HistoryState,
+  HostInfo,
   Item,
   Link,
+  Look,
   Monitor,
   Prefs,
   Quota,
@@ -42,6 +45,15 @@ export const nativeCall = <T>(m: string, p: any = {}): Promise<T | null> =>
         mh.postMessage({ m, id: nn, ...p });
       })
     : Promise.resolve(null);
+export const nativeJson = async <T = any>(m: string, p: any = {}): Promise<T | null> => {
+  const s = await nativeCall<string>(m, p);
+  if (!s) return null;
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return null;
+  }
+};
 
 // ---------------------------------------------------------------- connection
 export class RpcError extends Error {
@@ -72,6 +84,8 @@ interface Wait {
   at: number;
 }
 const waits = new Map<number, Wait>();
+/** Something was begun in this window since it was opened. Then it does not change to another Mac by itself. */
+export let begun = false;
 /** Calls that mean nothing a moment later, or that are made again anyway after a new connection. */
 const MOMENT = /^(term|machineLogin|presence$|close$|boot$|open$)/;
 const post = (id: number, w: Wait) => ws!.send(JSON.stringify({ id, m: w.m, p: w.p, key: w.key, age: w.key && Date.now() - w.at }));
@@ -85,6 +99,7 @@ export function rpc<T = any>(m: string, p: any = {}): Promise<T> {
     const id = ++n,
       w: Wait = { ok, no, m, p, key: DOES.has(m) ? crypto.randomUUID() : undefined, at: Date.now() };
     waits.set(id, w);
+    begun ||= !!w.key;
     if (greeted) post(id, w);
     else if (tries) arm();
   });
@@ -213,7 +228,9 @@ export type View =
   | { v: "idea"; id: string; /** The conversation about it, on the screen as well. */ chat?: string }
   | { v: "insights" }
   | { v: "settings" }
-  | { v: "sessions" };
+  | { v: "sessions" }
+  /** Phone: the page with everything else. */
+  | { v: "control" };
 export const sessions = signal<Map<string, Session>>(new Map()),
   accounts = signal<Account[]>([]),
   caps = signal<Record<string, AccountCaps | null>>({}),
@@ -252,9 +269,27 @@ export const sessions = signal<Map<string, Session>>(new Map()),
 export const view = signal<View>({ v: "now" }),
   indexing = signal(false),
   home = signal(""),
+  hostInfo = signal<HostInfo | null>(null),
   clock = signal(Date.now()),
   ready = signal(false),
   version = signal("");
+/** This window shows the sessions of another Mac, to which this one is paired. */
+export const isRemote = computed(() => !!hostInfo.value?.remote);
+/** Nothing has to be prepared before this Mac is closed: the sessions run on another one that stays awake. */
+export const stays = computed(() => isRemote.value && sleep.value.phase === "awake");
+/** What the app on this Mac knows about the other one. */
+export interface RemoteShellState {
+  configured: boolean;
+  connected: boolean;
+  /** The owner wants to work here for now. */ preferLocal: boolean;
+  /** The other Mac has removed this one. */ revoked: boolean;
+  hostOnline: boolean;
+  shellVersion: string;
+  remote?: { url: string; name: string };
+}
+export const remoteShell = signal<RemoteShellState | null>(null);
+const askShell = () => isNative && !isPhone && nativeJson<RemoteShellState>("remoteState").then((s) => s && (remoteShell.value = s));
+askShell();
 export const slow = signal(Date.now()),
   phonesTick = signal(0);
 setInterval(() => (clock.value = Date.now()), 1000);
@@ -342,9 +377,11 @@ async function load() {
     if (b.suggest) suggestState.value = b.suggest;
     indexing.value = b.indexing;
     home.value = b.home;
+    hostInfo.value = b.host || null;
     version.value = b.version;
     ready.value = true;
   });
+  askShell();
 }
 function event(d: any) {
   switch (d.t) {
@@ -665,14 +702,14 @@ const placed = (v: View): View => {
 };
 /** The one of them that keys and menu commands are meant for: where the last click or key press was. */
 export const active = signal<string | null>(null);
-export function show(v0: View = view.value, focus?: string) {
+export function show(v0: View = view.value, focus?: string, keep?: boolean) {
   const v = placed(v0),
     want = shownNow(v),
     had = shownNow(),
     leavingPriv = had.filter((u) => !want.includes(u) && sessions.value.get(u)?.private);
   view.value = v;
   if (!want.includes(active.value || "")) active.value = want[0] ?? null;
-  if (isPhone) modal.value = null;
+  if (isPhone && !keep) modal.value = null;
   for (const u of leavingPriv) wipePriv(u);
   for (const u of opened.value.keys())
     if (!want.includes(u)) {
@@ -687,8 +724,36 @@ export function show(v0: View = view.value, focus?: string) {
   canFwd.value = fwd.length > 0;
   presence();
 }
+/** Phone: the places in its bar lie side by side, everything else on top of them. */
+const LEVEL: Partial<Record<View["v"], number>> = {
+  now: 0,
+  sessions: 0,
+  ideas: 0,
+  control: 0,
+  relay: 1,
+  capacity: 1,
+  systems: 1,
+  insights: 1,
+  settings: 1,
+};
+const level = (v: View) => LEVEL[v.v] ?? 2;
+/** A page on its way that is not drawn yet. */
+let going: View | null = null;
+/** On the phone a page slides over the one below it, or away from it. The Mac changes at once. */
+function move(v: View, focus?: string, back?: boolean) {
+  if (!isPhone) return show(v, focus);
+  const a = level(view.value),
+    b = level(v);
+  if (!a && !b) return show(v, focus);
+  modal.value = null; // now, and not when the page is drawn: what is opened after this has to stay
+  going = v;
+  glide(back || b < a ? "back" : "deeper", () => {
+    going = null;
+    show(v, focus, true);
+  });
+}
 export function go(v0: View, focus?: string) {
-  const c = view.value,
+  const c = going ?? view.value,
     v = placed(v0);
   if (JSON.stringify(c) !== JSON.stringify(v)) {
     // Disappearing private chats never enter Back/Forward history.
@@ -699,7 +764,7 @@ export function go(v0: View, focus?: string) {
     fwd.length = 0;
     if (isPhone) history.pushState(null, ""); // the swipe from the edge goes back
   }
-  show(v, focus);
+  move(v, focus);
 }
 /** Opens a session next to the one on the screen, or takes the second one away. */
 export function beside(uid?: string) {
@@ -712,16 +777,30 @@ export function beside(uid?: string) {
   go({ v: "session", uid: v.uid, beside: uid });
   active.value = uid;
 }
-export const roomForTwo = () => innerWidth - sideW.value >= 760;
+/** How it looks. Another Mac with an older version says nothing about it. */
+export const look = computed((): Look => ({ accent: "lime", rows: "calm", bar: true, quick: true, float: false, ...prefs.value?.look }));
+/** A small panel above other apps then says how far it is. Only the app itself can show one. */
+export const keepInView = (s: Session) =>
+  act(rpc("keepInView", { uid: s.uid, v: !s.inView }).then(() => true)).then(
+    (ok) => ok && !s.inView && toast("Stands above other apps while something happens in it", "info"),
+  );
+/** The rail at the left edge of the Mac's window, and what the page has beside it and the list. */
+export const RAIL = 72,
+  pageW = computed(() => (isPhone ? wide.value : wide.value - RAIL - (sideOpen.value ? sideW.value : 10) - 8)),
+  /** A session has no room for the panel beside it. */ narrow = computed(() => pageW.value <= 700);
+export const roomForTwo = () => pageW.value >= 680;
 export const goBack = () => (isPhone && back.length ? history.back() : pop());
-function pop() {
+/** The page to which the way back leads. */
+export const below = (): View["v"] => back.at(-1)?.v ?? "now";
+/** "seen": iOS has moved the pages itself, under the finger that came from the edge. */
+function pop(seen?: boolean) {
   const v = back.pop();
   if (v) {
     if (!isPrivView(view.value)) fwd.push(view.value);
-    show(v);
-  } else if (isPhone || isPrivView(view.value)) show({ v: "now" });
+    seen ? show(v) : move(v, undefined, true);
+  } else if (isPhone || isPrivView(view.value)) seen ? show({ v: "now" }) : move({ v: "now" }, undefined, true);
 }
-if (isPhone) window.addEventListener("popstate", pop);
+if (isPhone) window.addEventListener("popstate", (e) => pop((e as any).hasUAVisualTransition === true));
 window.addEventListener("pagehide", () => {
   for (const u of shownNow()) if (sessions.value.get(u)?.private) rpc("privateEnd", { uid: u }).catch(() => {});
 });
@@ -746,10 +825,129 @@ window.addEventListener("focus", () => checkNotices());
 checkNotices();
 /** Whether macOS lets Baton, and with it the agents, use every folder without asking: "on" or "off". Null: not in the Mac's window. */
 export const disk = signal<string | null>(null);
-const checkDisk = () => isNative && nativeCall<string>("diskState").then((v) => (disk.value = v));
+const checkDisk = () => {
+  if (isRemote.value) {
+    disk.value = hostInfo.value?.disk ?? null;
+    return;
+  }
+  if (isNative) nativeCall<string>("diskState").then((v) => (disk.value = v));
+};
 export const openDiskSettings = () => native("diskSettings");
 window.addEventListener("focus", checkDisk);
 checkDisk();
+
+// ---------------------------------------------------------------- remote-aware desktop helpers
+const parentDir = (p: string) => {
+  const s = p.replace(/\/+$/, ""),
+    i = s.lastIndexOf("/");
+  return i > 0 ? s.slice(0, i) : "/";
+};
+/** Opens a file or folder. One that lies on the other Mac is fetched first and opens in the usual app of this one. */
+export async function openFileOnMac(path: string) {
+  if (isPhone) return void toast("Files open on the Mac only");
+  if (!isRemote.value) {
+    await rpc("openPath", { path }).catch(() => toast("Could not open " + path, "error"));
+    return;
+  }
+  try {
+    const st = await rpc<{ path: string; name: string; isDir: boolean; size: number; mtime: number; mode: "open" | "reveal" }>("statPath", {
+      path,
+    });
+    if (st.isDir) {
+      modal.value = { m: "browse", path: st.path };
+      return;
+    }
+    if (st.mode === "reveal") {
+      modal.value = { m: "browse", path: parentDir(st.path), highlight: st.path };
+      return;
+    }
+    if (isNative) {
+      const slow = setTimeout(() => toast(`Fetching ${st.name}`), 1200),
+        r = await nativeJson<{ ok?: boolean; reveal?: boolean; error?: string }>("openRemoteFile", {
+          path: st.path,
+          filename: st.name,
+          mark: `${st.mtime}:${st.size}`,
+        });
+      clearTimeout(slow);
+      if (r?.reveal) modal.value = { m: "browse", path: parentDir(st.path), highlight: st.path };
+      else if (r?.error) toast(r.error, "error");
+      return;
+    }
+    window.open(`/open-file?path=${encodeURIComponent(st.path)}&inline=1`, "_blank", "noopener");
+  } catch (e: any) {
+    toast(e?.message || "Could not open " + path, "error");
+  }
+}
+/** Shows a file or folder in Finder locally, or opens the remote file browser on the host. */
+export async function revealPathOnMac(path: string) {
+  if (isPhone) return;
+  if (!isRemote.value) {
+    await act(rpc("reveal", { path }));
+    return;
+  }
+  try {
+    const st = await rpc<{ path: string; isDir: boolean }>("statPath", { path });
+    modal.value = st.isDir ? { m: "browse", path: st.path } : { m: "browse", path: parentDir(st.path), highlight: st.path };
+  } catch (e: any) {
+    toast(e?.message || "Could not find " + path, "error");
+  }
+}
+/** Saves a URL from the core directly into this MacBook's Downloads folder and reveals it in Finder. */
+export async function saveDownloadOnMac(url: string, filename: string): Promise<string | null> {
+  if (isNative) {
+    const r = await nativeJson<{ ok?: boolean; path?: string; error?: string }>("openRemoteFile", { url, filename, saveOnly: true });
+    if (r?.error) {
+      toast(r.error, "error");
+      return null;
+    }
+    return r?.path || filename;
+  }
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  return filename;
+}
+/** Overlay remote folder picker (stacks on top of open sheets like NewSession / Merge without closing them). */
+export const dirPicker = signal<{ path: string; done: (p: string | null) => void } | null>(null);
+export function pickFolderOnMac(currentPath: string): Promise<string | null> {
+  if (isRemote.value) {
+    return new Promise((done) => {
+      dirPicker.value = { path: currentPath || home.value || "~", done };
+    });
+  }
+  return nativeCall<string>("pickFolder", { path: currentPath });
+}
+/** Opens a session or account CLI in Terminal.app locally, or in an embedded host terminal when connected remotely. */
+export async function openCliTerminal(p: { uid?: string; account?: string; cwd?: string; title?: string }) {
+  if (!isRemote.value) {
+    await act(rpc("terminal", p));
+    return;
+  }
+  modal.value = { m: "cliTerm", uid: p.uid, account: p.account, cwd: p.cwd, title: p.title };
+}
+/** Opens account sign-in in Terminal.app locally, or in an embedded host terminal remotely. */
+export async function signInAccount(id: string, cwd = "~") {
+  if (!isRemote.value) {
+    await act(rpc("signIn", { id, cwd }));
+    return;
+  }
+  const label = acc(id)?.label || id;
+  modal.value = { m: "cliTerm", account: id, cwd, title: `Sign in to ${label}` };
+}
+/** Opens a machine's screen (Moonlight / VNC) locally on the MacBook when connected remotely. */
+export async function openScreenOnMac(id: string) {
+  const r = await act(rpc("machineScreen", { id }));
+  if (!r) return;
+  if (r?.remote) {
+    if (!isNative) return void toast(`Open ${r.kind}://${r.host} on your Mac`, "info");
+    const res = await nativeJson<{ ok?: boolean; error?: string }>("openMachineScreen", r);
+    if (res?.error) toast(res.error, "error");
+    else toast("Opening its screen");
+  } else {
+    toast("Opening its screen");
+  }
+}
 export const presence = () => {
   const v = view.value,
     focused = isPhone ? document.visibilityState === "visible" : document.hasFocus();
@@ -806,7 +1004,8 @@ export type Modal =
   | { m: "synth"; id: string }
   | { m: "copy"; name: string; act: "in" | "away"; uid?: string }
   | { m: "machine" }
-  | { m: "push" | "merge"; /** The idea. */ id: string; suggestionId?: string }
+  | { m: "push"; /** The ideas that become one project, in the order of its brief. */ ids: string[]; suggestionId?: string }
+  | { m: "merge"; /** The idea. */ id: string }
   | { m: "login"; id: string }
   /** What a machine needs for agents. */
   | { m: "agents"; id: string }
@@ -816,7 +1015,12 @@ export type Modal =
   | { m: "lease"; to?: string }
   | { m: "sleep" }
   | { m: "suggest"; tab?: "suggest" | "history" }
-  | { m: "connect"; service?: string; id?: string };
+  /** All shortcuts, and what is new since the last version. */
+  | { m: "keys" }
+  | { m: "welcome" }
+  | { m: "connect"; service?: string; id?: string }
+  | { m: "browse"; path: string; highlight?: string }
+  | { m: "cliTerm"; uid?: string; account?: string; cwd?: string; title?: string };
 /** Removes a suggestion locally at once and persists the removal in core. */
 export function dismissSuggestion(id?: string) {
   if (!id) return;
@@ -837,6 +1041,8 @@ export const modal = signal<Modal | null>(null),
   inspector = signal(true),
   terminal = signal(false),
   sideW = signal(272),
+  /** The list of sessions is there. Without it the page has the whole window. */ sideOpen = signal(true),
+  /** The group of settings to show, when somebody asks for one. */ settingsAt = signal(""),
   /** The share of the left one of two sessions. */ split = signal(0.5),
   /** The panel beside a session: what it shows, and how wide it is. A terminal needs more room than the rest. */
   panel = signal<"info" | "changes" | "term">("info"),
@@ -896,8 +1102,17 @@ export const asks = signal<{
 export const sure = (title: string, text: string, ok: string, danger = false) =>
   new Promise<boolean>((done) => (asks.value = { items: [{ title, text }], done, ok, danger }));
 /** Files for the message field of a session, from somewhere else in the window. It takes them as soon as it is there. */
-export const handed = signal<{ uid: string; images: any[] } | null>(null);
+export const handed = signal<{ uid: string; images?: any[]; text?: string } | null>(null);
 export const drafts = new Map<string, { text: string; images: any[]; /** What it was made of. */ of?: string }>();
+/** Words that have left a conversation come into its field again, before anything typed there since, and the session is shown. */
+export function giveBack(uid: string, w: { text: string; images?: any[] }) {
+  const d = drafts.get(uid),
+    text = [w.text, d?.text].filter(Boolean).join("\n\n"),
+    images = [...(w.images || []), ...(d?.images || [])];
+  drafts.set(uid, { text, images });
+  handed.value = { uid, text, images };
+  if (!shownNow().includes(uid)) go({ v: "session", uid });
+}
 
 (window as any).baton = {
   reply: (id: number, v: any) => {
@@ -909,7 +1124,8 @@ export const drafts = new Map<string, { text: string; images: any[]; /** What it
   poke: () => (quotas.value = [...quotas.value]), // for tests: everything that depends on capacity is worked out again
 };
 export const commands: Record<string, (a?: any) => void> = {
-  new: () => (modal.value = { m: "new" }),
+  /** "prompt": what was typed in the field above other apps. It still stands there to be looked at, with the choice of the agent. */
+  new: (a?: { prompt?: string }) => (modal.value = { m: "new", prompt: typeof a?.prompt === "string" ? a.prompt : undefined }),
   newPrivate: () => (modal.value = { m: "new", priv: true }),
   palette: () => (palette.value = !palette.value),
   /** The message field of the session on the screen asks for pictures, or for messages again. */
@@ -940,16 +1156,39 @@ export const commands: Record<string, (a?: any) => void> = {
   connections: () => go({ v: "connections" }),
   ideas: () => go({ v: "ideas" }),
   connection: (id: string) => go({ v: "connection", id }),
-  settings: () => go({ v: "settings" }),
+  settings: (at?: string) => {
+    if (typeof at === "string") settingsAt.value = at;
+    go({ v: "settings" });
+  },
+  /** Shows the list of sessions, or gives its room to the page. */
+  sidebar: () => {
+    if (isPhone) return;
+    sideOpen.value = !sideOpen.value;
+    rpc("ui", { solo: !sideOpen.value }).catch(() => {});
+  },
+  /** The whole screen: there are no traffic lights then, and the mark stands in their place. */
+  full: (on: boolean) => document.documentElement.classList.toggle("full", on),
+  /** The request before or after the one in sight. */
+  prevTurn: () => {},
+  nextTurn: () => {},
+  keys: () => (modal.value = modal.value?.m === "keys" ? null : { m: "keys" }),
+  welcome: () => (modal.value = { m: "welcome" }),
+  /** For the phone: everything that has no place in its bar. */ control: () => go({ v: "control" }),
   help: (at?: string) => (modal.value = { m: "help", at }),
   back: goBack,
   forward: goFwd,
   inspector: () => (inspector.value = !inspector.value),
+  /** From the menu of the app: for the session on the page. */
+  keepInView: () => {
+    const s = sessions.value.get(active.value || "");
+    if (s && !s.private) keepInView(s);
+    else toast("Open a session first", "info");
+  },
   terminal: () => {
     const v = view.value;
     if (v.v !== "session") return;
     // Two sessions, or a narrow window: there is no panel, so it opens below.
-    if (termAt.value === "below" || v.beside || innerWidth <= 1040) return void (terminal.value = !terminal.value);
+    if (termAt.value === "below" || v.beside || narrow.value) return void (terminal.value = !terminal.value);
     const on = inspector.value && panel.value === "term";
     batch(() => {
       inspector.value = true;
@@ -966,8 +1205,19 @@ export const commands: Record<string, (a?: any) => void> = {
     if (active.value) act(rpc("interrupt", { uid: active.value }));
   },
   sleep: () => {
-    if (!isPhone) modal.value = { m: "sleep" };
+    if (isPhone) return;
+    if (isRemote.value && sleep.value.phase === "awake")
+      return void toast(`Your sessions run on ${hostInfo.value?.name}. You can close this Mac.`);
+    modal.value = { m: "sleep" };
   },
+  remoteState: (s: RemoteShellState) => {
+    if (s) remoteShell.value = s;
+  },
+  wake: () => {
+    wake();
+  },
+  toast: (text: string) => toast(text, "warn"),
+  say: (text: string) => toast(text),
   suggest: () => (modal.value = { m: "suggest", tab: "suggest" }),
   history: () => (modal.value = { m: "suggest", tab: "history" }),
   windowClosed: () => {
@@ -984,8 +1234,20 @@ export const commands: Record<string, (a?: any) => void> = {
     try {
       const x = new URL(u);
       if (x.host === "session") commands.open(decodeURIComponent(x.pathname.slice(1)));
-      else if (x.host === "new")
-        modal.value = { m: "new", prompt: x.searchParams.get("prompt") || "", cwd: x.searchParams.get("dir") || undefined };
+      else if (x.host === "new") {
+        const dir = x.searchParams.get("dir") || undefined,
+          prompt = x.searchParams.get("prompt") || "";
+        if (dir && isRemote.value) {
+          rpc("folder", { path: dir })
+            .then((r) => {
+              if (r?.ok) modal.value = { m: "new", prompt, cwd: r.path };
+              else toast(`“${dir}” is on this Mac, not on ${hostInfo.value?.name || "the other Mac"}`, "warn");
+            })
+            .catch(() => {});
+        } else {
+          modal.value = { m: "new", prompt, cwd: dir };
+        }
+      }
     } catch {}
   },
 };

@@ -22,7 +22,7 @@ afterAll(() => rmSync(process.env.BATON_DATA!, { recursive: true, force: true })
 beforeAll(() => {
   dbm.openDb(":memory:");
   cfg.loadPrefs();
-  cfg.loadAccounts();
+  cfg.setPrefs({ apart: { "claude-work": true } });
   dbm.db.run(
     "CREATE TABLE IF NOT EXISTS quota_samples(account TEXT,window TEXT,at INTEGER,used REAL,resetsAt INTEGER,PRIMARY KEY(account,window,at)) WITHOUT ROWID",
   );
@@ -37,6 +37,20 @@ const T = "2026-12-23T10:00:00Z",
     message: { id, model: "claude-opus-5-6", content: [b], usage: {} },
   });
 describe("claude transcript", () => {
+  test("one warning per connection failure, including when the transcript is reopened", () => {
+    const parser = new ClaudeParser(),
+      tr = new Transcript(),
+      error = { isNetworkDown: true, formatted: "Connection refused (ECONNREFUSED)" },
+      record = { type: "system", subtype: "api_error", maxRetries: 36, timestamp: T, error };
+    tr.upsert(parser.push({ ...record, uuid: "a", retryAttempt: 1 }));
+    tr.upsert(parser.push({ ...record, uuid: "b", parentUuid: "a", retryAttempt: 2, error: { error } }));
+    expect(tr.items).toHaveLength(1);
+    expect(tr.items[0]).toMatchObject({ k: "note", level: "warn", text: "Couldn’t reach Claude · retry 2/36", body: error.formatted });
+    tr.upsert(parser.push({ ...record, uuid: "c", parentUuid: "b", retryAttempt: 1 }));
+    tr.upsert(parser.push({ ...record, uuid: "d", parentUuid: "c", retryAttempt: 2, error: { message: "Overloaded" } }));
+    expect(tr.items).toHaveLength(3);
+    expect(tr.items[2]).toMatchObject({ text: "Provider error · retry 2/36", body: '{"message":"Overloaded"}' });
+  });
   test("pairs a tool call with its result, in either order", () => {
     const p = new ClaudeParser(),
       a = p.push(asst("m1", { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls", description: "List" } })) as any[];
@@ -172,6 +186,25 @@ describe("policy", () => {
     expect(policy.canMove(A("claude-1"), A("claude-work"))).toBeTruthy();
     expect(policy.canMove(A("claude-work"), A("claude-1"))).toBeTruthy();
     expect(policy.canBrief(A("claude-work"), wb + "/personal-site")).toBeTruthy();
+  });
+  test("whether Claude Work is kept apart is the owner's switch, and it is off until it is used", () => {
+    cfg.setPrefs({ apart: {} });
+    for (const a of cfg.accounts) a.installed = true;
+    expect(A("claude-work").group).toBe("personal");
+    for (const d of ["/personal-site/site", "/projects/x", "/simulations"])
+      expect(policy.folderVerdict(A("claude-work"), wb + d)).toBe("ok");
+    expect(policy.canMove(A("claude-1"), A("claude-work"))).toBeNull();
+    expect(policy.canBrief(A("claude-work"), wb + "/personal-site")).toBeNull();
+    expect([policy.crosses(A("claude-1"), A("claude-work")), policy.mayNote(A("claude-work"))]).toEqual([false, true]);
+    // What Baton does by itself reads everything and asks nobody, so that has a switch of its own.
+    expect(["claude-1", "openai-plus", "claude-work"].map((x) => policy.unasked(A(x)))).toEqual([true, true, false]);
+    cfg.setPrefs({ unasked: { "claude-work": true } });
+    expect(policy.unasked(A("claude-work"))).toBe(true);
+    // Fable is a matter of what a subscription includes, and paid use a matter of money. Neither changes.
+    expect(policy.missing(A("claude-1"), "claude-fable-5-2")).toContain("Claude Work");
+    cfg.setPrefs({ apart: { "claude-work": true }, unasked: {} });
+    for (const a of cfg.accounts) a.installed = true;
+    expect([A("claude-work").group, policy.folderVerdict(A("claude-work"), wb + "/personal-site")]).toEqual(["institutional", "deny"]);
   });
   test("pay-per-token models need a yes", () => {
     const v = policy.check({ account: "opencode", cwd: wb, model: "google/gemini-4-neon" });

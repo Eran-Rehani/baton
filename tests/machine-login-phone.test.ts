@@ -153,7 +153,8 @@ uiTest(
     const shot = join(home, `cluster-phone-${crypto.randomUUID().slice(0, 6)}.png`),
       js = `
       await U(() => $(".tabs"));
-      (await U(() => $$(".tabs button").find((b) => b.textContent.includes("Machines")))).click();
+      (await U(() => $$(".tabs button").find((b) => b.textContent.includes("Control")))).click();
+      (await U(() => $$(".tile").find((b) => b.textContent.includes("Machines")))).click();
       (await U(() => $$(".mc").find((b) => b.textContent.includes("Cluster")))).click();
       (await U(() => $$(".empty button").find((b) => b.textContent.trim() === "Log in"))).click();
       await U(() => $(".sheet h2")?.textContent.includes("Log in to Cluster"));

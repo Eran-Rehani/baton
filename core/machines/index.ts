@@ -10,7 +10,8 @@ import { DATA, clip, ensureDir, log, now, readJson, run, writeJson } from "../ut
 import { CANCEL, ENDED, FILE, JOB, JOBID, LIST, LOG, PEEK, STATUS, file, isClosed, job, list, outcome, read } from "./probe.ts";
 import * as agents from "./agents.ts";
 import { address, ask, b64, behind, interactive, open, scp } from "./ssh.ts";
-import type { Job, Kind, Machine, Place } from "./types.ts";
+import type { Job, Kind, Machine, Place, Use } from "./types.ts";
+import * as use from "./use.ts";
 
 const FILE_ = join(DATA, "machines.json");
 /** Results of a blind study must not be seen before they are scored, wherever a copy lies. */
@@ -122,6 +123,9 @@ async function look(p: Place): Promise<void> {
   if (r.ok)
     try {
       next = { ...next, ...read(p, r.out), state: "on" };
+      // This Mac's own counters follow at once. What is asked for on another one only knows an average.
+      if (p.kind === "mac" && !p.ssh && next.cpu) next.cpu = { ...next.cpu, load: use.load() ?? next.cpu.load };
+      use.keep(p.id, next);
     } catch (e) {
       log("machine", p.id, e as Error);
       next = { ...had, busy: false, at: now(), state: "on", why: "Its last answer was incomplete" };
@@ -213,10 +217,15 @@ async function watchJobs(p: Place, m: Machine) {
     });
   }
 }
-/** Watched jobs are followed also when nobody looks, every three minutes. */
+/** The last hour of a machine, as far as it is known. */
+export const past = (id: unknown): Use[] => use.past(place(id).id);
+/** Watched jobs are followed also when nobody looks, every three minutes. And this Mac keeps an eye on itself. */
 export function beginMachines() {
   loadPlaces();
+  use.load(); // from here on it counts
   setInterval(() => {
+    const own = places.find((p) => p.kind === "mac" && !p.ssh);
+    if (own) use.self(own.id).catch((e) => log("machine", own.id, e as Error));
     for (const id of new Set(watches().map((w) => w.machine))) {
       const m = seen.get(id);
       if (!m || now() - m.at > 170_000) refresh(true, id);
@@ -293,8 +302,8 @@ export async function preview(id: unknown, path: unknown): Promise<{ size: numbe
   if (r.bytes.subarray(0, 8000).includes(0)) return { size: r.size }; // not a text
   return { size: r.size, text: plain(r.bytes), cut: r.size > r.bytes.length || undefined };
 }
-/** Copies one file to the Downloads folder. An existing file is never replaced. */
-export async function fetchFile(id: unknown, path: unknown): Promise<string> {
+/** Copies one file to the Downloads folder (or a staging dir for remote clients). An existing file is never replaced. */
+export async function fetchFile(id: unknown, path: unknown, destDir?: string): Promise<string> {
   const p = place(id),
     at = String(path).slice(0, 2000);
   // Asked first: this follows links on the machine and refuses what is closed.
@@ -302,7 +311,7 @@ export async function fetchFile(id: unknown, path: unknown): Promise<string> {
   if (r === "closed" || isClosed(p, at)) throw new Error(SHUT);
   if (r === "missing") throw new Error("This file cannot be read");
   if (r.size > 4e9) throw new Error("Larger than 4 GB: copy it with rsync");
-  const dir = ensureDir(join(homedir(), "Downloads")),
+  const dir = ensureDir(destDir || join(homedir(), "Downloads")),
     name = basename(at.replace(/\\/g, "/")).replace(/[/:]/g, "_") || "file",
     [, stem, ext] = name.match(/^(.+?)(\.[^.]{1,8})?$/)!;
   // The name is taken at once, so that two copies at the same time get two names; the file appears under it only when it is complete.
@@ -326,7 +335,7 @@ export async function fetchFile(id: unknown, path: unknown): Promise<string> {
     throw new Error(`Copying failed: ${clip(c.err.trim().split("\n").at(-1) || "no answer", 160)}`);
   }
   renameSync(part, to);
-  if (!process.env.BATON_KEEP) await run(["/usr/bin/open", "-R", to]); // not in tests
+  if (!destDir && !process.env.BATON_KEEP) await run(["/usr/bin/open", "-R", to]); // not in tests or remote staging
   return to;
 }
 
@@ -368,11 +377,16 @@ export const agentsThere = (id: unknown) => {
   return agents.takes(p) ? agents.look(p) : Promise.resolve({ installed: false, why: "Agents cannot work on this machine", accounts: {} });
 };
 const MOONLIGHT = "/Applications/Moonlight.app/Contents/MacOS/Moonlight";
-export async function screen(id: unknown): Promise<string | undefined> {
+export async function screen(id: unknown, remote = false): Promise<{ remote: true; kind: string; host: string; app?: string } | undefined> {
   const p = place(id);
   if (!p.screen || !p.ssh) throw new Error("No screen on this machine");
   // Other programs do not know SSH aliases, so they get the address behind it.
   const host = await address(p);
+  if (remote) {
+    if (p.screen.kind === "rdp")
+      throw new Error("RDP screen sharing uses an SSH tunnel on your local Mac. Open it directly from your MacBook.");
+    return { remote: true, kind: p.screen.kind, host, app: p.screen.app };
+  }
   if (p.screen.kind === "moonlight") {
     if (!existsSync(MOONLIGHT)) throw new Error("Moonlight is not installed");
     Bun.spawn([MOONLIGHT, "stream", host, p.screen.app || "Desktop"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();

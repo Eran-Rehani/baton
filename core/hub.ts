@@ -6,7 +6,18 @@ import { countShells, due } from "./activity.ts";
 import { AcpDriver, AcpTranscript, acpClient, acpClients, probeAcp } from "./acp.ts";
 import { ClaudeDriver, probeClaude } from "./claude-driver.ts";
 import { stripAnsi } from "./claude-parse.ts";
-import { ClaudeTranscript, SubagentTranscript, indexFile, keepUse, listFiles, pruneMissing, stale, subagentPath } from "./claude-index.ts";
+import {
+  beforeStop,
+  ClaudeTranscript,
+  SubagentTranscript,
+  indexFile,
+  keepUse,
+  listFiles,
+  pruneMissing,
+  setCutoff,
+  stale,
+  subagentPath,
+} from "./claude-index.ts";
 import { CodexDriver, CodexTranscript, codexClient, codexClients } from "./codex.ts";
 import { codexBehind, codexTokens, codexUsage } from "./codex-usage.ts";
 import { account, accounts, prefs, profileDir, setPrefs } from "./config.ts";
@@ -20,7 +31,7 @@ import { LocalTranscript, index as indexOneLocal, indexAll as indexLocal, put as
 import { OpenCodeTranscript, ocFirst, ocIds, ocSessions, ocStamp, ocTexts, ocUsage } from "./opencode-db.ts";
 import { check, missing, setListed } from "./policy.ts";
 import { Transcript } from "./transcript.ts";
-import type { Access, Account, AccountCaps, Img, Item, Pending, Queued, Session, StartSpec, Status, Verdict } from "./types.ts";
+import type { Access, Account, AccountCaps, Img, Item, Pending, Queued, Session, StartSpec, Status, Verdict, Words } from "./types.ts";
 import {
   DATA,
   HOME,
@@ -45,12 +56,14 @@ import {
   within,
 } from "./util.ts";
 import { folderOf, give, isPicture, safeName, tidyFiles } from "./files.ts";
+import { card, without, type Stop } from "./flagged.ts";
 import * as priv from "./private.ts";
 import { blobs, unshow } from "./tools.ts";
 import * as away from "./machines/agents.ts";
 import { placeOf } from "./machines/index.ts";
 import { LARGE, life, share } from "./cache.ts";
 import { heard } from "./signin.ts";
+import * as stretches from "./stretches.ts";
 import { ATTACHED, KEEP, bare, finished, plain, wants } from "./wording.ts";
 
 export class Refused extends Error {
@@ -76,9 +89,15 @@ interface Conf {
   /** The lead has its answer. */ told?: boolean;
   /** The idea it talks about, and the one it began with; see ideas.ts. */ idea?: string;
   from?: string;
+  /** All that it began with, in the order of its brief, when they were several. */ ideas?: string[];
   /** Its folder in the list; see folders.ts. */ folder?: string;
+  /** Kept in view above other apps; see glance.ts. */ inView?: boolean;
   /** Its work went on in this session; see anew.ts. */ next?: string;
   /** Private session has started its ephemeral driver at least once. */ liveOnce?: boolean;
+  /** Pending Claude in-place rewind cutoff uuid, passed as --resume-session-at until the rewritten turn writes to disk. */
+  rewindAt?: string;
+  /** Pending Claude --fork-session parameters until the first message creates the forked transcript on disk. */
+  pendingFork?: { resume: string; at?: string };
 }
 interface Live {
   uid: string;
@@ -105,6 +124,8 @@ interface Live {
   /** The owner pressed Stop in this turn: nothing goes on by itself after it. */ stopped?: boolean;
   /** Paused cleanly by sleep-prep: keeps queued messages and auto-continue intact. */ sleepPaused?: boolean;
   /** Baton itself has it summarized: not an answer, so nobody is told. */ quiet?: boolean;
+  /** How often in a row a safety check has stopped it; see flagged.ts. */ flags?: number;
+  /** What it was sent since the last turn that ended well, as it was given: words and files, should they have to be written anew. */ sent?: Queued[];
   delivering: number;
   ensuring?: Promise<Driver>;
   closing?: Promise<void>;
@@ -149,6 +170,8 @@ const live = new Map<string, Live>(),
   rows = new Map<string, any>(),
   meta = new Map<string, Meta>(),
   ext = new Map<string, Ext>(),
+  /** PIDs of Baton's own drivers currently shutting down, so readRegistry() never mistakes them for Terminal sessions. */
+  closingPids = new Set<number>(),
   /** Sessions kept strictly in memory and wiped on close or restart. */
   privSet = new Set<string>();
 export const isPrivate = (uid: string) => privSet.has(uid);
@@ -165,6 +188,17 @@ let haltPictures: (uid: string) => Promise<void> = async () => {};
 export const setHaltPictures = (f: typeof haltPictures) => {
   haltPictures = f;
 };
+let trash: {
+  look(uids: string[]): Promise<{ list: { uid: string; no?: string }[] }>;
+  remove(uids: string[]): Promise<{ gone: number; kept: string[]; left: { title: string; why: string }[] }>;
+} = {
+  look: async () => ({ list: [] }),
+  remove: async () => ({ gone: 0, kept: [], left: [{ title: "", why: "Trash is not ready" }] }),
+};
+export const setTrash = (t: typeof trash) => {
+  trash = t;
+};
+setCutoff((uid) => conf(uid).rewindAt);
 /** A session has gone on in a new one. */ export const succeeded = new Set<(old: string, nu: string) => void>();
 /** The owner has pressed Stop. */ export const interrupted = new Set<(uid: string) => void>();
 /** The owner has written to a session. */ export const written = new Set<(uid: string) => void>();
@@ -200,12 +234,16 @@ let sleepHooks: {
   ): void;
   onCompacted(uid: string, error?: string): void;
   onExit(uid: string, info: { reason: string | null; wasWorking: boolean; wasStopped: boolean }): void;
+  /** Nobody has written to it: a command that it had left running has ended, or its own timer is due. */ onStirred(uid: string): void;
+  /** The agent itself has said or done something. */ onSign(uid: string): void;
 } = {
   holding: () => false,
   ready: () => false,
   onTurnEnd: () => {},
   onCompacted: () => {},
   onExit: () => {},
+  onStirred: () => {},
+  onSign: () => {},
 };
 export const setSleep = (s: typeof sleepHooks) => {
   sleepHooks = s;
@@ -273,6 +311,7 @@ let someoneThere = async () => true;
 export const setSomeoneThere = (f: typeof someoneThere) => {
   someoneThere = f;
 };
+export const ownerThere = () => someoneThere();
 
 // ---------------------------------------------------------------- views
 const roots = new Map<string, string>();
@@ -351,7 +390,9 @@ export function view(uid: string): Session | null {
     nick: c.nick,
     idea: c.idea,
     from: c.from,
+    ideas: c.ideas,
     folder: isPriv ? undefined : isFolder(c.folder) ? c.folder : undefined,
+    inView: (!isPriv && c.inView) || undefined,
     created: r.created,
     updated: Math.max(r.updated || 0, i.updated || 0),
     turns: r.turns,
@@ -374,7 +415,13 @@ export function view(uid: string): Session | null {
     unread: done > (m?.readAt || 0) && status !== "working",
     note: m?.note || undefined,
     status,
-    statusText: ask ? `Wants to use ${ask.p.tool}` : own || l?.pending.length ? l!.text : (x?.text ?? (l?.limit ? l.text : undefined)),
+    statusText: ask
+      ? ask.p.flag
+        ? ask.p.title
+        : `Wants to use ${ask.p.tool}`
+      : own || l?.pending.length
+        ? l!.text
+        : (x?.text ?? (l?.limit ? l.text : undefined)),
     owner: own ? "baton" : x ? "external" : null,
     pid: own ? l!.driver?.pid : x?.pid,
     since: own ? l!.since : x?.since,
@@ -385,6 +432,7 @@ export function view(uid: string): Session | null {
     shells: running(uid, r, l) || undefined,
     paints: paints(uid) || undefined,
     jobs: jobsOf(l),
+    todo: own && (status === "working" || status === "waiting") ? i.todo : undefined,
     grants: c.grants?.length || undefined,
     timers: r.timers && (own || x) ? due(JSON.parse(r.timers), now()) : undefined,
   };
@@ -485,7 +533,8 @@ export function touch(uid: string) {
       .map((s) => lite(s!));
     dirty.clear();
     if (l.length) emit({ t: "sessions", list: l });
-    emit({ t: "badge", n: attention().length });
+    emit({ t: "badge", n: attention().length, busy: working().length });
+    l.forEach(stretches.saw);
   }, 60);
 }
 export const attention = () => [...rows.keys()].map((u) => view(u)!).filter((s) => s.status === "waiting" && account(s.account)?.enabled);
@@ -517,6 +566,11 @@ function setMeta(uid: string, p: Partial<Meta>) {
 export const conf = (uid: string) => meta.get(uid)?.conf || {};
 const setConf = (uid: string, c: Conf) => setMeta(uid, { conf: { ...conf(uid), ...c } });
 export const pin = (uid: string, v: boolean) => (noPriv(uid), setMeta(uid, { pinned: v ? 1 : 0 }));
+export const keepInView = (uid: string, v: boolean) => {
+  noPriv(uid);
+  if (!rows.has(uid)) throw new Error("This session no longer exists");
+  setConf(uid, { inView: v || undefined });
+};
 export const archive = (uid: string, v: boolean) => {
   noPriv(uid);
   if (v) plan.drop(uid);
@@ -614,7 +668,7 @@ function makeTranscript(uid: string): Transcript {
     a = account(r.account)!,
     ver = () => rows.get(uid)?.updated || 0;
   if (privSet.has(uid)) return a.provider === "claude" ? new ClaudeTranscript("") : new Transcript();
-  if (a.provider === "claude") return new ClaudeTranscript(r.path || findClaude(a, r.id) || "");
+  if (a.provider === "claude") return new ClaudeTranscript(r.path || findClaude(a, r.id) || "", conf(uid).rewindAt);
   if (a.provider === "codex") return new CodexTranscript(codexClient(a), r.id, ver);
   if (a.history === "opencode-db") return new OpenCodeTranscript(r.id);
   if (a.provider === "local") return new LocalTranscript(r.id);
@@ -657,6 +711,7 @@ export async function transcript(uid: string, quiet = false): Promise<Transcript
   else if (!privSet.has(uid) && l.tr instanceof ClaudeTranscript && !l.tr.path)
     l.tr.path = findClaude(account(rows.get(uid).account)!, rows.get(uid).id) || "";
   const c = await l.tr.sync();
+  if (conf(uid).rewindAt && l.tr instanceof ClaudeTranscript && !l.tr.pendingCutoff) setConf(uid, { rewindAt: undefined });
   const big = l.tr.moved || c.length > 300;
   l.tr.moved = false;
   if (quiet || !l.watchers) return l.tr;
@@ -748,6 +803,16 @@ function reports(uid: string, l: Live): Sink {
   return {
     items(items) {
       l.info.updated = now();
+      if (items.some((x) => x.k === "text" || x.k === "think" || x.k === "tool")) sleepHooks.onSign(uid);
+      const list = items.findLast((x) => x.k === "tool" && !!x.todos?.length) as Extract<Item, { k: "tool" }> | undefined;
+      if (list) {
+        const all = list.todos!.length,
+          done = list.todos!.filter((x) => x.status === "completed").length;
+        if (l.info.todo?.[0] !== done || l.info.todo[1] !== all) {
+          l.info.todo = [done, all];
+          touch(uid);
+        }
+      }
       if (l.watchers) emit({ t: "items", uid, items });
     },
     drop(id) {
@@ -756,7 +821,8 @@ function reports(uid: string, l: Live): Sink {
     },
     status(s, text) {
       // A command that was left running has ended, or a timer is due, and Claude Code wakes the agent up.
-      if (s === "working" && l.status === "idle" && !l.delivering && !l.quiet) {
+      const stirs = s === "working" && l.status === "idle" && !l.delivering && !l.quiet;
+      if (stirs) {
         const { next, lead } = conf(uid);
         // But the work has moved on, and one step here would read the whole old conversation again.
         if (next) {
@@ -776,6 +842,7 @@ function reports(uid: string, l: Live): Sink {
       if (text || s !== "working") l.text = text;
       else if (l.status === "waiting") l.text = "Working";
       l.status = s;
+      if (stirs) sleepHooks.onStirred(uid); // first: what others hear of it must already say that nobody has written
       touch(uid);
     },
     pending(p) {
@@ -786,6 +853,7 @@ function reports(uid: string, l: Live): Sink {
         // Agents that cannot be stopped before a command still ask: then the card says what is wrong with it.
         const why = x.type === "permission" && guard(uid, rows.get(uid)?.cwd || "", x.tool || "", { command: x.detail || x.title });
         if (why) x.reason = why;
+        if (x.flag) Object.assign(x, flagged(uid, l, x.flag));
         const w = wants(x);
         notify("needs", uid, w.body, { ask: x.id, line: w.line });
       }
@@ -853,6 +921,7 @@ function reports(uid: string, l: Live): Sink {
       l.status = "idle";
       l.text = undefined;
       l.held = false;
+      if (l.info.todo?.[0] === l.info.todo?.[1]) l.info.todo = undefined; // done with it; the next turn makes its own
       const paid = l.over;
       l.over = undefined;
       l.stopped = false;
@@ -860,6 +929,7 @@ function reports(uid: string, l: Live): Sink {
       l.since = now();
       l.used = now();
       l.info.updated = now();
+      if (!r.error && !r.cancelled) [l.flags, l.sent] = [0, undefined];
       if (r.limit) {
         l.limit = { resetsAt: r.resetsAt };
         l.text = "Usage limit reached";
@@ -903,8 +973,21 @@ function reports(uid: string, l: Live): Sink {
         loadRow(uid);
       }
       if (!r.cancelled && !wasSleepPaused) {
-        setConf(uid, { doneAt: now() });
-        if (!isPriv) {
+        const donePatch: Partial<Conf> = { doneAt: now() };
+        if (!isPriv && !r.limit && !r.error && conf(uid).rewindAt) {
+          donePatch.rewindAt = undefined;
+          if (l.tr instanceof ClaudeTranscript) l.tr.clearCutoff();
+        }
+        if (!isPriv && conf(uid).pendingFork) {
+          const row = rows.get(uid),
+            acc = row && account(row.account);
+          if (acc?.provider === "claude" && ((row.path && existsSync(row.path)) || findClaude(acc, row.id)))
+            donePatch.pendingFork = undefined;
+        }
+        setConf(uid, donePatch);
+        // Nobody was asked, because there is no other model or the agent's program is an older one. An agent of an agent has its lead for that.
+        if (r.stop && !conf(uid).lead) askRewrite(uid, l, r.stop);
+        else if (!isPriv) {
           const w = finished(l.tr?.items || [], ms, r.error && clip(r.error, 200), on ? clock(on.at) : undefined),
             say = () => notify("done", uid, w.body, { line: w.line }),
             tell = () => (ms > 8000 || r.error) && !working4(uid) && say();
@@ -1020,6 +1103,22 @@ export function askOwner(uid: string, p: Omit<Pending, "id" | "at">, signal: Abo
     notify("needs", uid, w.body, { ask: q.p.id, line: w.line });
   });
 }
+/** The card, with what the hub knows of the session. */
+const flagged = (uid: string, l: Live, stop: Stop) =>
+  card(stop, { again: (l.flags = (l.flags || 0) + 1) > 1, ends: l.bg, stays: privSet.has(uid) });
+/** A safety check has ended the turn: the owner may write it differently. The card stays until there is an answer or a new message. */
+function askRewrite(uid: string, l: Live, stop: Stop) {
+  const q = {
+    p: { ...flagged(uid, l, stop), id: `bt-${rid(12)}`, at: now() },
+    done: () => {
+      l.own = l.own.filter((x) => x !== q);
+      touch(uid);
+    },
+  };
+  l.own = [...l.own, q];
+  const w = wants(q.p);
+  if (!privSet.has(uid)) notify("needs", uid, w.body, { ask: q.p.id, line: w.line });
+}
 export const asks = (uid: string) => !!live.get(uid)?.own.length;
 /** Baton's own questions of a session are over: its turn was stopped, or its process has ended. */
 const hush = (l: Live) => {
@@ -1038,6 +1137,11 @@ const lastSaid = (l: Live, max = 160) => {
   for (let n = i.length - 1; n >= 0; n--) if (i[n].k === "text") return oneLine((i[n] as any).text.replace(/[#*`_>]/g, ""), max);
   return "";
 };
+/** The end of what the agent has said since then. */
+export function lastWords(uid: string, since: number): string {
+  const i = live.get(uid)?.tr?.items.findLast((x) => x.k === "text");
+  return i?.k === "text" && i.ts >= since ? i.text.slice(-300) : "";
+}
 export function note(uid: string, level: "info" | "warn" | "error", text: string, body?: string) {
   const l = L(uid),
     it: Item = { k: "note", id: "b" + crypto.randomUUID().slice(0, 8), ts: now(), level, text, body };
@@ -1121,6 +1225,8 @@ export const running4 = () => [...live.values()].filter((l) => l.driver).map((l)
 function retire(l: Live): Promise<void> {
   const d = l.driver;
   if (!d) return l.closing || Promise.resolve();
+  const pid = d.pid;
+  if (pid) closingPids.add(pid);
   l.gen++;
   l.driver = undefined;
   l.pending = [];
@@ -1130,6 +1236,10 @@ function retire(l: Live): Promise<void> {
     .close()
     .catch((e) => log("close", e))
     .finally(() => {
+      if (pid) {
+        closingPids.delete(pid);
+        if (ext.get(l.uid)?.pid === pid) ext.delete(l.uid);
+      }
       if (l.closing === p) l.closing = undefined;
     });
   return (l.closing = p);
@@ -1178,10 +1288,16 @@ async function ensure(uid: string, confirm: string[] = []): Promise<Driver> {
       if (x && alive(x.pid)) throw new Error("This session is open in another window. Take it over or branch it first.");
       if (c.place) await away.folder(placeOf(c.place), r.cwd, true); // results that stay closed may have come into it since
       await transcript(uid);
-      const cl = a.provider === "claude";
+      const cl = a.provider === "claude",
+        saved = !cl || !!c.place || !!(r.path && existsSync(r.path)) || !!findClaude(a, r.id);
+      if (cl && saved && c.pendingFork) setConf(uid, { pendingFork: undefined });
       await launch(uid, a, {
         cwd: r.cwd,
-        resume: r.id,
+        ...(cl && !saved
+          ? c.pendingFork
+            ? { resume: c.pendingFork.resume, fork: true, at: c.pendingFork.at, newId: r.id }
+            : { newId: r.id }
+          : { resume: r.id, at: cl ? c.rewindAt : undefined }),
         model: c.model || (cl ? r.model || undefined : undefined),
         effort: c.effort || (cl && /^(low|medium|high|xhigh|max)$/.test(r.effort) ? r.effort : undefined),
         access: c.access || (r.access ? accessOf(r.access) : "ask"),
@@ -1247,6 +1363,8 @@ async function launch(
       private: isPriv || undefined,
       guard: (tool: string, input: any) => (place && away.closed(place, input)) || guard(uid, o.cwd, tool, input),
       hint: isPriv ? undefined : (helper?: string) => spare.hint(uid, helper),
+      asks: !conf(uid).lead,
+      lookup: conf(uid).idea ? prefs.ideaWeb : undefined,
       compactAt: isPriv ? undefined : prefs.compactAt || undefined,
       account: a,
       access,
@@ -1337,6 +1455,8 @@ async function hand(uid: string, l: Live, q: Queued, confirm?: string[]) {
       name: i.name,
       path: i.path?.startsWith("/file?path=") ? i.path : i.path ? "/file?path=" + encodeURIComponent(i.path) : undefined,
     }));
+  if (conf(uid).rewindAt && l.tr instanceof ClaudeTranscript) l.tr.armBranch();
+  l.sent = [...(l.sent || []), { ...q, images: imgs0 }].slice(-20);
   const c = l.tr!.upsert([{ k: "user", id: q.id, ts: now(), text: g.text, images: imgs?.length ? imgs : undefined }]);
   l.info.updated = now();
   emit({ t: "items", uid, items: c });
@@ -1369,6 +1489,11 @@ export async function send(
     ask = askReserve(a.id, l.info.model || conf(uid).model || r.model, confirm);
   if (v.refuse) throw new Refused(v);
   if (ask.length) throw new Refused({ ok: false, confirm: ask });
+  // A new message of the owner answers the card of a safety check, whatever stands on it. What Baton itself sends waits behind it: Claude Code
+  // would take it for the owner's answer.
+  const flag = flagOf(l),
+    behind = flag && (relayed || planned || mode === "queue");
+  if (flag && !behind) await rewrite(uid, l, flag, true);
   plan.drop(uid);
   if (!relayed) for (const f of written) f(uid);
   // The owner goes on here after all: then what comes by itself comes here again as well.
@@ -1379,7 +1504,7 @@ export async function send(
   if (r.origin === "" || !r.origin) loadRow(uid);
   const busy =
     l.delivering > 0 || ((l.driver || l.ensuring) && (l.status === "working" || l.status === "waiting" || l.status === "starting"));
-  if (busy && (mode === "queue" || a.provider === "acp" || l.quiet)) {
+  if (behind || (busy && (mode === "queue" || a.provider === "acp" || l.quiet))) {
     l.queue.push(q);
     touch(uid);
     return { queued: true };
@@ -1434,15 +1559,18 @@ export async function steerForSleep(uid: string, text: string): Promise<boolean>
   await l.driver.send(text, undefined, id);
   return true;
 }
-/** Takes queued messages that were held during sleep so they can be sent through pass() on wake. */
-export function takeQueue(uid: string): Queued[] {
-  const l = live.get(uid);
-  if (!l?.queue.length) return [];
-  const out = l.queue.slice();
-  l.queue = [];
-  touch(uid);
-  return out;
+/** Takes the first message that waits, so that it can go through pass(). What waits behind it follows by itself when that turn is over. */
+export function takeFirst(uid: string): Queued | undefined {
+  const q = live.get(uid)?.queue.shift();
+  if (q) touch(uid);
+  return q;
 }
+/** It could not be sent: it waits again, in its old place. */
+export function giveBack(uid: string, q: Queued) {
+  L(uid).queue.unshift(q);
+  touch(uid);
+}
+/** It is being summarized. */ export const isQuiet = (uid: string) => !!live.get(uid)?.quiet;
 export const hasQueue = (uid: string) => !!live.get(uid)?.queue.length;
 export const canCompact = (uid: string) => !!live.get(uid)?.driver?.compact && !!live.get(uid)?.driver?.alive;
 export const hasDriver = (uid: string) => !!live.get(uid)?.driver?.alive;
@@ -1461,16 +1589,91 @@ export function stopKeepAwake() {
     caf = null;
   }
 }
-export async function answer(uid: string, id: string, a: Answer, confirm?: string[]) {
+/** The card of a safety check that waits for the owner. */
+const flagOf = (l: Live) => [...l.pending, ...l.own.map((o) => o.p)].find((p) => p.flag);
+/**
+ * The owner writes anew what a safety check has stopped. As long as that is part of the conversation, everything after it is stopped as well,
+ * so it is taken out: the message, or the last step with what came back. "typed": the new message is there already, and the old one stays in
+ * sight, because its words are nowhere else.
+ */
+async function rewrite(uid: string, l: Live, p: Pending, typed = false): Promise<Words> {
+  const { step, alone } = p.flag!,
+    message = !step && !alone,
+    had = l.tr?.items.slice() || [],
+    mine = had.filter((x) => x.k === "user"),
+    own = l.own.find((o) => o.p === p);
+  l.stopped = true; // it ends here because the owner wants it to
+  if (own) own.done({ choice: "rewrite" });
+  else if (l.driver) {
+    const over = new Promise<void>((ok) => {
+      const f = (u: string) => {
+        if (u !== uid) return;
+        turnEnded.delete(f);
+        clearTimeout(t);
+        ok();
+      };
+      const t = setTimeout(() => f(uid), 6000);
+      turnEnded.add(f);
+    });
+    await l.driver.answer(p.id, { choice: "rewrite" });
+    await over;
+  }
+  l.stopped = false;
+  // A message that was stopped is left out by Claude Code itself from the next one on. That has to do where nothing came before it, and where
+  // a command or a timer would end with the process. A private conversation is not stored, so nothing else can be done there.
+  let words = message ? mine.slice(-1) : [];
+  if (!privSet.has(uid) && !(message && (typed || mine.length < 2 || l.bg > 0 || hasTimer(uid))))
+    try {
+      await retire(l); // now everything is on the disk
+      brought.delete(uid);
+      const tr = await transcript(uid, true),
+        to = tr instanceof ClaudeTranscript && tr.path ? await beforeStop(tr.path) : null;
+      if (to) {
+        words = mine.filter((x) => to.words.includes(x.id));
+        await cutAfter(uid, to.at);
+      }
+    } catch (e) {
+      log("rewrite", e as Error); // then it is asked once more with the next message; the owner's words come back in any case
+    }
+  touch(uid);
+  const given = words.map((x) => l.sent?.find((q) => q.id === x.id) ?? stored(x)),
+    images = given.flatMap((q) => q.images || []);
+  return {
+    text:
+      given
+        .map((q) => q.text)
+        .filter(Boolean)
+        .join("\n\n") || without(step),
+    images: images.length ? images : undefined,
+  };
+}
+/** The same from the transcript, after Baton has been started again. Files that were attached are named in the text, and pictures become files. */
+function stored(x: Item): Pick<Queued, "text" | "images"> {
+  if (x.k !== "user") return { text: "" };
+  const images = (x.images || []).flatMap((i): Img[] => {
+    const b = i.path?.startsWith("/blob/") ? blobs.get(i.path.slice(6)) : undefined;
+    if (!b) return [];
+    const name = `${Date.now().toString(36)}-${rid(8)}.${b.mime.split("/")[1] || "png"}`,
+      path = join(ensureDir(join(DATA, "attachments")), name);
+    writeFileSync(path, Buffer.from(b.data, "base64"), { mode: 0o600 });
+    return [{ mime: b.mime, path, name: i.name || "Picture" }];
+  });
+  return { text: x.text.replace(/^\[Baton: [^\]]+\]\s+/, ""), images };
+}
+export async function answer(uid: string, id: string, a: Answer, confirm?: string[]): Promise<Words | void> {
   const l = L(uid),
-    own = l.own.find((x) => x.p.id === id);
+    own = l.own.find((x) => x.p.id === id),
+    flag = flagOf(l);
   if (!l.driver && !own) throw new Error("The agent is no longer running");
+  if (flag?.id === id && a.choice !== "switch") return rewrite(uid, l, flag);
   if (a.choice !== "deny") {
     // Going on uses quota. Asked here, because otherwise the approved step would be stopped in the middle.
-    const ask = askReserve(rows.get(uid).account, l.info.model, confirm);
+    const ask = askReserve(rows.get(uid).account, flag?.flag?.to || l.info.model, confirm);
     if (ask.length) throw new Refused({ ok: false, confirm: ask });
   }
   own ? own.done(a) : await l.driver!.answer(id, a);
+  // Kept as the owner's choice. Otherwise the session would wake up with the first model, and be stopped at the same place.
+  if (flag?.id === id && flag.flag?.to) setConf(uid, { model: flag.flag.to });
   touch(uid);
 }
 export async function configure(uid: string, c: { model?: string; effort?: string; access?: Access; confirm?: string[] }) {
@@ -1671,7 +1874,11 @@ async function begin1(spec: StartSpec, extra: Extra): Promise<string> {
     lead: isPriv ? undefined : spec.lead,
     nick: isPriv ? undefined : spec.nick,
     idea: isPriv ? undefined : spec.idea,
+    ideas: isPriv ? undefined : spec.ideas,
     ...(isPriv ? { liveOnce: true } : {}),
+    ...(a.provider === "claude" && !isPriv && extra.fork && extra.resume
+      ? { pendingFork: { resume: extra.resume, ...(extra.at ? { at: extra.at } : {}) } }
+      : {}),
   };
   let uid: string;
   if (a.provider === "claude") {
@@ -1830,6 +2037,7 @@ export function erase(uid: string) {
   erased.set(uid, now());
   fts.clear(uid);
   keepUse(uid);
+  stretches.erase(uid);
   ext.delete(uid);
   shells.delete(uid);
   drop(uid);
@@ -1857,8 +2065,9 @@ export function absorb(old: string, nu: string) {
   const l = live.get(old),
     c = conf(old),
     m = meta.get(old);
-  setConf(old, { next: nu, from: undefined });
+  setConf(old, { next: nu, from: undefined, inView: undefined });
   if (c.from && !conf(nu).from) setConf(nu, { from: c.from });
+  if (c.inView) setConf(nu, { inView: true });
   for (const f of succeeded) f(old, nu);
   if (l?.queue.length) {
     L(nu).queue.push(...l.queue);
@@ -1878,8 +2087,8 @@ export function succeed(old: string, nu: string) {
   const l = live.get(old),
     c = conf(old),
     m = meta.get(old);
-  setConf(old, { next: nu, lead: undefined, nick: undefined, idea: undefined, from: undefined });
-  setConf(nu, { lead: c.lead, nick: c.nick, idea: c.idea, from: c.from, folder: c.folder });
+  setConf(old, { next: nu, lead: undefined, nick: undefined, idea: undefined, from: undefined, ideas: undefined, inView: undefined });
+  setConf(nu, { lead: c.lead, nick: c.nick, idea: c.idea, from: c.from, ideas: c.ideas, folder: c.folder, inView: c.inView });
   for (const f of succeeded) f(old, nu);
   if (l?.queue.length) {
     L(nu).queue.push(...l.queue);
@@ -1928,56 +2137,177 @@ export async function branch(
       confirm: [...known(uid), `metered:${m}`, ...confirm],
       ...over,
     },
-    at === null ? { implied: true } : { resume: r.id, fork: true, implied: true, at },
+    at === null ? { implied: true } : { resume: r.id, fork: true, implied: true, at: at ?? c.rewindAt },
   );
   setMeta(n, { title: over.title || `${s.title} (branch)` });
   // The copy is as long as the original, and its first message costs as much. Where it ends earlier, nobody knows yet.
   const i = L(n).info;
-  if (at === undefined && !i.ctxUsed)
+  if (at === undefined && !c.rewindAt && !i.ctxUsed)
     Object.assign(i, { ctxUsed: s.ctxUsed, cachedAt: live.get(uid)?.info.cachedAt ?? r.cachedAt, ttl: r.ttl });
   return n;
 }
-/** Can a copy of this conversation end before an earlier message? */
+/** Updates stored preview, counts and search index after an in-place rewind. */
+function syncRewoundMeta(uid: string, before: Item[]) {
+  const lastText = before.findLast((x) => x.k === "text"),
+    preview = lastText && lastText.k === "text" ? clip(lastText.text.trim(), 400) : "",
+    turns = before.reduce((n, x) => n + (x.k === "user" ? 1 : 0), 0),
+    tools = before.reduce((n, x) => n + (x.k === "tool" ? 1 : 0), 0);
+  db.transaction(() => {
+    fts.clear(uid);
+    for (const x of before) {
+      if (x.k === "user" && x.text) fts.add(uid, x.id, "user", x.ts, x.text);
+      else if (x.k === "text" && x.text) fts.add(uid, x.id, "assistant", x.ts, x.text);
+    }
+    db.query("UPDATE sessions SET preview=?,turns=?,tools=?,updated=? WHERE uid=?").run(preview, turns, tools, now(), uid);
+  })();
+  loadRow(uid);
+}
+/** Can this conversation rewind to before an earlier message? */
 export const goesBack = (a?: Account) => a?.provider === "claude" || a?.provider === "codex";
-/** A copy that ends before one of the owner's messages, so that it can be written anew. The original stays as it is. */
-export async function backTo(uid: string, item: string, confirm: string[] = []): Promise<{ uid: string; text: string }> {
+/**
+ * Rewinds a conversation in place to before one of the owner's messages, so that it can be written anew.
+ * For Claude's very first message (no earlier point inside the same session ID), starts a fresh session with the same
+ * settings and moves the old one to Baton's trash (Mac only).
+ */
+export async function backTo(
+  uid: string,
+  item: string,
+  confirm: string[] = [],
+  fromPhone = false,
+): Promise<{ uid: string; text: string; replaced?: boolean; trashed?: string }> {
   noPriv(uid);
   const r = rows.get(uid),
     a = account(r?.account);
   if (!r || !a) throw new Error("This session no longer exists");
   if (!goesBack(a)) throw new Error(`${a.label} cannot go back in a conversation. Hand the work over with a written brief instead.`);
+  if (working().some((l) => l.uid === uid)) throw new Error("Wait for the current turn to finish, or stop it first.");
+  const x = ext.get(uid);
+  if (x && alive(x.pid)) throw new Error("This session is open in another window. Take it over first.");
+  const c = conf(uid),
+    atPlace = seat(r.cwd, c.place),
+    v = check({
+      account: a.id,
+      cwd: atPlace,
+      model: actual(a, c.model || r.model),
+      confirm: [...confirm, `folder:${a.id}|${atPlace}`],
+    });
+  if (!v.ok && !v.confirm) throw new Refused(v);
+  if (!c.place && !existsSync(r.cwd)) throw new Error(gone(r.cwd) || "The folder of this session no longer exists");
+  const need = [...(v.confirm || []), ...trustAsk(c.place ? atPlace : real(r.cwd), confirm)];
+  if (need.length) throw new Refused({ ok: false, confirm: need });
+
   const t0 = await transcript(uid, true),
     l = t0.items,
-    // A session that began in Baton a moment ago is not in the index yet, but its file is known.
-    file = r.path || (t0 instanceof ClaudeTranscript ? t0.path : ""),
     i = l.findIndex((x) => x.id === item),
     m = l[i];
   if (m?.k !== "user") throw new Error("This message is not in the conversation any more");
-  const before = l.slice(0, i),
-    title = `${view(uid)!.title} (from ${new Date(m.ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })})`;
-  let at: string | null | undefined;
-  if (!before.some((x) => x.k === "user")) at = null;
-  else if (a.provider === "codex") at = await codexClient(a).turnBefore(r.id, item);
-  else {
-    // Every record names the one before it. A message that was sent into a running turn has no place of its own to cut at.
-    const g = file
-      ? await run(["/usr/bin/grep", "-m1", `"uuid":"${item.replace(/[^\w-]/g, "")}"`, file], { max: 60e6, timeout: 20_000 })
-      : null;
-    try {
-      const x = JSON.parse(g?.out || "null");
-      at = (x?.type === "user" && x.parentUuid) || undefined;
-    } catch {}
+  const before = l.slice(0, i);
+
+  if (a.provider === "codex") {
+    await ensure(uid, confirm);
+    const turnId = await codexClient(a).turnOf(r.id, item);
+    if (!turnId)
+      throw new Error("This message was sent while the agent was working, so nothing can be cut there. Choose the one before it.");
+    await codexClient(a).revert(r.id, turnId);
+    const lv = L(uid);
+    if (lv.tr instanceof CodexTranscript) lv.tr.rewindTo(before);
+    else if (lv.tr) {
+      lv.tr.replace(before);
+      lv.tr.moved = true;
+    }
+    lv.queue = [];
+    lv.limit = undefined;
+    syncRewoundMeta(uid, before);
+    touch(uid);
+    emit({ t: "reset", uid });
+    return { uid, text: bare(m.text) };
   }
-  if (at === undefined)
-    throw new Error("This message was sent while the agent was working, so nothing can be cut there. Choose the one before it.");
-  const n = await branch(uid, "", { title }, confirm, at);
-  const t = L(n).tr;
-  if (at !== null && t) {
-    // Its own history is stored with the first message. Until then it shows what it was made from.
-    t.lend(before);
-    emit({ t: "reset", uid: n });
+
+  // Claude Code: before the very first message there is no ancestor UUID inside the same session file.
+  if (!before.some((x) => x.k === "user")) {
+    if (fromPhone)
+      throw Object.assign(
+        new Error("Going back to the first message of a Claude session moves the old one to the trash, which can only be done on the Mac."),
+        { expected: true },
+      );
+    const looked = await trash.look([uid]),
+      no = looked.list[0]?.no;
+    if (no) throw Object.assign(new Error(`This session ${no}.`), { expected: true });
+    const oldMeta = meta.get(uid),
+      oldTitle = oldMeta?.title || undefined,
+      model = c.model || r.model || undefined;
+    const n = await start(
+      {
+        account: r.account,
+        cwd: r.cwd,
+        prompt: "",
+        model,
+        effort: c.effort,
+        access: c.access,
+        title: oldTitle,
+        readOnly: c.readOnly,
+        place: c.place,
+        addDirs: c.addDirs,
+        confirm: [...known(uid), `metered:${model}`, ...confirm],
+      },
+      { implied: true },
+    );
+    setConf(n, {
+      folder: c.folder,
+      inView: c.inView,
+      idea: c.idea,
+      from: c.from,
+      lead: c.lead,
+      nick: c.nick,
+      grants: c.grants,
+    });
+    if (oldMeta?.pinned || oldMeta?.note || oldTitle)
+      setMeta(n, {
+        ...(oldMeta?.pinned ? { pinned: 1 } : {}),
+        ...(oldMeta?.note ? { note: oldMeta.note } : {}),
+        ...(oldTitle ? { title: oldTitle } : {}),
+      });
+    const del = await trash.remove([uid]);
+    if (del.gone !== 1) {
+      await release(n).catch(() => {});
+      drop(n);
+      throw new Error(del.left[0]?.why || "Could not move the previous session to the trash");
+    }
+    touch(n);
+    return { uid: n, text: bare(m.text), replaced: true, trashed: del.kept[0] };
   }
-  return { uid: n, text: bare(m.text) };
+
+  // Claude Code message #2+: rewind in place under the same session ID.
+  // A session that began in Baton a moment ago is not in the index yet, but its file is known.
+  const file = r.path || (t0 instanceof ClaudeTranscript ? t0.path : "") || findClaude(a, r.id) || "",
+    g = file ? await run(["/usr/bin/grep", "-m1", `"uuid":"${item.replace(/[^\w-]/g, "")}"`, file], { max: 60e6, timeout: 20_000 }) : null;
+  let at: string | undefined;
+  try {
+    const rec = JSON.parse(g?.out || "null");
+    at = (rec?.type === "user" && (rec.parentUuid || rec.logicalParentUuid)) || undefined;
+  } catch {}
+  if (!at) throw new Error("This message was sent while the agent was working, so nothing can be cut there. Choose the one before it.");
+  L(uid).queue = [];
+  await cutAfter(uid, at, before);
+  return { uid, text: bare(m.text) };
+}
+/** What came after this record is no longer part of the conversation, and the next message goes on from there. "before": what is still shown. */
+async function cutAfter(uid: string, at: string, before?: Item[]) {
+  const lv = L(uid);
+  if (lv.driver) await retire(lv);
+  setConf(uid, { rewindAt: at, next: undefined });
+  if (lv.tr instanceof ClaudeTranscript && before) lv.tr.rewindTo(at, before);
+  else if (lv.tr instanceof ClaudeTranscript) before = await lv.tr.cutTo(at);
+  else if (lv.tr) {
+    lv.tr.replace(before || []);
+    lv.tr.moved = true;
+  }
+  lv.limit = undefined;
+  lv.status = "idle";
+  lv.text = undefined;
+  syncRewoundMeta(uid, before || []);
+  touch(uid);
+  emit({ t: "reset", uid });
 }
 /** Puts the files back as they were when a message was sent, as far as the agent's program has kept them. */
 export async function rewindFiles(uid: string, item: string, dry: boolean) {
@@ -2163,7 +2493,7 @@ export async function readRegistry() {
       const uid = `${a.id}:${j.sessionId}`;
       if (privSet.has(uid) || priv.isTrackedNative(a.id, j.sessionId)) continue;
       const own = live.get(uid)?.driver?.pid;
-      if (own === j.pid || [...live.values()].some((l) => l.driver?.pid === j.pid)) continue;
+      if (closingPids.has(j.pid) || own === j.pid || [...live.values()].some((l) => l.driver?.pid === j.pid)) continue;
       seen.add(uid);
       const st: Status = j.status === "busy" || j.status === "shell" ? "working" : j.status === "waiting" ? "waiting" : "idle",
         old = ext.get(uid),
@@ -2550,6 +2880,7 @@ export function tick() {
       l.driver &&
       l.status === "idle" &&
       !l.pending.length &&
+      !l.own.length &&
       l.bg === 0 &&
       idle &&
       t - l.used > idle &&
@@ -2568,6 +2899,7 @@ export function tick() {
   }
   for (const c of codexClients()) if (c.alive && !c.active && c.idleFor > 120_000 && !texts.length) c.close();
   for (const c of acpClients()) if (c.alive && !c.active && c.idleFor > 120_000) c.close();
+  stretches.keep((uid) => rows.has(uid));
   const busy = prefs.keepAwake && !sleepHooks.ready() && working().length > 0;
   if (busy && !caf) caf = Bun.spawn(["/usr/bin/caffeinate", "-s", "-w", String(process.pid)], { stdout: "ignore", stderr: "ignore" });
   else if (!busy && caf) {
@@ -2604,6 +2936,7 @@ export async function begin() {
   setInterval(() => indexed && scanOpenCode().catch((e) => log("opencode", e)), 5000);
   setInterval(() => indexed && scanClaude().catch((e) => log("scan", e)), 90_000);
   setInterval(tick, 20_000);
+  stretches.tidy();
   tidyUploads();
   tidyFiles();
   setInterval(maybeLook, 1000);
@@ -2666,6 +2999,7 @@ export async function begin() {
   );
 }
 export async function shutdown() {
+  stretches.keep((uid) => rows.has(uid), true);
   // Wipe all private sessions before persisting any queues or closing shared clients.
   await endAllPrivate();
   // Messages that still waited behind a turn come back with the next start. They are shown, not sent.

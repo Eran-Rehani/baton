@@ -1,6 +1,6 @@
 // Unified Suggestions engine ("Continue / Resume" + "Something New") powered by History.md + a fast 2-turn read-only verification pass.
-// Always uses the same configured Claude model (Sonnet or Opus) on the soonest-expiring personal Claude subscription (Claude 1 or Claude 2),
-// never the institutional account, and never exposes private sessions, pictures, credentials, or closed research paths.
+// Always uses the same configured Claude model (Sonnet or Opus) on the soonest-expiring Claude subscription, on the
+// account of an institution only if the owner has allowed that (policy.ts, `unasked`), and never exposes private sessions, pictures, credentials, or closed research paths.
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { LONG } from "./calls.ts";
 import { prefs } from "./config.ts";
@@ -112,7 +112,7 @@ export async function buildLiveSnapshot(entries: HistoryEntry[]): Promise<string
   if (active.length) {
     for (const s of active) {
       lines.push(
-        `- \`${s.uid}\` (${s.title}) — ${s.status}${s.statusText ? `: ${s.statusText}` : ""}${s.from ? ` [from idea ${s.from}]` : ""}`,
+        `- \`${s.uid}\` (${s.title}) — ${s.status}${s.statusText ? `: ${s.statusText}` : ""}${s.from ? ` [from idea ${(s.ideas || [s.from]).join(", ")}]` : ""}`,
       );
     }
   } else {
@@ -535,7 +535,7 @@ export async function suggest(scope: SuggestScope = "all"): Promise<SuggestState
         } catch (e) {
           if (e instanceof NoAnswer) {
             lastErr = `${a.label}: ${e.message}`;
-            if (e.why === "closing") break;
+            if (e.why === "closing" || e.why === "network") break;
             if (e.why === "limit") history.noteLimit(a.id, e.until);
             log("suggest fallback", a.id, e.why, e.message);
             continue;

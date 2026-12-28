@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { S, call, data, down, events, has, idle, items, start, th, until, up } from "./harness.ts";
 beforeAll(() => {
-  writeFileSync(join(data, "prefs.json"), JSON.stringify({ floorPct: 30, theme: "dark" })); // as version 1.0 left it
+  writeFileSync(join(data, "prefs.json"), JSON.stringify({ floorPct: 30, theme: "dark", apart: { "claude-work": true } })); // as version 1.0 left it
   return up();
 }, 15000);
 afterAll(down);

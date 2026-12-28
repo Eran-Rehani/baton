@@ -9,6 +9,29 @@ import { claudeSession } from "./home.ts";
 import { NAME, OWNER, PORT, network, pair, phone } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
 
+// A template whose rules alone are longer than what is stored of a first prompt.
+const RULES = [
+  "Work autonomously: I am not available, so don't ask me questions or wait for permission.",
+  "If something is unclear, decide, write down the assumption and continue.",
+  "If one route is blocked, take another and say so in the report.",
+  "Read the instructions of the folder before you touch anything in it.",
+  "Write only in your own folder, and leave what other sessions use as it is.",
+  "Commit only what you have written yourself, with a message that says why.",
+  "Never push, publish or send anything to anybody outside this computer.",
+  "Spend no money and do not sign up for any service.",
+  "Run at most one heavy job at a time, since another session shares this computer.",
+  "Write down your prediction before each run that tests something.",
+  "Keep failed predictions, and check resolution and noise before trusting a result.",
+  "Say how sure you are about each finding, and what would change your mind.",
+  "Quote exact file names and line numbers for every claim about the code.",
+  "Prefer a small test that can fail over a long argument that it must work.",
+  "Stop when the question is answered or more work would not change the conclusion.",
+  "End with a report of half a page in plain language, then the evidence and a figure.",
+].join("\n- ");
+const ofTemplate = (question: string) => `RULES\n- ${RULES}\n\nQUESTION: ${question}`;
+const ASKED = ofTemplate("why does the pressure oscillate near the inlet of the channel flow solver on coarse grids?");
+let templateUid = "";
+
 let pAct: Awaited<ReturnType<typeof phone>>, pView: Awaited<ReturnType<typeof phone>>, px: Proxied, eye: Proxied;
 let existingUid = "";
 let doneUid = "";
@@ -29,6 +52,12 @@ beforeAll(async () => {
     ago: 40,
     turns: [{ ask: "Migrate eslint config to biome across all TypeScript packages", say: "Done and verified." }],
   });
+  const id3 = claudeSession(home, ".claude", th, {
+    title: "Inlet pressure oscillation",
+    ago: 30,
+    turns: [{ ask: ASKED, say: "Looking at the boundary condition." }],
+  });
+  templateUid = `claude-1:${id3}`;
   network({ BATON_AWAY: "0" });
   existingUid = `claude-1:${id1}`;
   doneUid = `claude-2:${id2}`;
@@ -102,6 +131,18 @@ describe("duplicateCheck RPC (Mac & phone)", () => {
       cwd: th,
     });
     expect(completed.some((m: any) => m.uid === doneUid)).toBe(false);
+  });
+
+  test("compares what was asked, also where the stored prompt ends before it", async () => {
+    expect(ASKED.indexOf("QUESTION")).toBeGreaterThan(1200);
+    const other = await call("duplicateCheck", {
+      prompt: ofTemplate("which journals would take a manuscript about sediment transport in estuaries?"),
+      cwd: th,
+    });
+    expect(other).toEqual([]);
+    const again = await call("duplicateCheck", { prompt: ASKED, cwd: th });
+    expect(again[0]?.uid).toBe(templateUid);
+    expect(again[0]?.confidence).toBe("high");
   });
 
   test("strictly isolates private sessions in both directions", async () => {

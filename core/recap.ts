@@ -1,12 +1,12 @@
 // Short summary of everything important since the owner's last prompt, on a fast Claude model (Haiku) outside the session's own context.
 // Reads Baton's live unified transcript, so it works mid-run and across Claude, Codex, Antigravity, OpenCode and Local without touching the
-// running turn or its cache. Respects institutional policy: raw personal transcripts never enter Claude Work.
+// running turn or its cache. The account of an institution reads sessions of others only if the owner has allowed that (policy.ts).
 import { byExpiry, outlook, smallOf, type Outlook } from "./advice.ts";
 import { account, accounts, prefs } from "./config.ts";
 import { framed } from "./digest.ts";
 import * as hub from "./hub.ts";
 import { NoAnswer, once } from "./oneshot.ts";
-import { check, crosses, folderVerdict, isMetered, missing } from "./policy.ts";
+import { check, crosses, folderVerdict, isMetered, missing, unasked } from "./policy.ts";
 import { quotaOf, quotas, reserved } from "./quota.ts";
 import type { Account, Item, Job, ModelInfo, Pending, Recap, Session } from "./types.ts";
 import { clip, log, now, oneLine, tilde } from "./util.ts";
@@ -235,11 +235,12 @@ export function eligible(
   if (to.provider !== "claude" || !to.enabled || !to.installed) return `${to.label} is not available`;
   const from = account(s.account);
   const cwd = s.place ? `${s.place}:${s.cwd}` : s.cwd;
-  // Raw personal transcripts never enter an institutional profile (AGENTS.md / policy.ts).
+  // Raw personal transcripts never enter an account that is kept apart (AGENTS.md / policy.ts).
   if (to.group === "institutional") {
     if (!from || crosses(from, to)) return `${to.label} cannot summarize a personal session`;
     if (folderVerdict(to, cwd) !== "ok") return `${to.label} is not approved for this folder`;
   }
+  if (from?.id !== to.id && !unasked(to)) return `${to.label} is not chosen by itself (Settings › Safety)`;
   const v = check({ account: to.id, cwd });
   if (v.refuse || v.confirm) return v.refuse || `${to.label} needs confirmation for this folder`;
   if (missing(to, m.id)) return missing(to, m.id);
@@ -361,7 +362,7 @@ export async function summarize(uid: string): Promise<Recap> {
       } catch (e) {
         if (e instanceof NoAnswer) {
           lastErr = `${a.label}: ${e.message}`;
-          if (e.why === "closing") break;
+          if (e.why === "closing" || e.why === "network") break;
           if (e.why === "limit") resting.set(a.id, Math.min(e.until || now() + 15 * 60_000, now() + 6 * 3600_000));
           log("recap fallback", a.id, e.why, e.message);
           continue;

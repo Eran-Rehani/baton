@@ -9,7 +9,7 @@ import { account, accounts, prefs, setPrefs } from "./config.ts";
 import { db } from "./db.ts";
 import * as hub from "./hub.ts";
 import { NoAnswer, endQuestions, once } from "./oneshot.ts";
-import { check, isMetered, missing } from "./policy.ts";
+import { check, isMetered, missing, unasked } from "./policy.ts";
 import { quotaOf, quotas, reserved } from "./quota.ts";
 import { reads } from "./relay.ts";
 import {
@@ -19,6 +19,7 @@ import {
   SORT,
   STAGES,
   briefOf,
+  briefOfAll,
   opening,
   readRewrite,
   readSetup,
@@ -27,6 +28,7 @@ import {
   setupQuestion,
   slug,
   sortQuestion,
+  titleOfAll,
   type Entry,
   type Idea,
   type Kind,
@@ -205,11 +207,11 @@ function choose(not = new Set<string>()): Pick_ | { why: string } {
       why = hindrance(a, m, IDEAS);
     return why || not.has(a.id) ? { why: why ?? `${a.label} did not answer` } : { account: a, model: m! };
   }
-  // By itself never the company's account, and no model on this Mac: loading one can take most of its memory. Nor an agent whose tools
+  // By itself the company's account only if the owner allows that, and no model on this Mac: loading one can take most of its memory. Nor an agent whose tools
   // cannot be taken away beforehand (ACP): what is poured out here can come from elsewhere.
   const known = quotas(),
     l = accounts
-      .filter((a) => a.enabled && a.installed && a.group !== "institutional" && ["claude", "codex"].includes(a.provider))
+      .filter((a) => a.enabled && a.installed && a.group !== "institutional" && unasked(a) && ["claude", "codex"].includes(a.provider))
       .flatMap((a) => {
         const m = fitting(a);
         return m
@@ -323,6 +325,10 @@ async function sort(p: Pour): Promise<boolean> {
         tried.add(c.account.id);
         rests(c.account, x);
         continue;
+      }
+      if (x.why === "network") {
+        for (const a of accounts) if (a.provider === c.account.provider) tried.add(a.id);
+        if (!("why" in choose(tried))) continue;
       }
       log("idea not sorted", c.account.id, c.model.id, x.message);
       const next = LATER[p.tries];
@@ -503,7 +509,7 @@ function merge(id: unknown, into: unknown): string {
   b.setup ||= a.setup;
   if (a.session) {
     if (!b.session) Object.assign(b, { session: a.session, stage: b.stage === "open" ? a.stage : b.stage });
-    hub.adopt(a.session, { from: b.id });
+    unlink(a, b);
     a.session = undefined;
   }
   if (!b.chat && a.chat) {
@@ -534,6 +540,11 @@ const retired = (uid: string) => {
   hub.adopt(uid, { idea: undefined });
   hub.archive(uid, true);
 };
+/** The project of an entry leads to the one that has taken it in, or no longer to any. Where there are several, all keep their numbers. */
+function unlink(i: Idea, to?: Idea) {
+  const l = hub.conf(i.session!).ideas?.map((x) => (to && x === i.id ? to.id : x));
+  hub.adopt(i.session!, l ? { ideas: l, from: l.find((x) => x !== i.id && ideas.has(x)) } : { from: to?.id });
+}
 /** The entry leaves the list, and its conversation goes to the archive. */
 function leave(i: Idea) {
   ideas.delete(i.id);
@@ -543,7 +554,7 @@ function leave(i: Idea) {
       o.related = o.related.filter((r) => r !== i.id);
       save(o, false);
     }
-  if (i.session && hub.rowOf(i.session)) hub.adopt(i.session, { from: undefined });
+  if (i.session && hub.rowOf(i.session)) unlink(i);
   if (i.chat && hub.rowOf(i.chat)) retired(i.chat);
   gone.add(i.id);
   changed();
@@ -679,6 +690,11 @@ async function recommend(id: unknown) {
         return;
       } catch (e) {
         if (!(e instanceof NoAnswer)) throw e;
+        if (e.why === "network") {
+          for (const a of accounts) if (a.provider === c.account.provider) tried.add(a.id);
+          if (!("why" in choose(tried))) continue;
+          throw fault(`${c.model.name}: ${e.message}`);
+        }
         if (e.why !== "limit" && e.why !== "login") throw fault(`${c.model.name}: ${e.message}`);
         rests(c.account, e);
         tried.add(c.account.id);
@@ -731,18 +747,42 @@ function near(i: Idea): string | undefined {
     .map((s) => s.project)
     .find((p) => there(p) && words.some((w) => slug(basename(p)).split("-").includes(w)));
 }
-/** Everything the sheet needs that makes a project of an entry. */
-async function brief(id: unknown) {
-  const i = need(id),
+const TOGETHER = 24; // more than a session can keep in mind
+/** The entries that become one project, in the order in which they were chosen. */
+const several = (ids: unknown): Idea[] => {
+  const l = [...new Set(Array.isArray(ids) ? ids : [ids])].map(need);
+  if (!l.length) throw fault("Choose at least one entry");
+  if (l.length > TOGETHER) throw fault(`One project takes up to ${TOGETHER} entries`);
+  return l;
+};
+const nameOf = (l: Idea[]) => (l.length > 1 ? titleOfAll(l) : l[0].title);
+/** The folder that fits most of them. */
+function nearest(l: Idea[]): string | undefined {
+  const n = new Map<string, number>();
+  for (const p of l.map(near)) if (p) n.set(p, (n.get(p) || 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0];
+}
+/** Everything the sheet needs that makes a project of an entry, or of several. */
+async function brief(ids: unknown) {
+  const l = several(ids),
     dir = home(),
-    name = slug(i.title) || "new-project";
+    same = l.length > 1 && l.every((i) => i.category === l[0].category) && slug(l[0].category),
+    name = same ? `${same}-ideas` : slug(nameOf(l)) || "new-project",
+    talks = await Promise.all(l.map(async (i) => ({ idea: i, talk: await said(i, i.settled) })));
   let fresh = join(dir, name);
   for (let n = 2; existsSync(fresh); n++) fresh = join(dir, `${name}-${n}`);
-  return { title: i.title, text: briefOf(i, await said(i, i.settled)), near: near(i), fresh };
+  return {
+    title: nameOf(l),
+    text: l.length > 1 ? briefOfAll(talks) : briefOf(l[0], talks[0].talk),
+    near: nearest(l),
+    fresh,
+  };
 }
 /** Starts the project. A new folder is made only now, and it goes again if nothing starts in it. */
-async function push(id: unknown, o: StartSpec & { make?: boolean }): Promise<string> {
-  const i = need(id),
+async function push(ids: unknown, o: StartSpec & { make?: boolean }): Promise<string> {
+  const l = several(ids),
+    title = nameOf(l),
+    all = l.length > 1 ? l.map((i) => i.id) : undefined,
     cwd = resolve(expand(text(o.cwd, 1000, "folder")));
   let made: string | undefined;
   if (!existsSync(cwd)) {
@@ -759,15 +799,18 @@ async function push(id: unknown, o: StartSpec & { make?: boolean }): Promise<str
         ...spec,
         cwd,
         place: undefined, // it begins on this Mac
-        title: i.title,
+        title,
         idea: undefined,
+        ideas: all,
         // An empty folder that the owner has just ordered holds nothing that would have to be trusted.
         confirm: [...(o.confirm || []), ...(made ? [`trust:${realpathSync(cwd)}`] : [])],
       });
-    hub.adopt(uid, { from: i.id, title: i.title });
-    i.session = uid;
-    i.stage = "started";
-    save(i);
+    hub.adopt(uid, { from: l[0].id, ideas: all, title });
+    for (const i of l) {
+      i.session = uid;
+      i.stage = "started";
+      if (ideas.get(i.id) === i) save(i); // it may have been deleted meanwhile
+    }
     return uid;
   } catch (e) {
     // Only empty folders go, and only those that were made here.
@@ -779,6 +822,28 @@ async function push(id: unknown, o: StartSpec & { make?: boolean }): Promise<str
       }
     throw e;
   }
+}
+
+/** The ideas that a session carries out, by their numbers in its brief. Undefined: deleted since. */
+export const partsOf = (uid: string): (Idea | undefined)[] => (hub.conf(uid).ideas || []).map((id) => ideas.get(id));
+/**
+ * The agent of a project of several ideas says that one of them is finished, or after all is not. The owner has decided that it may (28 Dec
+ * 2026). It reaches the state of these entries and nothing else, and what the owner has put away stays there.
+ */
+export function tick(uid: string, n: unknown, done: boolean): string {
+  const l = partsOf(uid),
+    i = l[Number(n) - 1];
+  if (!Number.isInteger(n) || !((n as number) >= 1 && (n as number) <= l.length))
+    throw fault(`Say in "number" which idea you mean, from 1 to ${l.length}.`);
+  if (i?.session !== uid) throw fault(`Idea ${n} is no longer part of this session: the user has deleted it or given it to another one.`);
+  if (i.stage === "away") throw fault(`The user has put idea ${n} away. Leave it as it is.`);
+  const to: Stage = done ? "done" : "started";
+  if (i.stage !== to) {
+    i.stage = to;
+    save(i);
+  }
+  const left = l.flatMap((x, k) => (x?.session === uid && (x.stage === "started" || x.stage === "open") ? [k + 1] : []));
+  return `${done ? "Ticked off" : "Open again"}: ${n}. ${i.title}. ${left.length ? `Not finished yet: ${left.join(", ")}.` : "All of them are finished."}`;
 }
 
 // ---------------------------------------------------------------- the owner's choice of a model
@@ -841,8 +906,8 @@ export const calls = {
   ideaRewrite: (p: any) => rewrite(p.id),
   ideaSetup: (p: any) => recommend(p.id),
   ideaSettle: (p: any) => settle(p.id, p.use === true),
-  ideaBrief: (p: any) => brief(p.id),
-  ideaPush: ({ id, ...p }: any) => push(id, { ...p, images: hub.uploads(p.images) }),
+  ideaBrief: (p: any) => brief(p.ids ?? p.id),
+  ideaPush: ({ id, ids, ...p }: any) => push(ids ?? id, { ...p, images: hub.uploads(p.images) }),
   ideaModel: (p: any) => choice(p),
 };
 /** Reads what is stored, and goes on with what was waiting. Gives back what has to be done before the core ends. */

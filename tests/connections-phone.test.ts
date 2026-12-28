@@ -74,7 +74,7 @@ test("it is told, sees everything, and can say yes or no, but not for good", asy
         p.got
           .filter((e) => e.t === "sessions")
           .flatMap((e) => e.list)
-          .filter((s) => s.uid === u && s.pending.length)
+          .filter((s) => s.uid === u && s.pending[0]?.id === mine.id) // not the card of the test before
           .at(-1)?.pending[0],
     );
   expect(theirs.fields).toEqual(mine.fields); // not shortened

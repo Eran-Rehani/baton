@@ -20,11 +20,12 @@ const R = {};
 `;
 /**
  * Runs a script in the Mac interface. With a name and BATON_SHOTS=<folder> the picture of the end is kept there. Instead of a name: another
- * address and size, for example those of the phone behind its proxy.
+ * address and size, for example those of the phone behind its proxy. A page that loads itself anew runs the script once more: with "stay" it is
+ * given so many seconds for that, and what the last page says counts.
  */
 export async function ui(
   js: string,
-  at: string | { url?: string; size?: string; name?: string } = {},
+  at: string | { url?: string; size?: string; name?: string; stay?: number } = {},
   mode = process.env.BATON_SHOT_MODE || "light",
   size = "1280x860",
 ): Promise<any> {
@@ -32,13 +33,14 @@ export async function ui(
     keep = o.name && process.env.BATON_SHOTS,
     shot = keep ? join(keep, `${o.name}.png`) : join(home, `ui-${crypto.randomUUID().slice(0, 6)}.png`),
     url = (o as { url?: string }).url || `http://127.0.0.1:${portOf()}/?t=${TOKEN}`,
-    big = (o as { size?: string }).size || size;
-  const p = Bun.spawn([app, "--snapshot", url, shot, big, mode, LIB + js + "\nreturn JSON.stringify(R);", "0.05"], {
+    big = (o as { size?: string }).size || size,
+    stay = (o as { stay?: number }).stay || 0.05;
+  const p = Bun.spawn([app, "--snapshot", url, shot, big, mode, LIB + js + "\nreturn JSON.stringify(R);", `${stay}`], {
     stdout: "pipe",
     stderr: "ignore",
   });
   const out = await new Response(p.stdout).text();
-  const line = out.split("\n").find((x) => x.startsWith("{"));
+  const line = out.split("\n").findLast((x) => x.startsWith("{"));
   if (!line) throw new Error("UI: " + out.slice(0, 500));
   return JSON.parse(line);
 }

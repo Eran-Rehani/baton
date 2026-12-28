@@ -2,9 +2,14 @@
 import { isOpen } from "./machines/index.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { accounts, quotaBarApp } from "./config.ts";
+import { deliver } from "./away.ts";
+import { account, accounts, quotaBarApp } from "./config.ts";
+import { kv } from "./db.ts";
+import { devices } from "./devices.ts";
 import { emit } from "./hub.ts";
+import { away, keep } from "./notices.ts";
 import { quotas } from "./quota.ts";
+import { standby } from "./standby.ts";
 import type { Monitor } from "./types.ts";
 import { HOME, clip, log, now, run, shared } from "./util.ts";
 
@@ -36,7 +41,8 @@ const mac: M = async () => {
   ]);
   const free = +(df.out.split("\n")[1]?.trim().split(/\s+/)[3] || 0),
     lv = vm.out.trim(),
-    ac = /AC Power/.test(bt.out),
+    hasBatt = /InternalBattery/i.test(bt.out),
+    ac = !hasBatt || /AC Power/.test(bt.out),
     pct = bt.out.match(/(\d+)%/)?.[1];
   return [
     {
@@ -60,7 +66,7 @@ const mac: M = async () => {
       group: "This Mac",
       label: "Power",
       state: ac ? "ok" : "info",
-      value: ac ? "Adapter" : `Battery ${pct ?? "?"}%`,
+      value: !hasBatt ? "Mains power" : ac ? "Adapter" : `Battery ${pct ?? "?"}%`,
       detail: ac ? undefined : "The Drive backup queue waits for power.",
     },
   ];
@@ -236,6 +242,43 @@ const logins: M = async () =>
         action: d < 3 ? { id: "login:" + a.id, label: "Sign in" } : undefined,
       } as Monitor;
     });
+/** Days before a login ends on which the phone hears of it: in good time, and once more on the last day. */
+const AHEAD = [4, 1];
+const tried = new Map<string, number>();
+/** Says ahead of time that a login ends, by day only: it can end at three in the morning. Baton reads the date from AI Quota Bar. */
+async function remind() {
+  if (standby() != null) return; // the Mac that leads says it
+  const h = new Date().getHours(),
+    told = kv.get<Record<string, { ends: number; days: number }>>("loginTold") || {};
+  for (const { account: id, loginExpires: ends } of quotas()) {
+    if (!ends) continue;
+    // Another date: the owner has signed in again, and the old notice is wrong now.
+    if (told[id] && told[id].ends !== ends) {
+      delete told[id];
+      kv.set("loginTold", told);
+      tried.delete(id);
+      away(`k:login:${id}`);
+    }
+    const left = ends - now(),
+      days = left > 0 ? AHEAD.findLast((d) => left <= d * 86400_000) : undefined,
+      a = account(id)!;
+    if (!days || h < 9 || h >= 21 || a.signedOut || told[id]?.days === days || now() - (tried.get(id) || 0) < 1800_000) continue;
+    tried.set(id, now());
+    const at = new Date(ends),
+      day = at.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", ""),
+      time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+      // The owner's own names for the three profiles: claude1, claude2, claudework (accounts/README.md).
+      command = `${id.replace("-", "")} auth login${a.seat ? " --sso" : ""}`,
+      phones = await deliver(
+        keep({ title: `${a.label}: sign in before ${day}, ${time}`, body: `In Terminal on the Mac: ${command}`, key: `login:${id}` }),
+      );
+    // A Mac that has just woken up may have no network yet. Then it is said again in half an hour.
+    if (!phones && devices().some((d) => d.push)) continue;
+    told[id] = { ends, days };
+    kv.set("loginTold", told);
+    tried.delete(id);
+  }
+}
 let syncState: Monitor | null = null,
   syncAt = 0;
 const sync: M = async () => {
@@ -277,6 +320,7 @@ export function refreshSystems(max = 20_000): Promise<Monitor[]> {
     last = r.flat().filter(Boolean) as Monitor[];
     lastAt = now();
     emit({ t: "systems", list: last });
+    remind().catch((e) => log("login reminder", e));
     return last;
   });
 }

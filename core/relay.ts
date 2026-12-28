@@ -12,6 +12,7 @@ import { manner, pass } from "./anew.ts";
 import { AGAIN, changed, framed, lastAnswer } from "./digest.ts";
 import { canBrief, canMove, crosses, folderVerdict, isMetered } from "./policy.ts";
 import { quotaOf, reserved } from "./quota.ts";
+import { elsewhere } from "./standby.ts";
 import type { Ensemble, Item, Link, StartSpec, Trigger, TriggerDo, TriggerWhen } from "./types.ts";
 import { DATA, clip, ensureDir, log, now, oneLine, rid, tilde, within } from "./util.ts";
 
@@ -382,9 +383,11 @@ export const saveTrig = (t: Trigger) => {
     t.state,
     JSON.stringify(t),
   );
-  hub.emit({ t: "triggers", list: triggers() });
+  hub.emit({ t: "triggers", list: planned() });
 };
-export const armed = () => triggers().filter((t) => t.state === "armed");
+export const armed = () => triggers().filter((t) => t.state === "armed" && !elsewhere(t));
+/** What the owner sees: without what another Mac takes care of. */
+export const planned = () => triggers().filter((t) => !elsewhere(t));
 function due(w: TriggerWhen): number | null {
   if (w.type === "time") return w.at;
   if (w.type === "quota") {
@@ -393,7 +396,7 @@ function due(w: TriggerWhen): number | null {
   }
   return null;
 }
-let planned = 0;
+let latest = 0;
 export function addTrigger(when: TriggerWhen, act: TriggerDo, label: string, by?: string, goOn?: true): Trigger {
   const d = due(when);
   if (when.type === "quota" && !d) throw new Error("The reset time of this window is not known right now. Refresh capacity and try again.");
@@ -401,7 +404,7 @@ export function addTrigger(when: TriggerWhen, act: TriggerDo, label: string, by?
   if (when.type === "time" && when.at < now() - 60_000) throw new Error("That time has passed");
   if (armed().length >= 200) throw new Error("Too many messages are waiting already");
   // Never two at the same moment: what was planned first is sent first.
-  const t: Trigger = { id: rid(), when, do: act, state: "armed", at: (planned = Math.max(now(), planned + 1)), label, dueAt: d, by, goOn };
+  const t: Trigger = { id: rid(), when, do: act, state: "armed", at: (latest = Math.max(now(), latest + 1)), label, dueAt: d, by, goOn };
   saveTrig(t);
   return t;
 }
@@ -416,7 +419,7 @@ export function cancelTrigger(id: string) {
 }
 export function dropTrigger(id: string) {
   db.query("DELETE FROM triggers WHERE id=?").run(id);
-  hub.emit({ t: "triggers", list: triggers() });
+  hub.emit({ t: "triggers", list: planned() });
 }
 /** Tells the owner about a schedule, on the Mac or on the phone, also when no window is open. A click leads to the Relay page. */
 export function tell(t: Trigger, line: string, text: string) {
@@ -513,7 +516,7 @@ export function stay(uid: string) {
 }
 export async function fire(id: string, auto = false, confirm?: string[]) {
   const t = triggers().find((x) => x.id === id);
-  if (!t || t.state === "fired") return;
+  if (!t || t.state === "fired" || (auto && elsewhere(t))) return;
   const acc = t.do.type === "send" ? hub.view(t.do.uid)?.account : t.do.spec.account;
   if (auto && t.goOn && t.do.type === "send") {
     // Switched off since it was planned, or taken over by a terminal, where it goes on: then not here.
@@ -600,6 +603,7 @@ export function catchUpAfterSleep(since: number): number {
       .filter(
         (t) =>
           !t.repeat &&
+          !elsewhere(t) &&
           t.when.type !== "session" &&
           (t.state === "armed" || (t.state === "missed" && !!t.dueAt && t.dueAt >= since - 60_000)),
       )

@@ -1,4 +1,5 @@
 // Shared between the core and the UI. No runtime imports here.
+import type { Stop } from "./flagged.ts";
 import type { PicPrefs } from "./pictures/kinds.ts";
 export type Provider = "claude" | "codex" | "acp" | "local";
 export type Status = "working" | "waiting" | "idle" | "starting" | "error" | "ended";
@@ -18,7 +19,9 @@ export interface Account {
   badge: string;
   color: string;
   /** Vendor family, for cross-family checks. */ family: string;
-  /** personal | institutional: raw transcripts never cross into an institutional account. */ group: "personal" | "institutional";
+  /** institutional: kept apart from the others, which the owner decides (Prefs.apart). Raw transcripts never cross into such an account. */
+  group: "personal" | "institutional";
+  /** An account of an institution: the rules that hold for it while it is kept apart. Without that it is one like the others. */ seat?: PolicyRule;
   enabled: boolean;
   configDir?: string;
   accountFile?: string;
@@ -106,10 +109,13 @@ export interface Session {
   nick?: string;
   /** A conversation about this idea (ideas.ts). It is shown there and not in the lists. */ idea?: string;
   /** The idea that this project began with. */ from?: string;
+  /** All of them in the order of its brief, when they were several. One that was deleted since keeps its place. */ ideas?: string[];
   /** The folder of the list in which the owner keeps it (folders.ts). Not a folder on the disk. */ folder?: string;
+  /** The owner keeps it in view: a small panel above other apps says how far it is (shell/inview.swift). */ inView?: boolean;
   /** Shell commands that run now, also in the background. */ shells?: number;
   /** Pictures that are being made for it on the owner's PC (pictures/). */ paints?: number;
   /** What the agent has left running by itself: commands, watches, and agents inside it. */ jobs?: Job[];
+  /** How far it has come with the list of tasks it made for itself, while it works. */ todo?: [done: number, all: number];
   /** Timers the agent has set for itself. */ timers?: { at: number; text: string }[];
   /** How many lasting permissions in connected accounts this session has. */ grants?: number;
   /** Ephemeral private session: kept in memory only, wiped when closed or on restart. */ private?: boolean;
@@ -184,7 +190,8 @@ export interface Question {
 export interface Pending {
   id: string;
   at: number;
-  type: "permission" | "question" | "plan";
+  /** "flag": a safety check of the model has stopped the turn; see flagged.ts. */ type: "permission" | "question" | "plan" | "flag";
+  flag?: Stop;
   tool?: string;
   title: string;
   detail?: string;
@@ -196,6 +203,11 @@ export interface Pending {
   questions?: Question[];
   /** Buttons in order; the first is the default. */ choices: Choice[];
   external?: boolean;
+}
+/** Words that were taken out of a conversation, to be written differently. */
+export interface Words {
+  text: string;
+  images?: Img[];
 }
 export interface Choice {
   id: string;
@@ -304,6 +316,7 @@ export interface StartSpec {
   /** Works for this session, under this short name. */ lead?: string;
   nick?: string;
   /** Talks about this idea. */ idea?: string;
+  /** Carries out these ideas, which are several. */ ideas?: string[];
   /** Ephemeral private session: chatbot + web search + one self-cleaning folder, never stored in Baton. */ private?: boolean;
 }
 export interface Verdict {
@@ -328,12 +341,25 @@ export interface Reserve {
   week: number;
   five: number;
 }
+/** How Baton looks. A phone takes the accent from here and has a theme of its own. */
+export interface Look {
+  /** The colour of everything that is alive (ui/look.ts). */ accent: string;
+  /** Rows of the list: closer together, or what works with a second line that says what it does. */ rows: "calm" | "compact";
+  /** Baton in the menu bar of the Mac. */ bar: boolean;
+  /** The field that ⌃⌥⌘Space opens above every other app. */ quick: boolean;
+  /** Everything that works stands in the panel above other apps, not only what is kept in view. */ float: boolean;
+}
 export interface Prefs {
   hibernateMin: number;
   keepAwake: boolean;
   notify: { needs: boolean; done: boolean; external: boolean };
   /** When the phone rings: always, or only when nobody is at the Mac. */ ring: "always" | "away";
   overageBreaker: boolean;
+  /** Accounts of an institution that the owner keeps apart from personal work, by id. */ apart: Record<string, boolean>;
+  /** Accounts of an institution that Baton may choose by itself, for summaries, History and sorting ideas, by id. */ unasked: Record<
+    string,
+    boolean
+  >;
   /** Turns that a limit has ended go on by themselves after the reset. */ goOn: boolean;
   /** What goes on by itself in a long conversation whose cache has expired does so in a new session, from a hand-over. */ anew: boolean;
   /** Long conversations are summarized while that is cheap: shortly before a limit, and before their cache expires. */ shrink: boolean;
@@ -341,6 +367,10 @@ export interface Prefs {
   /** Only the session that holds the research lease may start, stop or change cluster jobs (lease.ts). */ leaseGuard: boolean;
   /** Agents may start other agents, so many at a time. */ team: { on: boolean; most: number };
   /** The model that sorts ideas, when the owner has chosen one. */ ideas: { account?: string; model?: string };
+  /** Whether conversations about ideas search the web and read these sites without asking (sites.ts). */ ideaWeb: {
+    on: boolean;
+    sites: string[];
+  };
   /** Session History & Suggestions settings (history.ts, suggest.ts). */ history: HistoryPrefs;
   /** Pictures that are made on the owner's PC (pictures/). */ pictures: PicPrefs;
   allowMetered: boolean;
@@ -349,6 +379,7 @@ export interface Prefs {
   policyOk: Record<string, boolean>;
   showAutomated: boolean;
   theme: "system" | "light" | "dark";
+  look: Look;
   /** Folder that gets a second copy of Baton's own data; empty: none. */ backupTo: string;
   privacy: boolean;
   fontScale: number;
@@ -386,9 +417,17 @@ export type SleepItemState =
   | "ready"
   | "handoff"
   | "external"
+  /** Idle, but something of it stands still or ends with the Mac: a command in the background, a timer. */
+  | "standby"
   | "resuming"
   | "waiting_machine"
+  /** Told to go on; nothing has come from it yet. */
+  | "sent"
   | "resumed"
+  /** Has gone on, and its turn is over. */
+  | "done"
+  /** Not told to go on yet, by the owner's wish. */
+  | "paused"
   | "error";
 export interface SleepItem {
   uid: string;
@@ -406,6 +445,8 @@ export interface SleepItem {
   since?: number;
   wrapUntil?: number;
   detail?: string;
+  /** Commands that it has left running. */ jobs?: string[];
+  /** Its own timers that are still to come. */ timers?: { at: number; text: string }[];
 }
 export interface SleepState {
   phase: SleepPhase;
@@ -416,6 +457,7 @@ export interface SleepState {
   wokeAt?: number;
   checkedAt?: number;
   quitAfter?: boolean;
+  /** Back within the hour: nothing is summarized. */ short?: boolean;
   online?: boolean;
   items: SleepItem[];
   overdueReminders?: number;
@@ -511,6 +553,52 @@ export interface SuggestState {
   error?: string;
 }
 
+export interface HostInfo {
+  name: string;
+  remote: boolean;
+  fallback: boolean;
+  /** "Full Disk Access" of that Mac. */ disk: "on" | "off" | null;
+}
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  mtime: number;
+  mode: "open" | "reveal";
+}
+export interface BrowseDir {
+  path: string;
+  parent: string | null;
+  entries: BrowseEntry[];
+}
+/** What tells two builds with the same version apart. scripts/build.sh writes it into the app and into the core. */
+export interface Build {
+  version: string;
+  /** When it was built. */ built: number;
+  /** Unknown for builds from before 28 Dec 2026, and without Git. */ commit?: string;
+  /** It also has something that was not committed. */ dirty?: boolean;
+}
+/** An install.sh that waits until no agent works, or that replaces the app now (updates.ts). */
+export interface Installer {
+  id: string;
+  pid: number;
+  /** When that process began, as `ps` says it. */ start: string;
+  since: number;
+  state: "waiting" | "installing";
+  app: string;
+  build: Build;
+  older: boolean;
+}
+export interface Updates {
+  /** The core that answers. */ running: Build;
+  installed: Build | null;
+  /** The newest finished build that has all that the installed one has, and more. */ ready: { app: string; build: Build } | null;
+  installer: Installer | null;
+  /** Installers of a checkout that does not know the others. */ strangers: { pid: number; folder: string }[];
+  /** What an installer waits for: agents that work, timers of agents, pictures and terminals. */
+  holds: { uid?: string; what: string; at?: number }[];
+}
 /** Local duplicate-task match returned when starting a new non-private session (duplicate.ts). */
 export interface DuplicateMatch {
   uid: string;

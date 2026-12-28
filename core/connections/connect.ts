@@ -25,7 +25,16 @@ export interface Wish {
   clientSecret?: string;
   url?: string;
   project?: string;
+  /** Where the answer arrives when the browser is on another Mac of the owner. */ redirectUri?: string;
 }
+const externalRedirect = (v?: string): string | undefined => {
+  if (!v) return undefined;
+  const m = /^http:\/\/127\.0\.0\.1:(\d{4,5})\/callback$/.exec(v);
+  if (!m) return fail("Invalid local callback address");
+  const port = +m[1];
+  if (port < 1024 || port > 65535) return fail("Invalid local callback port");
+  return v;
+};
 const READING: Reading[] = ["free", "once", "ask"],
   CHANGING: Changing[] = ["never", "ask", "light"],
   going = new Map<string, Going>();
@@ -39,7 +48,7 @@ const openPage = async (url: string) => {
 };
 const tidyKey = (s?: string) => (s || "").trim().replace(/^["']|["']$/g, "");
 
-export async function add(w: Wish): Promise<{ id: string }> {
+export async function add(w: Wish): Promise<{ id: string; authUrl?: string }> {
   const s = service(String(w.service)) ?? fail("Unknown service"),
     url = s.sign === "any" ? address(String(w.url || "")) : undefined;
   const parts = s.parts.map((p) => p.id).filter((p) => s.parts.length === 1 || !w.parts || w.parts.includes(p));
@@ -60,15 +69,16 @@ export async function add(w: Wish): Promise<{ id: string }> {
     url: url?.origin,
   };
   begin(c);
+  let authUrl: string | undefined;
   try {
     if (url) await keep(c.id, { access: "", url: url.href } satisfies Grant);
     if (s.id === "overleaf") await enterOverleaf(c, w);
-    else await enter(c, w);
+    else authUrl = await enter(c, w);
   } catch (e) {
     await discard(c);
     throw e;
   }
-  return { id: c.id };
+  return authUrl ? { id: c.id, authUrl } : { id: c.id };
 }
 const changing = (s: Service, v: unknown): Changing | undefined =>
   CHANGING.includes(v as Changing) && (v !== "light" || s.light) ? (v as Changing) : undefined;
@@ -103,11 +113,12 @@ async function enterOverleaf(c: Connection, w: Pick<Wish, "token" | "project" | 
 }
 /** What was chosen for this login, and only that: the owner can change other rules while the page is open. It counts when the login works. */
 type Rules = Partial<Pick<Connection, "change" | "parts">>;
-/** With a key, or through the sign-in page of the service. */
-async function enter(c: Connection, w: Partial<Wish>) {
+/** With a key, or through the sign-in page of the service. Returns authUrl when a paired Mac client opens the browser itself. */
+async function enter(c: Connection, w: Partial<Wish>): Promise<string | undefined> {
   const s = service(c.service)!,
     had = await secret<Grant>(c.id),
     change = changing(s, w.change),
+    remoteRedirect = externalRedirect(w.redirectUri),
     next: Rules = {
       ...(change ? { change } : {}),
       ...(s.parts.length > 1 && w.parts?.length ? { parts: s.parts.map((p) => p.id).filter((p) => w.parts!.includes(p)) } : {}),
@@ -125,7 +136,8 @@ async function enter(c: Connection, w: Partial<Wish>) {
         ? new Http(`${s.sign === "any" ? "The service" : s.name} does not accept this key`)
         : e;
     });
-    return accept(c, g, { ...next, ...seen, may: "change" });
+    await accept(c, g, { ...next, ...seen, may: "change" });
+    return undefined;
   }
   if (s.sign === "google") {
     const { id, secret: word } =
@@ -138,7 +150,15 @@ async function enter(c: Connection, w: Partial<Wish>) {
       c,
       as,
       next,
-      await signIn({ server, client: ownClient(server, id, word), scopes, extra: { access_type: "offline", prompt: "consent" } }),
+      await signIn({
+        server,
+        client: ownClient(server, id, word),
+        scopes,
+        extra: { access_type: "offline", prompt: "consent" },
+        externalRedirect: remoteRedirect,
+      }),
+      undefined,
+      !!remoteRedirect,
     );
   }
   // Ask the service itself. If it wants no login, that was all.
@@ -165,7 +185,8 @@ async function enter(c: Connection, w: Partial<Wish>) {
   hangUp(probe);
   if (probe.status !== 401 && s.sign === "any") {
     const g: Grant = { access: "", url };
-    return accept(c, g, { ...next, ...(await prove(as, g)), may: "change" });
+    await accept(c, g, { ...next, ...(await prove(as, g)), may: "change" });
+    return undefined;
   }
   // Google does not tie its keys to one service. With the owner's own client, a stranger's server could ask for the mail and get the key.
   if (/googleusercontent\.com/i.test(w.clientId || "") && !/\.googleapis\.com$/.test(new URL(to).hostname))
@@ -173,7 +194,7 @@ async function enter(c: Connection, w: Partial<Wish>) {
   const f = await discover(to, probe.headers),
     scopes = f.server.scopes?.includes("offline_access") && f.scopes.length ? [...new Set([...f.scopes, "offline_access"])] : f.scopes,
     id = tidyKey(w.clientId);
-  await browse(
+  return browse(
     c,
     as,
     next,
@@ -182,8 +203,10 @@ async function enter(c: Connection, w: Partial<Wish>) {
       client: id ? ownClient(f.server, id, tidyKey(w.clientSecret)) : (redirect) => register(f.server, redirect, scopes),
       scopes,
       resource: f.resource,
+      externalRedirect: remoteRedirect,
     }),
     url,
+    !!remoteRedirect,
   );
 }
 /** Typed in, or the file that Google offers for download, pasted as it is. */
@@ -210,7 +233,7 @@ function restore(c: Connection, text?: string) {
   save(c);
 }
 /** Opens the page and waits for the answer in the background. */
-async function browse(c: Connection, as: Connection, next: Rules, g: Going, url?: string) {
+async function browse(c: Connection, as: Connection, next: Rules, g: Going, url?: string, remote = false): Promise<string | undefined> {
   const before = going.get(c.id);
   going.set(c.id, g);
   before?.cancel();
@@ -238,6 +261,7 @@ async function browse(c: Connection, as: Connection, next: Rules, g: Going, url?
       restore(c, (e as Error).message);
     })
     .finally(() => going.get(c.id) === g && going.delete(c.id));
+  if (remote) return g.url;
   try {
     await openPage(g.url);
   } catch (e) {
@@ -246,6 +270,7 @@ async function browse(c: Connection, as: Connection, next: Rules, g: Going, url?
     restore(c);
     throw e;
   }
+  return undefined;
 }
 /** One small look at every service, so that a missing permission shows now and not in the middle of an agent's work. */
 const LOOK: Record<string, [string, any]> = {
@@ -285,7 +310,7 @@ async function prove(c: Connection, g: Grant): Promise<Pick<Connection, "text"> 
 }
 
 /** Signs in again: the login has ended, or more is to be allowed than before. Until that works, everything stays as it was. */
-export async function login(id: string, w: Partial<Wish> = {}) {
+export async function login(id: string, w: Partial<Wish> = {}): Promise<{ authUrl?: string } | void> {
   const c = need(id);
   if (c.service !== "overleaf") {
     if (w.url && !c.made && service(c.service)!.sign === "any") {
@@ -293,7 +318,8 @@ export async function login(id: string, w: Partial<Wish> = {}) {
       c.url = u.origin;
       await keep(c.id, { access: "", url: u.href } satisfies Grant);
     }
-    return enter(c, w);
+    const authUrl = await enter(c, w);
+    return authUrl ? { authUrl } : undefined;
   }
   const p = c.projects?.[0],
     g: Grant = { access: tidyKey(w.token) || fail("Paste the key from Overleaf"), issuer: BASE },

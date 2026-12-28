@@ -41,7 +41,7 @@ test.each([
   ["echo 'sbatch run.sh' | ssh cluster bash", "sbatch"],
   ["scontrol hold 17", "scontrol hold"],
   ["ssh cluster scontrol -v update JobId=1 TimeLimit=1", "scontrol update"],
-  ["sudo -u ben sbatch y", "sbatch"],
+  ["sudo -u me sbatch y", "sbatch"],
   ["SBATCH_PARTITION=x env A=1 sbatch y", "sbatch"],
   ["ls *.sh | xargs -n 1 -I {} sbatch {}", "sbatch"],
   ["find . -name '*.sh' -exec sbatch {} \\;", "sbatch"],

@@ -78,7 +78,7 @@ export class LocalDriver implements Driver {
         if (!o.effort && r.t !== "say" && r.effort) this.effort = r.effort;
       }
     this.model ||= caps().defaultModel || "";
-    if (!this.model) throw new Error("Add a model server in Settings › Local models first");
+    if (!this.model) throw new Error("Add a model server in Settings › Agents › Local models first");
     // Before anything is written: a session that cannot begin leaves no trace. A model that Baton starts itself is started with the first answer.
     const c = ahead(this.model) ?? (await choose(this.model)),
       head = (id: string): Rec => ({

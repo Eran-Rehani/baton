@@ -159,7 +159,11 @@ test("started again, Baton still knows the servers, the models and every convers
   S.clear();
   await up();
   expect(S.get(u)).toMatchObject({ title: "remember me", account: "local", turns: 1, model: "mac-ollama/smart:latest" });
-  expect(await items(u)).toEqual(before);
+  // What stands in the window has its time from the hub, what comes back has it from the file: they can be a millisecond apart.
+  const after = await items(u),
+    bare = (l: any[]) => l.map(({ ts: _, ...x }) => x);
+  expect(bare(after)).toEqual(bare(before));
+  for (const [k, x] of after.entries()) expect(Math.abs(x.ts - before[k].ts)).toBeLessThan(1000);
   expect((await call("search", { q: "remember" })).some((x: any) => x.uid === u)).toBe(true);
   expect((await call("boot")).caps.local.models).toHaveLength(1);
   expect(models.calls.length).toBe(n); // nothing was asked for all this

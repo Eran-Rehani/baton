@@ -182,8 +182,96 @@ interface St {
     number | null,
     slot?: number,
   ][];
+  /** Last main-chain record uuid seen, and whether this file has an in-place rewind branch. */ lu?: string;
+  br2?: boolean;
 }
 const fresh = (): St => ({ tr: 0, n: 0, tl: 0, cx: 0, r: [] });
+const isMainNode = (r: any) => !r.isSidechain && !r.parent_tool_use_id && typeof r.uuid === "string" && r.uuid.length > 0;
+const parentOf = (r: any): string | null =>
+  typeof r.parentUuid === "string" && r.parentUuid
+    ? r.parentUuid
+    : typeof r.logicalParentUuid === "string" && r.logicalParentUuid
+      ? r.logicalParentUuid
+      : null;
+let cutoffOf: (uid: string) => string | undefined = () => undefined;
+/** Active pending rewind cutoff for a Claude session (set by hub.ts). */
+export const setCutoff = (f: typeof cutoffOf) => {
+  cutoffOf = f;
+};
+/** Walks the main-chain uuid/parentUuid tree of a Claude JSONL file and resolves the active branch. */
+async function activeTree(
+  path: string,
+  cutoff?: string,
+): Promise<{ branched: boolean; active: Set<string>; parents: Set<string>; end: number; leaf: string | null }> {
+  const map = new Map<string, string | null>(),
+    parents = new Set<string>();
+  let branched = false,
+    lastConnected: string | null = null,
+    lastConv: string | null = null,
+    lastMain: string | null = null;
+  const end = await readRecords(path, 0, (r) => {
+    if (!isMainNode(r)) return;
+    const p = parentOf(r);
+    if (p) {
+      if (parents.has(p)) branched = true;
+      parents.add(p);
+    }
+    map.set(r.uuid, p);
+    lastMain = r.uuid;
+    if (r.type === "user" || r.type === "assistant") {
+      lastConv = r.uuid;
+      lastConnected = r.uuid;
+    } else if (p && map.has(p)) {
+      lastConnected = r.uuid;
+    }
+  });
+  const leaf = (cutoff && map.has(cutoff) ? cutoff : null) ?? lastConnected ?? lastConv ?? lastMain;
+  const active = new Set<string>();
+  for (let cur = leaf; cur && !active.has(cur); cur = map.get(cur) ?? null) active.add(cur);
+  return { branched, active, parents, end, leaf };
+}
+/**
+ * To where a conversation goes back when a safety check has stopped it: before the message that was stopped, or before the last step, whose
+ * results were on their way to the model. As long as that is part of it, everything after it is stopped as well. "words": the owner's messages
+ * that go with it. Null: there is no such place, because the conversation begins there or has just been summarized.
+ */
+export async function beforeStop(path: string): Promise<{ at: string; words: string[] } | null> {
+  const { active } = await activeTree(path);
+  let last: { id: string; before: string | null; end: string; step: boolean } | null = null,
+    words: { id: string; before: string | null; turn: boolean }[] = [];
+  await readRecords(path, 0, (r) => {
+    if (!isMainNode(r) || !active.has(r.uuid)) return;
+    const m = r.message || {},
+      a = r.attachment || {},
+      blocks: any[] = Array.isArray(m.content) ? m.content : [];
+    if (r.subtype === "compact_boundary") {
+      last = null;
+      words = [];
+    } else if (r.type === "assistant") {
+      // Half an answer that was stopped counts as little as the message that says so.
+      if (m.model === "<synthetic>" || r.isApiErrorMessage || m.stop_reason === "refusal") return;
+      if (last?.id !== m.id) last = { id: m.id, before: parentOf(r), end: r.uuid, step: false };
+      last!.end = r.uuid;
+      last!.step ||= blocks.some((b) => b.type === "tool_use");
+      words = [];
+    } else if (a.type === "blocked_prompts_withdrawn") words = words.filter((w) => !a.prompts?.includes(w.id));
+    else if (a.type === "queued_command" && a.commandMode !== "task-notification" && (a.origin?.kind ?? "human") === "human")
+      words.push({ id: a.source_uuid || r.uuid, before: null, turn: false });
+    else if (
+      r.type === "user" &&
+      !r.isMeta &&
+      !r.isCompactSummary &&
+      !blocks.some((b) => b.type === "tool_result") &&
+      ["human", "sdk"].includes(r.origin?.kind ?? "human") &&
+      !/^\s*<(?:task-notification|command-name|local-command)/.test(typeof m.content === "string" ? m.content : "")
+    )
+      words.push({ id: r.uuid, before: parentOf(r), turn: true });
+  });
+  const l = last as { before: string | null; end: string; step: boolean } | null,
+    turn = words.find((w) => w.turn),
+    at = turn ? turn.before : l && (l.step ? l.before : l.end);
+  return at ? { at, words: words.map((w) => w.id) } : null;
+}
 export interface FileRef {
   path: string;
   account: Account;
@@ -278,9 +366,15 @@ async function indexOne(f: FileRef): Promise<string | null> {
     d[5] += msg;
     delta.set(k, d);
   };
+  let maybeBranched = false;
   const end = await readRecords(f.path, from, (r) => {
     const at = r.timestamp ? Date.parse(r.timestamp) : 0;
     if (!f.sub) {
+      if (isMainNode(r)) {
+        const p = parentOf(r);
+        if (r.type === "user" && p && ((from > 0 && !st.lu) || (st.lu && p !== st.lu))) maybeBranched = true;
+        st.lu = r.uuid;
+      }
       if (r.type === "custom-title" && r.customTitle) {
         st.t = r.customTitle;
         st.tr = 4;
@@ -372,7 +466,69 @@ async function indexOne(f: FileRef): Promise<string | null> {
     st.r.push([m.id, day, m.model, ...v, slot]);
     if (st.r.length > 24) st.r.shift();
   });
+  let clearFts = false;
+  const cut = f.sub ? undefined : cutoffOf(f.uid);
+  if (!f.sub && (maybeBranched || st.br2 || cut)) {
+    const tree = await activeTree(f.path, cut);
+    st.br2 = tree.branched || undefined;
+    if (tree.branched || (cut && tree.active.size)) {
+      clearFts = true;
+      texts.length = 0;
+      st.n = 0;
+      st.tl = 0;
+      st.fp = undefined;
+      st.pv = undefined;
+      st.cx = 0;
+      st.tm = undefined;
+      await readRecords(f.path, 0, (r) => {
+        if (isMainNode(r) && !tree.active.has(r.uuid)) return;
+        const at = r.timestamp ? Date.parse(r.timestamp) : 0;
+        if (!at) return;
+        if (r.type === "user" && st.tm?.length && Array.isArray(r.message?.content))
+          for (const b of r.message.content)
+            if (b.type === "tool_result" && st.tm!.some((t) => t.id === b.tool_use_id))
+              st.tm = b.is_error ? st.tm!.filter((t) => t.id !== b.tool_use_id) : named(st.tm!, b.tool_use_id, JSON.stringify(b.content));
+        if (r.type === "user" && !r.isSidechain && !r.isMeta && !r.isCompactSummary) {
+          const c = r.message?.content,
+            raw =
+              typeof c === "string"
+                ? c
+                : (c || [])
+                    .filter((b: any) => b.type === "text")
+                    .map((b: any) => b.text)
+                    .join("\n");
+          const kind = r.origin?.kind;
+          if (raw?.trim() && (!kind || kind === "human" || kind === "sdk") && !/^\[Request interrupted/.test(raw)) {
+            const { text } = cleanPrompt(raw);
+            if (text) {
+              st.n++;
+              if (!st.fp && !/^\/(clear|model|login|logout|config|usage|status|effort|exit|resume|mcp)\b/.test(text))
+                st.fp = clip(text, 1200);
+              texts.push([r.uuid, "user", at, text]);
+            }
+          }
+        }
+        if (r.type === "system" && r.subtype === "compact_boundary" && !r.isSidechain) st.cx = afterSummary(r.compactMetadata);
+        if (r.type !== "assistant" || !r.message || r.isSidechain) return;
+        const m = r.message,
+          u = m.usage;
+        (Array.isArray(m.content) ? m.content : []).forEach((b: any, i: number) => {
+          if (b.type === "tool_use") {
+            st.tl++;
+            if (/^(ScheduleWakeup|Cron(Create|Delete))$/.test(b.name)) st.tm = track(st.tm || [], b, at);
+          }
+          if (b.type === "text" && b.text?.trim() && m.model !== "<synthetic>") {
+            st.pv = clip(b.text.trim(), 400);
+            texts.push([`${m.id}:${r.apiBlockIndex ?? i}`, "assistant", at, b.text]);
+          }
+        });
+        if (u && m.model && m.model !== "<synthetic>")
+          st.cx = (u.input_tokens || 0) + (u.output_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      });
+    }
+  }
   db.transaction(() => {
+    if (clearFts) fts.clear(f.uid);
     for (const id of counted) db.query("INSERT OR IGNORE INTO seen VALUES(?,?)").run(id, f.path);
     const q = db.query(
       "INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(src,day,model) DO UPDATE SET tin=tin+excluded.tin,tout=tout+excluded.tout,tcr=tcr+excluded.tcr,tcw=tcw+excluded.tcw,cost=CASE WHEN cost IS NULL OR excluded.cost IS NULL THEN NULL ELSE cost+excluded.cost END,msgs=msgs+excluded.msgs",
@@ -478,28 +634,132 @@ export function pruneMissing(files: FileRef[], ids: string[]) {
 export class ClaudeTranscript extends Transcript {
   private parser = new ClaudeParser();
   private offset = 0;
+  private syncedHistory = false;
   private busy = shared<Item[]>();
-  constructor(public path: string) {
+  private parents = new Set<string>();
+  private branched = false;
+  /** Pending in-place rewind leaf: hide later records until a replacement branch is written to disk. */
+  private cutoff?: string;
+  /** File byte size when a replacement message was sent; any main-chain user/assistant past this supersedes cutoff. */
+  private branchFrom = -1;
+  constructor(
+    public path: string,
+    cutoff?: string,
+  ) {
     super();
+    this.cutoff = cutoff;
+  }
+  /** Immediately show the rewound conversation ending at `at`, hiding later records until a new branch is written. */
+  rewindTo(at: string, before: Item[]) {
+    this.cutoff = at;
+    this.branchFrom = -1;
+    this.branched = true;
+    this.replace(before);
+    this.moved = true;
+    if (this.path && existsSync(this.path)) {
+      try {
+        this.offset = statSync(this.path).size;
+      } catch {}
+    }
+  }
+  /** The same for a place that is not one of the owner's messages: what comes before it is read from the records. */
+  async cutTo(at: string) {
+    await this.sync(); // one that is under way would otherwise be taken for this
+    this.rewindTo(at, []);
+    return this.busy(() => this.rebuildFromTree());
+  }
+  /** A rewritten message is being sent on the pending rewind branch; drop cutoff as soon as disk writes a new record. */
+  armBranch() {
+    if (!this.cutoff) return;
+    try {
+      this.branchFrom = this.path && existsSync(this.path) ? statSync(this.path).size : 0;
+    } catch {
+      this.branchFrom = 0;
+    }
+  }
+  /** Clear pending rewind cutoff once the replacement turn has landed on disk. */
+  clearCutoff() {
+    this.cutoff = undefined;
+    this.branchFrom = -1;
+  }
+  get pendingCutoff() {
+    return this.cutoff;
   }
   /** Feed a live stream event through the same parser. */
   live(r: any) {
     return this.upsert(this.parser.push(r));
   }
+  private async rebuildFromTree(): Promise<Item[]> {
+    const { active, parents, branched } = await activeTree(this.path, this.cutoff);
+    this.parents = parents;
+    this.branched = branched || !!this.cutoff;
+    const p = new ClaudeParser(),
+      t = new Transcript();
+    this.offset = await readRecords(this.path, 0, (r) => {
+      if (this.branched && isMainNode(r) && !active.has(r.uuid)) return;
+      t.upsert(p.push(r));
+    });
+    this.parser = p;
+    const liveExtras = this.own().filter(
+      (x) => !t.get(x.id) && !this.cutoff && ((x as any).partial || (x.k === "note" && x.id.startsWith("b"))),
+    );
+    const had = this.items.map((x) => x.id),
+      all = [...t.items, ...liveExtras];
+    if (t.items.length) this.syncedHistory = true;
+    this.replace(all);
+    if (had.length !== all.length || had.some((id, i) => all[i]?.id !== id)) this.moved = true;
+    return this.items;
+  }
   override sync(): Promise<Item[]> {
     return this.busy(async () => {
       if (!this.path || !existsSync(this.path)) return [];
-      if (statSync(this.path).size < this.offset) {
+      const size = statSync(this.path).size;
+      if (size < this.offset) {
         this.offset = 0;
+        this.syncedHistory = false;
         this.parser = new ClaudeParser();
+        this.parents.clear();
+        this.branched = false;
         this.replace([]);
         this.moved = true;
       }
-      if (this.offset === 0 && this.items.length) {
+      if (this.cutoff) {
+        if (this.branchFrom >= 0) {
+          if (size > this.branchFrom) {
+            let arrived = false;
+            await readRecords(this.path, this.branchFrom, (r) => {
+              if (isMainNode(r) && (r.type === "user" || r.type === "assistant")) arrived = true;
+            });
+            if (arrived) {
+              this.cutoff = undefined;
+              this.branchFrom = -1;
+              return this.rebuildFromTree();
+            }
+          }
+          return [];
+        }
+        if (this.offset === 0 || size !== this.offset) return this.rebuildFromTree();
+        return [];
+      }
+      if (!this.syncedHistory && this.items.length) {
         // live items came first (new or branched session): put the stored history in front of them
         const p = new ClaudeParser(),
           t = new Transcript();
-        this.offset = await readRecords(this.path, 0, (r) => t.upsert(p.push(r)));
+        let hasBranch = false;
+        this.parents.clear();
+        this.offset = await readRecords(this.path, 0, (r) => {
+          if (isMainNode(r)) {
+            const par = parentOf(r);
+            if (par) {
+              if (this.parents.has(par)) hasBranch = true;
+              this.parents.add(par);
+            }
+          }
+          t.upsert(p.push(r));
+        });
+        if (hasBranch) return this.rebuildFromTree();
+        if (!t.items.length) return [];
+        this.syncedHistory = true;
         this.parser = p;
         const had = this.items.map((x) => x.id),
           all = [...t.items, ...this.own().filter((x) => !t.get(x.id))];
@@ -508,10 +768,20 @@ export class ClaudeTranscript extends Transcript {
         return this.items;
       }
       const out: Item[] = [];
+      let hasBranch = false;
       this.offset = await readRecords(this.path, this.offset, (r) => {
+        if (isMainNode(r)) {
+          const par = parentOf(r);
+          if (par) {
+            if (this.parents.has(par)) hasBranch = true;
+            this.parents.add(par);
+          }
+        }
         const c = this.upsert(this.parser.push(r));
         if (c.length) out.push(...c);
       });
+      if (out.length) this.syncedHistory = true;
+      if (hasBranch) return this.rebuildFromTree();
       return out;
     });
   }

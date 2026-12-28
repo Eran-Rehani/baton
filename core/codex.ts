@@ -189,6 +189,28 @@ export class CodexClient {
     });
     return found;
   }
+  /** The turn that this user message began, or undefined when it began none (e.g. steered into a running turn). */
+  async turnOf(id: string, item: string): Promise<string | undefined> {
+    let found: string | undefined;
+    await this.turns(id, (l) => {
+      for (const t of l) {
+        if (found === undefined && t.items.some((i: any) => i.type === "userMessage" && (i.clientId === item || i.id === item)))
+          found = t.id;
+      }
+    });
+    return found;
+  }
+  /** Replaces the thread's durable history in place with the prefix before `beforeTurnId`. */
+  async revert(id: string, beforeTurnId: string) {
+    try {
+      await (await this.conn()).call("thread/revert", { threadId: id, beforeTurnId }, 30_000);
+    } catch (e) {
+      const msg = (e as Error).message || "";
+      if (/paginated_threads|not supported|unknown method|method not found/i.test(msg))
+        throw new Error("This older Codex session cannot be rewound in place. Use Branch instead.");
+      throw e;
+    }
+  }
   /** Deletes a conversation for good, together with those that it has started inside Codex. Only bin.ts asks for it. */
   async remove(id: string) {
     await (await this.conn()).call("thread/delete", { threadId: id }, 30_000);
@@ -374,6 +396,12 @@ export class CodexTranscript extends Transcript {
     private version: () => number,
   ) {
     super();
+  }
+  /** Immediately show the rewound turns and reload from Codex on the next sync. */
+  rewindTo(before: Item[]) {
+    this.loaded = 0;
+    this.replace(before);
+    this.moved = true;
   }
   /** Items streamed live stay; stored history is (re)read when the thread changed on disk. */
   override async sync() {

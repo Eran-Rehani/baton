@@ -122,7 +122,8 @@ export class Window {
       out = out.map((m) => ({ ...m, text: squeeze(m.text, max) }));
       size = measure(out);
     }
-    if (size > room) throw new Error("The window of this model is too small for this. Choose a larger one in Settings › Local models.");
+    if (size > room)
+      throw new Error("The window of this model is too small for this. Choose a larger one in Settings › Agents › Local models.");
     return { l: out, size };
   }
 }

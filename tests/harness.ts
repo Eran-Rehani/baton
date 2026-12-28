@@ -58,6 +58,7 @@ export async function up() {
       BATON_TOKEN: TOKEN,
       BATON_KEEP: "1",
       BATON_TAILSCALE: join(home, "no-tailscale"), // never the real network
+      BATON_CLAUDE_PROBE: "off",
       ANTHROPIC_API_KEY: "must-not-leak",
       CLAUDE_CODE_SSE_PORT: "1",
       BATON_UI: existsSync(join(import.meta.dir, "../dist/ui/app.js"))
