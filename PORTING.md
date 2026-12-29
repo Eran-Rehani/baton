@@ -120,8 +120,8 @@ largest difference:
 There is no spending limit behind these gates. **Whoever opens one should put a daily budget in its place**, and ask before anything that
 runs by itself may spend.
 
-Capacity: Codex says itself what is left. Most figures of Claude and all of Antigravity come from outside (`core/quota.ts`): from AI Quota Bar, a Mac app,
-and for Antigravity from a script that is not part of this repository.
+Capacity (`core/quota.ts`): Claude Code and Codex say themselves what is left, on every system. AI Quota Bar, a Mac app, only adds to that.
+All figures of Antigravity come from a script that is not part of this repository.
 
 ## Only the owner's taste
 

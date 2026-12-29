@@ -845,6 +845,10 @@ for await (const c of Bun.stdin.stream() as any) {
           ],
           commands: [{ name: "compact", description: "" }],
         });
+      } else if (r.subtype === "get_usage") {
+        // Only where a test has written it down, in the folder of the account.
+        const f = join(process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME!, ".claude"), "usage.json");
+        ok(existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {});
       } else if (r.subtype === "interrupt") {
         if (!open.ask) stop = true; // the real one goes on waiting for an answer to its question
         ok();

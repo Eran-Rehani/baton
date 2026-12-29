@@ -79,7 +79,8 @@ scripts/install.sh    # ~/Applications/Baton.app
 ```
 
 The accounts, folders and machines in `core/config.ts`, `core/machines/index.ts` and `core/systems.ts` are an example setup. Change them to
-your own. Capacity readings come from [AI Quota Bar](https://github.com/MuzzyBear54/ai-quota-bar).
+your own. What is left of a subscription Baton asks Claude Code and Codex itself.
+[AI Quota Bar](https://github.com/MuzzyBear54/ai-quota-bar) is optional: it adds a longer history and says when a Claude login ends.
 
 ## Limits
 

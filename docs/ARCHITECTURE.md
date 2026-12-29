@@ -27,7 +27,7 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
    lease      who leads the research programme; keeps the others from submitting jobs (commands.ts: what a shell line really runs)
    prompts    requests to use again, one list for all windows and phones · prompt.ts: the gaps in them
    copies     separate copies (Git worktrees): what changed, bring in, throw away
-   quota      AI Quota Bar caches + live readings + forecast · advice.ts: which subscription first
+   quota      asks Claude and Codex + live readings + AI Quota Bar + forecast · advice.ts: which subscription first
    ideas      what the owner pours out → entries, by a model (sorting.ts) that is asked single questions (oneshot.ts)
    pictures   made and changed by models on the owner's PC: comfy (the calls), recipes (the workflows), card (who has the graphics card),
               pc (what runs there), tool (what an agent gets)
@@ -67,7 +67,8 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
    page of a machine. This Mac adds a reading of its own counters once a minute, which takes no shell.
 8. **Memory first** (16 GB Mac): idle agents hibernate (process ends, session resumes on the next message), list
    processes are started on demand, WebKit instead of Electron.
-9. **AI Quota Bar remains the quota authority.** Baton keeps its honesty rules: stale is stale; a passed reset is unknown, not 100 %.
+9. **The newest reading counts.** Claude Code (`get_usage`) and Codex (`account/rateLimits/read`) are asked through their own interfaces, without a
+   model call; running sessions and AI Quota Bar, if it is installed, add theirs. Stale is stale; a passed reset is unknown, not 100 %.
    What an old reading does still tell is when a window ends, and that is what the recommendation uses.
 10. **Guardrails are code**, from the owner's written rules: API keys are removed from agent environments; a turn that starts using paid
     overage is stopped; agents stop at the owner's reserve; an account of an institution that the owner keeps apart is refused in personal

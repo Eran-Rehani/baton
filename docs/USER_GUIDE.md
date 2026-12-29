@@ -335,6 +335,11 @@ say what comes of it: used up on Tuesday, or 12% that will expire. The thin dash
 *Use first* marks the account whose week ends soonest: what is left there would be lost first. The line at the top has all weekly resets of the
 next days. Pale values are older than half an hour. *Refresh* asks for new ones and uses no quota.
 
+Baton asks Claude Code and Codex themselves, by itself about every ten minutes and when a window has ended; that calls no model. No other app is
+needed. If [AI Quota Bar](https://github.com/MuzzyBear54/ai-quota-bar) is installed, its readings are used as well, and the newest one counts. It
+adds the history from before Baton and the day on which a Claude login ends. Figures of Antigravity need a script that is not part of Baton;
+without it the page says *No reading yet*.
+
 ## The company's account
 Claude Work works like your other accounts, and what it is used for is up to you. *Settings › Safety › Keep Claude Work apart* changes that with one
 click: then it works in your work folders only, asks elsewhere, and reads nothing from sessions of other accounts. *Baton may choose Claude Work
@@ -387,7 +392,7 @@ summarizes at all. *Its own* is what you have chosen there with `/autocompact`.
 - **What they say:** who it is, what it wants or has done, and the beginning of the text, also on the lock screen. *Show message text* on the
   phone (*Control › This phone*) switches the text off for this phone, *Hide message text* in the Mac's settings for all.
 - **A Claude login that ends soon** is announced four days ahead and once more on the last day, between 9:00 and 21:00, with the command that
-  renews it. Baton takes the date from AI Quota Bar.
+  renews it. Baton takes the date from AI Quota Bar; without that app there is no such notice.
 - **Agents can write to you** when you ask for it: *"Tell me on the phone when the fit has converged."* This rings, and stays on the Now page
   until you put it away.
 - **Scripts on the Mac** can do the same, also while Baton is closed. A message with the same `--key` replaces the one before:
@@ -731,7 +736,8 @@ wherever you are, and you can close it while they work. An agent can do the move
 - **A connection wants a new sign-in**: it says so with a yellow dot. Agents go on without it until then.
 - **Google says that the caller has no permission**: at the sign-in a box was not ticked, or a service is not switched on for your key.
   Sign in again, or make the key again with the link in Baton.
-- **Capacity is stale**: press Refresh on the Capacity page, or check that AI Quota Bar is running (Machines).
+- **Capacity is stale**: press Refresh on the Capacity page. If it stays pale, the agent did not answer: open a session with that account, and see
+  whether it is signed in. An update of Claude Code can also change how it reports its limits; then Baton shows no new figure rather than a wrong one.
 - **The phone does not reach the Mac**: is the Mac awake, is Tailscale on (both sides), does Settings › Devices › iPhone show a problem?
 - **The phone still looks as before an update**: it takes the new page by itself when you open Baton again, unless something unsent is written in it.
   Versions before 4.0 could not do that: close Baton in the app switcher once, and open it again.

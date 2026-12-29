@@ -235,6 +235,7 @@ export const sessions = signal<Map<string, Session>>(new Map()),
   accounts = signal<Account[]>([]),
   caps = signal<Record<string, AccountCaps | null>>({}),
   quotas = signal<Quota[]>([]),
+  /** AI Quota Bar is installed on the Mac that holds the sessions. */ quotaBar = signal(false),
   prefs = signal<Prefs | null>(null),
   links = signal<Link[]>([]),
   ensembles = signal<Ensemble[]>([]),
@@ -372,6 +373,7 @@ async function load() {
     connections.value = b.connections || [];
     messages.value = b.notices || [];
     lease.value = b.lease || null;
+    quotaBar.value = !!b.quotaBar;
     if (b.sleep) sleep.value = b.sleep;
     if (b.history) historyState.value = b.history;
     if (b.suggest) suggestState.value = b.suggest;

@@ -6,7 +6,7 @@ import { Burn, Resets, outlook } from "./Charts.tsx";
 import { pctLeft, plural, when } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { Page } from "./Pages.tsx";
-import { acc, act, clock, expiring, isPhone, isRemote, kept, openCliTerminal, quotas, rpc, sessions, slow } from "./store.ts";
+import { acc, act, clock, expiring, isPhone, isRemote, kept, openCliTerminal, quotaBar, quotas, rpc, sessions, slow } from "./store.ts";
 
 /** The windows that hold for everything an account does: the long one, and the short one. */
 export const mainOf = (q: Quota): { week?: QuotaWindow; five?: QuotaWindow } => ({
@@ -55,10 +55,10 @@ export function Capacity() {
   return (
     <Page
       title="Capacity"
-      info="What is left on each subscription, from AI Quota Bar and from running sessions. The one that resets soonest is marked: use it first, before it expires. Refreshing uses no quota. Faded values are older than 30 minutes."
+      info="What is left on each subscription, as Claude Code and Codex report it. The one that resets soonest is marked: use it first, before it expires. Refreshing uses no quota. Faded values are older than 30 minutes."
       acts={
         <>
-          {!isPhone && !isRemote.value ? (
+          {quotaBar.value && !isPhone && !isRemote.value ? (
             <Btn kind="quiet" icon="ext" title="Open AI Quota Bar" onClick={() => act(rpc("quotabar"))} />
           ) : null}
           <Btn kind="quiet" icon="refresh" title="Refresh" busy={busy} onClick={refresh} />

@@ -888,27 +888,30 @@ export const VERB: Record<string, string> = {
   other: "Using",
 };
 
-/** Model and command list of an account, without a model call or a saved session. */
-export async function probeClaude(a: Account): Promise<AccountCaps> {
-  const bin = which(a.bin);
-  if (!bin) return { models: [], commands: [], access: [], at: Date.now(), error: "Claude Code is not installed" };
+/** Asks Claude Code something about itself: no model call, no saved session. Gives the answer to the last request. */
+async function askClaude(
+  a: Account,
+  bin: string,
+  requests: Record<string, unknown>[],
+  args: string[] = [],
+  cwd = process.env.HOME,
+): Promise<any> {
   const p = Bun.spawn(
-    [bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"],
-    { cwd: process.env.HOME, env: agentEnv(accountEnv(a)), stdin: "pipe", stdout: "pipe", stderr: "ignore" },
-  );
+      [bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", ...args],
+      { cwd, env: agentEnv(accountEnv(a)), stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+    ),
+    last = String(requests.length - 1);
   const kill = setTimeout(() => p.kill(), 20000);
   try {
-    p.stdin.write(JSON.stringify({ type: "control_request", request_id: "i", request: { subtype: "initialize", hooks: null } }) + "\n");
+    requests.forEach((request, i) => p.stdin.write(JSON.stringify({ type: "control_request", request_id: String(i), request }) + "\n"));
     p.stdin.flush();
-    const r = await new Promise<any>((ok, no) => {
+    return await new Promise<any>((ok, no) => {
       jsonLines(p.stdout, (m) => {
-        if (m.type === "control_response")
-          m.response.subtype === "success" ? ok(m.response.response) : no(new Error(String(m.response.error)));
-      }).then(() => no(new Error("closed")));
+        if (m.type !== "control_response") return;
+        if (m.response.subtype !== "success") no(new Error(String(m.response.error)));
+        else if (m.response.request_id === last) ok(m.response.response);
+      }).then(() => no(new Error("closed")), no);
     });
-    return capsFromInit(r);
-  } catch (e: any) {
-    return { models: [], commands: [], access: [], at: Date.now(), error: String(e.message || e) };
   } finally {
     clearTimeout(kill);
     try {
@@ -916,4 +919,43 @@ export async function probeClaude(a: Account): Promise<AccountCaps> {
     } catch {}
     setTimeout(() => p.exitCode === null && p.kill(), 3000);
   }
+}
+const INIT = { subtype: "initialize", hooks: null };
+/** Model and command list of an account, without a model call or a saved session. */
+export async function probeClaude(a: Account): Promise<AccountCaps> {
+  const none = (error: string): AccountCaps => ({ models: [], commands: [], access: [], at: Date.now(), error }),
+    bin = which(a.bin);
+  if (!bin) return none("Claude Code is not installed");
+  try {
+    return capsFromInit(await askClaude(a, bin, [INIT]));
+  } catch (e: any) {
+    return none(String(e.message || e));
+  }
+}
+/**
+ * What Claude Code says about the limits of the subscription, in percent. Only what is understood is taken: a window that is missing or looks
+ * different is left out, so that it goes stale instead of showing a wrong number. Null without a subscription, for example with an API key.
+ */
+export function usageOf(r: any): { plan?: string; windows: { id: string; used: number; resetsAt: number | null; span: number }[] } | null {
+  const l = r?.rate_limits;
+  if (!r?.rate_limits_available || !l) return null;
+  const windows: { id: string; used: number; resetsAt: number | null; span: number }[] = [],
+    add = (w: { id: string; span: number }, used: unknown, resets: unknown) => {
+      const at = resets == null ? null : Date.parse(String(resets));
+      if (typeof used === "number" && used >= 0 && used <= 100 && !Number.isNaN(at)) windows.push({ ...w, used, resetsAt: at });
+    };
+  for (const [k, w] of Object.entries(WINDOWS)) if (l[k]) add(w, l[k].utilization_precise ?? l[k].utilization, l[k].resets_at);
+  const fable = (Array.isArray(l.limits) ? l.limits : []).find(
+    (x: any) => x?.kind === "weekly_scoped" && /^fable\b/i.test(x.scope?.model?.display_name || ""),
+  );
+  if (fable) add({ id: "claude.weekly.fable", span: 10080 }, fable.percent_precise ?? fable.percent, fable.resets_at);
+  const plan = typeof r.subscription_type === "string" && r.subscription_type;
+  return { plan: plan ? `Claude ${plan[0].toUpperCase()}${plan.slice(1)}` : undefined, windows };
+}
+/** The limits of an account. Without its settings, hooks and servers, in an empty folder: this runs every few minutes. */
+export async function claudeUsage(a: Account) {
+  const bin = which(a.bin);
+  if (!bin) return null;
+  const bare = ["--strict-mcp-config", "--setting-sources", ""];
+  return usageOf(await askClaude(a, bin, [INIT, { subtype: "get_usage" }], bare, ensureDir(join(DATA, "probe"))));
 }

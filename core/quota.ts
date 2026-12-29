@@ -1,11 +1,15 @@
-// Capacity per account. AI Quota Bar is the authority: its caches, history and on-demand probe. Sessions run by Baton add live readings.
+// Capacity per account. The newest reading counts, wherever it comes from: sessions run by Baton, Claude Code and Codex themselves when Baton asks
+// them, and AI Quota Bar (its caches, history and on-demand probe) if it is installed. Antigravity's figures come from outside only.
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { POOL, atReserve, byExpiry, outlook, type Ranked } from "./advice.ts";
+import { claudeUsage } from "./claude-driver.ts";
+import { codexClient } from "./codex.ts";
 import { account, accounts, prefs, quotaBarApp, quotaBarData } from "./config.ts";
 import { db, kv } from "./db.ts";
 import { capsOf, emit, guardReserve, setReserve } from "./hub.ts";
 import { folderVerdict } from "./policy.ts";
+import { standby } from "./standby.ts";
 import type { Quota, QuotaWindow } from "./types.ts";
 import { HOME, log, now, readJson, run, shared } from "./util.ts";
 
@@ -298,39 +302,81 @@ export function history(acc: string, hours = 24 * 7) {
     .query("SELECT window id,at,used,resetsAt FROM quota_samples WHERE account=? AND at>? ORDER BY at")
     .all(acc, now() - hours * 3600_000);
 }
-const probing = shared<boolean>();
-/** Zero-inference refresh of every provider through AI Quota Bar's own acceptance probe. */
-export function probe(): Promise<boolean> {
-  return probing(async () => {
-    try {
-      const bin = join(quotaBarApp, "Contents/MacOS/AIQuotaBar");
-      if (!existsSync(bin)) return readCaches();
-      const r = await run([bin, "--probe"], { timeout: 40000 }),
-        j = JSON.parse(r.out.slice(r.out.indexOf("{")));
-      for (const s of j.snapshots || []) {
-        const a = byKey(s.id) || (/^antigravity/.test(s.id) ? byKey("antigravity") : undefined);
-        if (!a || s.health !== "ok") continue;
-        if (s.subtitle && !/^antigravity/.test(s.id)) x(a.id).plan = s.subtitle;
-        for (const w of s.windows || []) {
-          const id = w.id.replace("openai.codex.primary", "codex.session").replace("openai.codex.secondary", "codex.weekly");
-          if (W[id] && w.remainingFraction != null)
-            put(a.id, id, {
-              used: (1 - w.remainingFraction) * 100,
-              resetsAt: t(w.resetsAt),
-              at: t(w.observedAt || s.observedAt)!,
-              source: "AI Quota Bar",
-              span: w.windowDuration ? w.windowDuration / 60 : W[id].span,
-            });
-        }
+/** Zero-inference refresh of every provider through AI Quota Bar's own acceptance probe. Without the app: only what lies there. */
+async function askBar(): Promise<boolean> {
+  try {
+    const bin = join(quotaBarApp, "Contents/MacOS/AIQuotaBar");
+    if (!existsSync(bin)) return readCaches();
+    const r = await run([bin, "--probe"], { timeout: 40000 }),
+      j = JSON.parse(r.out.slice(r.out.indexOf("{")));
+    for (const s of j.snapshots || []) {
+      const a = byKey(s.id) || (/^antigravity/.test(s.id) ? byKey("antigravity") : undefined);
+      if (!a || s.health !== "ok") continue;
+      if (s.subtitle && !/^antigravity/.test(s.id)) x(a.id).plan = s.subtitle;
+      for (const w of s.windows || []) {
+        const id = w.id.replace("openai.codex.primary", "codex.session").replace("openai.codex.secondary", "codex.weekly");
+        if (W[id] && w.remainingFraction != null)
+          put(a.id, id, {
+            used: (1 - w.remainingFraction) * 100,
+            resetsAt: t(w.resetsAt),
+            at: t(w.observedAt || s.observedAt)!,
+            source: "AI Quota Bar",
+            span: w.windowDuration ? w.windowDuration / 60 : W[id].span,
+          });
       }
-      publish();
-      return true;
-    } catch (e) {
-      log("quota probe", e as Error);
-      return readCaches();
     }
-  });
+    publish();
+    return true;
+  } catch (e) {
+    log("quota probe", e as Error);
+    return readCaches();
+  }
 }
+/** A reading is asked for again at this age, well before it counts as stale. */
+const OLD = Number(process.env.BATON_QUOTA_MS) || 10 * 60_000;
+const asked = new Map<string, number>(),
+  failed = new Map<string, string>();
+/**
+ * How old the oldest reading of an account is. A running session renews the main windows, but not the one of a single model. A window that has
+ * ended says nothing any more, and neither does an account without a reading.
+ */
+const age = (id: string) => {
+  const l = [...(data.get(id)?.values() || [])];
+  return l.length ? now() - Math.min(...l.map((r) => (r.resetsAt != null && r.resetsAt <= now() ? 0 : r.at))) : Infinity;
+};
+/** Asks Claude Code and Codex themselves. That calls no model and uses no quota. Whoever does not answer keeps the old reading, which goes stale. */
+async function askAgents(which: (id: string) => boolean) {
+  const l = accounts.filter((a) => ["claude", "codex"].includes(a.provider) && a.enabled && a.installed && !a.signedOut && which(a.id));
+  await Promise.all(
+    l.map(async (a) => {
+      asked.set(a.id, now());
+      try {
+        if (a.provider === "codex") await codexClient(a).readLimits();
+        else {
+          const u = await claudeUsage(a);
+          if (u?.plan) x(a.id).plan ??= u.plan;
+          for (const w of u?.windows || []) put(a.id, w.id, { ...w, at: now(), source: "Claude Code" });
+        }
+        failed.delete(a.id);
+      } catch (e) {
+        const why = String((e as Error).message || e);
+        if (failed.get(a.id) !== why) log("quota", a.id, why); // once, not every ten minutes
+        failed.set(a.id, why);
+      }
+    }),
+  );
+  if (l.length) publish();
+}
+const probing = shared<boolean>();
+/** New readings of every account, because somebody wants them now. What is less than a minute old is new enough. */
+export const probe = (): Promise<boolean> =>
+  probing(async () => {
+    const ok = await askBar();
+    await askAgents((id) => age(id) >= 60_000);
+    return ok;
+  });
+/** By itself: only what gets old, and each account once in that time, also when it does not answer. The Mac that leads does it for both. */
+const renew = () => (standby() == null ? askAgents((id) => age(id) >= OLD && now() - (asked.get(id) || 0) >= OLD) : Promise.resolve());
 /** Accounts in the order in which to use them for this folder: see advice.ts. */
 export const rank = (cwd: string): Ranked[] =>
   quotas()
@@ -352,5 +398,6 @@ export function beginQuota() {
   db.query("DELETE FROM quota_samples WHERE at<? OR at>?").run(now() - 60 * 86400_000, now() + AHEAD);
   readCaches();
   setInterval(() => readCaches() || publish(), 20_000);
-  setTimeout(() => probe(), 1500);
+  setTimeout(() => askBar().then(renew), 1500);
+  setInterval(renew, Math.min(OLD, 60_000));
 }

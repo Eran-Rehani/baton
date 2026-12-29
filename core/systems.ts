@@ -222,7 +222,7 @@ const bar: M = async () => {
     label: "AI Quota Bar",
     state: r.code ? "warn" : "ok",
     value: r.code ? "Not running" : "Running",
-    detail: "Source of the capacity readings.",
+    detail: "Adds to the capacity readings: when a sign-in ends, and the history.",
     action: { id: "quotabar", label: "Open" },
   };
 };
