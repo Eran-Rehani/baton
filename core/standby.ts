@@ -4,6 +4,7 @@
 import { statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { computerName } from "./desktop.ts";
 import type { Trigger } from "./types.ts";
 import { DATA, readJson } from "./util.ts";
 
@@ -38,9 +39,4 @@ export const elsewhere = (t: Trigger): boolean => {
 let named = "";
 /** This Mac as its owner calls it, for the windows of other Macs. */
 export const macName = (): string =>
-  (named ||= (
-    process.env.BATON_HOST_NAME ||
-    Bun.spawnSync(["/usr/sbin/scutil", "--get", "ComputerName"]).stdout.toString().trim() ||
-    hostname().replace(/\.local$/i, "") ||
-    "Mac"
-  ).slice(0, 60));
+  (named ||= (process.env.BATON_HOST_NAME || computerName() || hostname().replace(/\.local$/i, "") || "Mac").slice(0, 60));

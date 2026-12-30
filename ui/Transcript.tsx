@@ -1,6 +1,6 @@
-import { Fragment } from "preact";
+import { Fragment, createContext } from "preact";
 import { memo } from "preact/compat";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { DiffFile, Item, Session, Todo } from "../core/types.ts";
 import { ATTACHED, RULES_AT, TAG, TAG_IDEA } from "../core/wording.ts";
 import { Beat, Btn, Skel, State, Steps, openLink } from "./bits.tsx";
@@ -20,6 +20,7 @@ import {
   modal,
   more,
   openFileOnMac,
+  pathExists,
   recapOf,
   rpc,
   sessions,
@@ -42,10 +43,30 @@ export const copy = (s: string) =>
     () => toast("Copied"),
     () => toast("Copy failed", "error"),
   );
+/** Whether the paths in a text are those of the Mac that Baton works on. In a session on another machine they are not. */
+export const OnMac = createContext(true);
 export function Md({ text, live, cwd }: { text: string; live?: boolean; cwd?: string }) {
-  const html = useMemo(() => markdown(text, live), [text, live]);
+  const html = useMemo(() => markdown(text, live), [text, live]),
+    box = useRef<HTMLDivElement>(null),
+    onMac = useContext(OnMac);
+  // Not while it is being written: half a path may be a folder.
+  useLayoutEffect(() => {
+    if (live || isPhone || !onMac) return;
+    for (const a of box.current!.querySelectorAll<HTMLElement>("a[data-path]:not([href])")) {
+      const path = a.dataset.path!,
+        full = /^[/~]/.test(path);
+      if (!full && !cwd) continue;
+      const p = full ? path : `${cwd}/${path.replace(/^(?:\.\/)+/, "")}`;
+      pathExists(p).then((yes) => {
+        if (!yes) return;
+        a.setAttribute("href", p.split("/").map(encodeURIComponent).join("/"));
+        a.title = p;
+      });
+    }
+  }, [html, live, onMac, cwd]);
   return (
     <div
+      ref={box}
       class="md"
       dir="auto"
       onClick={(e) => {
@@ -863,23 +884,26 @@ export function AgentTranscript({ uid, agent }: { uid: string; agent: string }) 
   }, []);
   if (e) return <p class="quiet">{e}</p>;
   if (!items) return <Skel />;
+  const s = sessions.value.get(uid);
   return (
-    <div class="col sub">
-      {turns(blocks(items)).map((t) => (
-        <section class="turn">
-          {t.map((b) =>
-            b.t === "user" ? (
-              <User i={b.i} />
-            ) : b.t === "text" ? (
-              <Text i={b.i} cwd="" />
-            ) : b.t === "note" ? (
-              <Note i={b.i} />
-            ) : b.t === "pic" ? null : (
-              <Work items={b.items} live={false} cwd="" uid={uid} />
-            ),
-          )}
-        </section>
-      ))}
-    </div>
+    <OnMac.Provider value={!s?.place}>
+      <div class="col sub">
+        {turns(blocks(items)).map((t) => (
+          <section class="turn">
+            {t.map((b) =>
+              b.t === "user" ? (
+                <User i={b.i} />
+              ) : b.t === "text" ? (
+                <Text i={b.i} cwd={s?.cwd || ""} />
+              ) : b.t === "note" ? (
+                <Note i={b.i} />
+              ) : b.t === "pic" ? null : (
+                <Work items={b.items} live={false} cwd="" uid={uid} />
+              ),
+            )}
+          </section>
+        ))}
+      </div>
+    </OnMac.Provider>
   );
 }

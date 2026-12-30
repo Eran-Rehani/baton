@@ -2,8 +2,9 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { account } from "../config.ts";
+import { show } from "../desktop.ts";
 import * as hub from "../hub.ts";
-import { DATA, log, now, oneLine, rid, run } from "../util.ts";
+import { DATA, log, now, oneLine, rid } from "../util.ts";
 import { service, type Changing, type Connection, type Reading, type Service } from "./catalog.ts";
 import { Failed } from "./client.ts";
 import { Http, address, hangUp, request } from "./http.ts";
@@ -43,8 +44,7 @@ const fail = (why: string): never => {
   throw new Http(why);
 };
 const openPage = async (url: string) => {
-  const r = await run([process.env.BATON_OPEN || "/usr/bin/open", url]);
-  if (r.code) fail("The browser could not be opened");
+  if (await show(url)) fail("The browser could not be opened");
 };
 const tidyKey = (s?: string) => (s || "").trim().replace(/^["']|["']$/g, "");
 

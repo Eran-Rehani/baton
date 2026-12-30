@@ -67,7 +67,9 @@ test("each machine answers in its own way", async () => {
     ["cpu-all", 20, 0, 20],
   ]);
   const mac = await settled("mac");
-  expect(mac).toMatchObject({ state: "on", os: expect.stringContaining("macOS") });
+  // This computer is read by the script of its own system.
+  const os = process.platform === "linux" ? readFileSync("/etc/os-release", "utf8").match(/^PRETTY_NAME="?(.*?)"?$/m)![1] : "macOS";
+  expect(mac).toMatchObject({ state: "on", os: expect.stringContaining(os) });
   expect(mac.mem.used).toBeGreaterThan(1e9);
   expect(mac.mem.used).toBeLessThanOrEqual(mac.mem.total);
   expect(mac.cpu.cores).toBeGreaterThan(1);

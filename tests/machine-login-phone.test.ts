@@ -2,15 +2,15 @@
 // storage or logging, and clean mobile UI over the real phone gateway.
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeSsh } from "./fake-ssh.ts";
 import { call, data, down, events, extra, home, until, up } from "./harness.ts";
 import { NAME, OWNER, PORT, network, pair, phone, said } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
+import { app, shows } from "./webkit.ts";
 
-const APP = join(import.meta.dir, "../dist/Baton.app/Contents/MacOS/Baton"),
-  uiTest = existsSync(APP) ? test : test.skip,
+const uiTest = shows ? test : test.skip,
   open = join(home, "master-open"),
   PASS = "correct horse phone",
   CODE = "654321";
@@ -145,10 +145,12 @@ uiTest(
   "iPhone UI: restores Cluster connection with native masked password & OTP prompts and closes sheet on success",
   async () => {
     rmSync(open, { force: true });
-    await call("machines", { force: true });
-    await Bun.sleep(3100);
-    await call("machines", { force: true });
-    await until(() => machine()?.state === "locked", 9000);
+    // It is not asked twice within three seconds of its last answer, so it is asked until it has noticed.
+    for (let i = 0; machine()?.state !== "locked" && i < 40; i++) {
+      await call("machines", { force: true });
+      await Bun.sleep(300);
+    }
+    expect(machine()?.state).toBe("locked");
 
     const shot = join(home, `cluster-phone-${crypto.randomUUID().slice(0, 6)}.png`),
       js = `
@@ -186,7 +188,7 @@ uiTest(
       await U(() => !$$(".empty button").some((b) => b.textContent.trim() === "Log in"), 9000);
       R.unlocked = true;
       `,
-      p = Bun.spawn([APP, "--snapshot", px.url + "/", shot, "390x844", "light", LIB + js + "\nreturn JSON.stringify(R);", "0.05"], {
+      p = Bun.spawn([app, "--snapshot", px.url + "/", shot, "390x844", "light", LIB + js + "\nreturn JSON.stringify(R);", "0.05"], {
         stdout: "pipe",
         stderr: "ignore",
       });

@@ -15,7 +15,9 @@ import { Icon } from "./icons.tsx";
 import { Page } from "./Pages.tsx";
 import { useLongPress } from "./Select.tsx";
 import { Grip, Pane } from "./Session.tsx";
+import { TakesLine } from "./Takes.tsx";
 import { Md } from "./Transcript.tsx";
+import { cmd } from "./keys.ts";
 import {
   acc,
   accounts,
@@ -42,6 +44,7 @@ import {
   sorter,
   split,
   toast,
+  todo,
   view,
 } from "./store.ts";
 
@@ -53,6 +56,17 @@ const KIND: Record<Kind, [one: string, more: string, icon: string]> = {
 };
 const STAGE: Record<Stage, string> = { open: "Open", started: "Started", done: "Done", away: "Put away" };
 const alive = (i: Idea) => i.stage === "open" || i.stage === "started";
+/** What an open entry still needs, as soon as a proposal was accepted after a conversation. */
+const Readiness = ({ i }: { i: Idea }) =>
+  i.stage !== "open" || !i.agreed ? null : i.open.length ? (
+    <span class="tag" title={`Talked about, and still to be decided:\n${i.open.map((q) => `- ${q}`).join("\n")}`}>
+      {i.open.length} open
+    </span>
+  ) : (
+    <span class="tag rdy" title="Talked about, and no question is open: it can be made a project">
+      Ready
+    </span>
+  );
 const iconOf = (i: Idea) => (i.stage === "done" ? "done" : KIND[i.kind][2]);
 const set = (i: Idea, x: Partial<Idea> & { unrelate?: string }) => rpc("ideaSet", { id: i.id, set: x });
 const newest = () => [...ideas.value.values()].sort((a, b) => b.updated - a.updated);
@@ -148,7 +162,7 @@ function Edit({
             e.preventDefault();
             e.stopPropagation();
             end.current(false);
-          } else if (e.key === "Enter" && (one || e.metaKey)) {
+          } else if (e.key === "Enter" && (one || cmd(e))) {
             e.preventDefault();
             end.current(true);
           }
@@ -248,7 +262,7 @@ function PourBox() {
         aria-label="What is on your mind?"
         onInput={(e) => setT((e.target as HTMLTextAreaElement).value)}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || !e.metaKey || e.isComposing) return;
+          if (e.key !== "Enter" || !cmd(e) || e.isComposing) return;
           e.preventDefault();
           send();
         }}
@@ -492,7 +506,7 @@ function Row({ i, all }: { i: Idea; /** Of any state, so it is said. */ all?: bo
         onContextMenu={(e) => isPhone && mayAct.value && e.preventDefault()}
         onClick={(e) => {
           if (hold.swallow()) return;
-          if (choose || (mayAct.value && !isPhone && (e.metaKey || e.shiftKey))) pick(i.id, e.shiftKey);
+          if (choose || (mayAct.value && !isPhone && (cmd(e) || e.shiftKey))) pick(i.id, e.shiftKey);
           else go({ v: "idea", id: i.id });
         }}
       >
@@ -501,6 +515,7 @@ function Row({ i, all }: { i: Idea; /** Of any state, so it is said. */ all?: bo
           <span dir="auto">{line(i.text)}</span>
         </span>
         {i.rewrite && <span class="tag">Proposal</span>}
+        <Readiness i={i} />
         {(i.stage === "started" || (all && i.stage !== "open")) && <span class="tag">{STAGE[i.stage]}</span>}
         <Talks s={i.chat ? sessions.value.get(i.chat) : undefined} />
         <time>{ago(i.updated)}</time>
@@ -579,7 +594,7 @@ export function Ideas() {
                 const n = every.filter(is).length;
                 return {
                   label,
-                  sub: k === "now" ? "Also what has become a project" : undefined,
+                  sub: k === "now" ? "Also those that one agent works through" : undefined,
                   on: k === state.value,
                   off: !n && k !== "now",
                   run: () => (state.value = k),
@@ -697,8 +712,20 @@ function Proposal({ i }: { i: Idea }) {
           {r.note}
         </p>
       )}
-      {l.length ? (
+      {l.length || r.answered?.length ? (
         <dl>
+          {r.answered?.length ? (
+            <>
+              <dt>Answered</dt>
+              <dd>
+                {r.answered.map((x) => (
+                  <p class="pre" dir="auto">
+                    <span class="quiet">{x.q}</span> {x.a}
+                  </p>
+                ))}
+              </dd>
+            </>
+          ) : null}
           {l.map(([label, a, b]) => (
             <>
               <dt>{label}</dt>
@@ -864,6 +891,7 @@ function Entry({ i }: { i: Idea }) {
         )}
         <CategoryPick i={i} />
         {i.stage !== "open" && <span class="tag">{STAGE[i.stage]}</span>}
+        <Readiness i={i} />
         <span class="sp" />
         <time title={`Written ${new Date(i.at).toLocaleString("en-GB")}`}>{when(i.at)}</time>
       </div>
@@ -892,7 +920,9 @@ function Entry({ i }: { i: Idea }) {
           <>
             <dt>Model</dt>
             <dd class="id-takes">
-              <Edit one v={i.setup} place="Add" on={(setup) => set(i, { setup })} />
+              <Edit one v={i.setup} place="Add" on={(setup) => set(i, { setup })}>
+                <TakesLine v={i.setup} />
+              </Edit>
               {may && (
                 <Btn
                   sm
@@ -1058,7 +1088,8 @@ const remove = (i: Idea) =>
 const push = (ids: string[]) => (modal.value = { m: "push", ids });
 function EntryActs({ i }: { i: Idea }) {
   if (!mayAct.value) return null;
-  const on = alive(i);
+  const on = alive(i),
+    listed = todo.value.some((x) => x.idea === i.id);
   return (
     <div class="acts">
       <Btn
@@ -1080,6 +1111,13 @@ function EntryActs({ i }: { i: Idea }) {
           i.stage === "away"
             ? { label: "Take it out again", icon: "undo", run: () => stage(i, i.session ? "started" : "open") }
             : { label: "Put away", icon: "archive", run: () => stage(i, "away") },
+          !isPhone &&
+            i.stage === "open" &&
+            !listed && {
+              label: "Put on the to-do list",
+              icon: "todo",
+              run: () => act(rpc("todoPush", { idea: i.id }), "On the to-do list"),
+            },
           !isPhone && { label: "Put into another entry…", icon: "copy", run: () => (modal.value = { m: "merge", id: i.id }) },
           !isPhone && "-",
           !isPhone && { label: "Delete", icon: "x", danger: true, run: () => remove(i) },

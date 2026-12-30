@@ -1736,7 +1736,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         add(e, "Quote Selection", "quote", "'")
         add(e, "Make a Picture", "picture", "p")
         let v = menu("View")
-        for (i, x) in [("Now", "now"), ("Relay", "relay"), ("Capacity", "capacity"), ("Insights", "insights"), ("Machines", "systems"), ("Connections", "connections"), ("Ideas", "ideas")]
+        for (i, x) in [("Now", "now"), ("Relay", "relay"), ("Capacity", "capacity"), ("Insights", "insights"), ("Machines", "systems"), ("Connections", "connections"), ("Ideas", "ideas"), ("To Do", "todo")]
             .enumerated()
         { add(v, x.0, x.1, String(i + 1)) }
         v.addItem(.separator())

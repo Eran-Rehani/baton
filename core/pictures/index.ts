@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { prefs } from "../config.ts";
 import * as hub from "../hub.ts";
 import { Lost } from "../local/net.ts";
+import { LINUX } from "../os.ts";
 import * as priv from "../private.ts";
 import { DATA, clip, ensureDir, log, now, readJson, run, sleep, writeJson } from "../util.ts";
 import { Taken, clear, pc, tidy, withComfy, type Turn } from "./card.ts";
@@ -90,8 +91,23 @@ async function store(uid: string, p: Picture, bytes: Uint8Array): Promise<void> 
   Object.assign(p, { w: x.w, h: x.h });
   await shrink(f, join(dir, `${p.n}.jpg`), Math.max(x.w, x.h) > SMALL ? ["-Z", String(SMALL)] : []);
 }
+/** What `sips` does on a Mac, with what Bun can do itself. `how` is one of its two ways to say the size, or nothing. */
+async function convert(f: string, to: string, how: string[], format: string) {
+  try {
+    let i = new Bun.Image(f);
+    const [a, b] = how.slice(1).map(Number);
+    if (how[0] === "-Z") i = i.resize(a, a, { fit: "inside", withoutEnlargement: true });
+    else if (how[0] === "--resampleHeightWidth") i = i.resize(b, a, { fit: "fill" }); // the height comes first there
+    writeFileSync(to, await (format === "png" ? i.png() : i.jpeg({ quality: 82 })).bytes(), { mode: 0o600 });
+    return true;
+  } catch (e) {
+    log("pictures", e as Error);
+    return false;
+  }
+}
 /** A smaller copy, or one in another format. Without it the picture itself is shown. */
 async function shrink(f: string, to: string, how: string[], format = "jpeg") {
+  if (LINUX) return convert(f, to, how, format);
   const r = await run(
     ["/usr/bin/sips", "-s", "format", format, ...(format === "jpeg" ? ["-s", "formatOptions", "82"] : []), ...how, f, "--out", to],
     {

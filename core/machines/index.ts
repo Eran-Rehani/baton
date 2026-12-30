@@ -4,9 +4,11 @@ import { closeSync, existsSync, openSync, readFileSync, readdirSync, renameSync,
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { kv } from "../db.ts";
+import { show } from "../desktop.ts";
 import { emit } from "../hub.ts";
+import { LINUX } from "../os.ts";
 import { blobs } from "../tools.ts";
-import { DATA, clip, ensureDir, log, now, readJson, run, writeJson } from "../util.ts";
+import { DATA, clip, ensureDir, log, now, readJson, run, which, writeJson } from "../util.ts";
 import { CANCEL, ENDED, FILE, JOB, JOBID, LIST, LOG, PEEK, STATUS, file, isClosed, job, list, outcome, read } from "./probe.ts";
 import * as agents from "./agents.ts";
 import { address, ask, b64, behind, interactive, open, scp } from "./ssh.ts";
@@ -17,7 +19,7 @@ const FILE_ = join(DATA, "machines.json");
 /** Results of a blind study must not be seen before they are scored, wherever a copy lies. */
 const CLOSED = ["sealed-runs", "embargo"];
 const KNOWN: Place[] = [
-  { id: "mac", name: "This Mac", kind: "mac" },
+  { id: "mac", name: "This Mac", kind: LINUX ? "linux" : "mac" },
   {
     id: "cluster",
     name: "Cluster",
@@ -124,7 +126,7 @@ async function look(p: Place): Promise<void> {
     try {
       next = { ...next, ...read(p, r.out), state: "on" };
       // This Mac's own counters follow at once. What is asked for on another one only knows an average.
-      if (p.kind === "mac" && !p.ssh && next.cpu) next.cpu = { ...next.cpu, load: use.load() ?? next.cpu.load };
+      if (!p.ssh && next.cpu) next.cpu = { ...next.cpu, load: use.load() ?? next.cpu.load };
       use.keep(p.id, next);
     } catch (e) {
       log("machine", p.id, e as Error);
@@ -142,7 +144,7 @@ export function refresh(force = false, only?: string): Machine[] {
     if ((only && p.id !== only) || asking.has(p.id)) continue;
     const m = seen.get(p.id),
       // a machine that is off is not asked at every look: each try takes seconds
-      wait = (m?.state === "off" ? 60 : EVERY[p.kind]) * 1000;
+      wait = (m?.state === "off" ? 60 : p.ssh ? EVERY[p.kind] : EVERY.mac) * 1000;
     if (m && now() - m.at < (force ? 3000 : wait)) continue;
     asking.set(
       p.id,
@@ -224,7 +226,7 @@ export function beginMachines() {
   loadPlaces();
   use.load(); // from here on it counts
   setInterval(() => {
-    const own = places.find((p) => p.kind === "mac" && !p.ssh);
+    const own = places.find((p) => !p.ssh);
     if (own) use.self(own.id).catch((e) => log("machine", own.id, e as Error));
     for (const id of new Set(watches().map((w) => w.machine))) {
       const m = seen.get(id);
@@ -335,7 +337,7 @@ export async function fetchFile(id: unknown, path: unknown, destDir?: string): P
     throw new Error(`Copying failed: ${clip(c.err.trim().split("\n").at(-1) || "no answer", 160)}`);
   }
   renameSync(part, to);
-  if (!destDir && !process.env.BATON_KEEP) await run(["/usr/bin/open", "-R", to]); // not in tests or remote staging
+  if (!destDir && !process.env.BATON_KEEP) await show(to, "reveal"); // not in tests or remote staging
   return to;
 }
 
@@ -376,7 +378,8 @@ export const agentsThere = (id: unknown) => {
   const p = place(id);
   return agents.takes(p) ? agents.look(p) : Promise.resolve({ installed: false, why: "Agents cannot work on this machine", accounts: {} });
 };
-const MOONLIGHT = "/Applications/Moonlight.app/Contents/MacOS/Moonlight";
+const MOONLIGHT = () =>
+  LINUX ? which("moonlight") || which("moonlight-qt") : ["/Applications/Moonlight.app/Contents/MacOS/Moonlight"].find((p) => existsSync(p));
 export async function screen(id: unknown, remote = false): Promise<{ remote: true; kind: string; host: string; app?: string } | undefined> {
   const p = place(id);
   if (!p.screen || !p.ssh) throw new Error("No screen on this machine");
@@ -388,17 +391,21 @@ export async function screen(id: unknown, remote = false): Promise<{ remote: tru
     return { remote: true, kind: p.screen.kind, host, app: p.screen.app };
   }
   if (p.screen.kind === "moonlight") {
-    if (!existsSync(MOONLIGHT)) throw new Error("Moonlight is not installed");
-    Bun.spawn([MOONLIGHT, "stream", host, p.screen.app || "Desktop"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+    const bin = MOONLIGHT();
+    if (!bin) throw new Error("Moonlight is not installed");
+    Bun.spawn([bin, "stream", host, p.screen.app || "Desktop"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
     return;
   }
-  if (p.screen.kind === "vnc") return void (await run(["/usr/bin/open", `vnc://${host}`]));
+  if (p.screen.kind === "vnc") {
+    if ((await show(`vnc://${host}`)) && LINUX) throw new Error("A program for remote screens is needed, for example Remmina");
+    return;
+  }
   // The machine shows its screen to itself only; a tunnel brings it here while the connection is open.
   const port = 13389,
     t = await run(behind(p, `127.0.0.1:${port}:127.0.0.1:3389`), { timeout: 12_000 });
   if (t.code && !/address already in use|forwarding failed/i.test(t.err)) throw new Error(`${p.name} is not reachable`);
-  const o = await run(["/usr/bin/open", `rdp://full%20address=s:127.0.0.1:${port}`]);
-  if (o.code) throw new Error("Windows App is needed to show this screen");
+  if (await show(LINUX ? `rdp://127.0.0.1:${port}` : `rdp://full%20address=s:127.0.0.1:${port}`))
+    throw new Error(LINUX ? "A program for remote screens is needed, for example Remmina" : "Windows App is needed to show this screen");
 }
 /**
  * The owner's own command for a connection with a one-time password. It runs in a terminal inside Baton; what is typed there goes to ssh and
@@ -412,7 +419,7 @@ export async function screen(id: unknown, remote = false): Promise<{ remote: tru
 export function loginCommand(id: unknown): string[] {
   const p = place(id);
   if (!p.login) throw new Error("This machine needs no login");
-  return ["/bin/sh", "-c", `set -m; /bin/stty susp undef dsusp undef; ${process.env.BATON_LOGIN || p.login}`];
+  return ["/bin/sh", "-c", `set -m; /bin/stty susp undef${LINUX ? "" : " dsusp undef"}; ${process.env.BATON_LOGIN || p.login}`];
 }
 /** Is the owner's connection open? If so, the machine is asked at once how it is. */
 export async function connected(id: unknown): Promise<boolean> {

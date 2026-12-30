@@ -2,6 +2,7 @@
 // and build.sh call. Nothing here ends a process: an installer that was replaced or cancelled finds that out itself and gives up.
 import { closeSync, constants, existsSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { LINUX } from "./os.ts";
 import type { Build, Installer, Updates } from "./types.ts";
 import { DATA, HOME, WARY, ensureDir, now, readJson, run, sleep, tilde, writeJson } from "./util.ts";
 import { BUILD } from "./version.ts";
@@ -199,7 +200,17 @@ export async function strangers(): Promise<Updates["strangers"]> {
   return out;
 }
 
-export const updates = async (): Promise<Omit<Updates, "holds">> => ({
+/**
+ * On Linux the package manager installs, and it needs nobody's leave: a program that runs keeps its old file until it ends. So nothing waits, and
+ * no build is looked for. build.json lies beside the program (scripts/linux/build.ts); after an update it is that of the new one.
+ */
+const packaged = (): Build | null => readJson<Build>(join(dirname(process.execPath), "build.json"));
+
+export const updates = async (): Promise<Omit<Updates, "holds">> => {
+  if (LINUX) return { running: BUILD, installed: packaged(), ready: null, installer: null, strangers: [] };
+  return installedHere();
+};
+const installedHere = async (): Promise<Omit<Updates, "holds">> => ({
   running: BUILD,
   installed: buildOf(APP),
   ready: await newest(),

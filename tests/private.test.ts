@@ -7,12 +7,13 @@ import { join } from "node:path";
 import { png, startComfy, type FakeComfy } from "./fake-comfy.ts";
 import { pcAt } from "./fake-pc.ts";
 import { fakeSsh } from "./fake-ssh.ts";
-import { S, TOKEN, call, data, down, events, extra, has, home, items, portOf, restart, until, up } from "./harness.ts";
+import { S, TOKEN, call, data, down, events, extra, gate, has, home, items, portOf, restart, until, up } from "./harness.ts";
 import { fakeTailscale, proxy, type Proxied } from "./phone-proxy.ts";
+import { app, shows } from "./webkit.ts";
 
 const NAME = "priv.tail0.ts.net",
   WHO = "owner@example.org",
-  GPORT = 47700 + Math.floor(Math.random() * 90);
+  GPORT = gate(47700, 90);
 let comfy: FakeComfy,
   localSrv: ReturnType<typeof Bun.serve>,
   px: Proxied,
@@ -429,8 +430,7 @@ describe("private PC pictures & iPhone access", () => {
 });
 
 // Full WebKit UI tests (Mac + iPhone) when dist/Baton.app is built.
-const APP = join(import.meta.dir, "../dist/Baton.app/Contents/MacOS/Baton"),
-  uiTest = existsSync(APP) ? test : test.skip;
+const uiTest = shows ? test : test.skip;
 const LIB = `
 const W = (ms) => new Promise((r) => setTimeout(r, ms));
 const $ = (q, r = document) => r.querySelector(q);
@@ -444,7 +444,7 @@ addEventListener("unhandledrejection", (e) => R.errors.push(String(e.reason)));
 `;
 async function runUi(url: string, size: string, js: string) {
   const shot = join(home, `priv-ui-${crypto.randomUUID().slice(0, 6)}.png`),
-    p = Bun.spawn([APP, "--snapshot", url, shot, size, "light", LIB + js + "\nreturn JSON.stringify(R);", "0.05"], {
+    p = Bun.spawn([app, "--snapshot", url, shot, size, "light", LIB + js + "\nreturn JSON.stringify(R);", "0.05"], {
       stdout: "pipe",
       stderr: "ignore",
     });
@@ -477,7 +477,7 @@ describe("Mac & iPhone UI", () => {
       if (tog) tog.click();
       await U(() => $(".sheet h2")?.textContent.includes("Extra-private"));
       V($(".sheet textarea"), "Mac UI private local hello 5123");
-      (await U(() => B("Start private", $(".sheet")))).click();
+      (await U(() => { const b = B("Start private", $(".sheet")); return !b.disabled && b; })).click(); // first an agent has to be chosen
       await U(() => $(".priv-s"));
       R.title = $(".priv-s .ttl h1")?.textContent.trim();
       R.banner = $(".priv-bar")?.textContent.trim();
@@ -493,7 +493,7 @@ describe("Mac & iPhone UI", () => {
       lock.click();
       await U(() => $(".sheet h2")?.textContent.includes("Private session"));
       V($(".sheet textarea"), "Mac UI window close hello 5124");
-      (await U(() => B("Start private", $(".sheet")))).click();
+      (await U(() => { const b = B("Start private", $(".sheet")); return !b.disabled && b; })).click(); // first an agent has to be chosen
       await U(() => $(".priv-s"));
       await U(() => $$(".say").some((e) => e.textContent.includes("You said Mac UI window close hello 5124")));
       baton.command("windowClosed");
@@ -533,7 +533,7 @@ describe("Mac & iPhone UI", () => {
       const agents = $$(".sheet .ag b").map((b) => b.textContent.trim());
       R.hasWork = agents.some((n) => /claude work/i.test(n));
       V($(".sheet textarea"), "Phone UI private hello 6123");
-      (await U(() => B("Start private", $(".sheet")))).click();
+      (await U(() => { const b = B("Start private", $(".sheet")); return !b.disabled && b; })).click(); // first an agent has to be chosen
       await U(() => $(".priv-s"));
       R.title = $(".priv-s .ttl h1")?.textContent.trim();
       await U(() => $$(".say").some((e) => e.textContent.includes("You said Phone UI private hello 6123")));

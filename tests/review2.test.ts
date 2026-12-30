@@ -1,11 +1,11 @@
 // Regression tests for the second independent review (23 Dec 2026).
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { S, TOKEN, call, data, down, h, home, idle, items, portOf, start, th, until, up } from "./harness.ts";
+import { app, shows } from "./webkit.ts";
 
-const app = join(import.meta.dir, "../dist/Baton.app/Contents/MacOS/Baton");
 const slug = (dir: string, cwd: string) => join(home, dir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
 beforeAll(async () => {
   // A branched copy: same answers, new file. And three kinds of damage that a history folder can really contain.
@@ -110,7 +110,7 @@ test("an image path from a client is not read from disk", async () => {
   });
   expect(r.status).toBe(404); // a picture, but not one of a conversation
 });
-(existsSync(app) ? test : test.skip)(
+(shows ? test : test.skip)(
   "nothing typed is lost, Escape closes one thing at a time, terminals survive",
   async () => {
     const u = await start("opencode", "hello", { model: "paid/big", confirm: ["metered:paid/big"] });

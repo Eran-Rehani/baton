@@ -1,6 +1,6 @@
 // The login to the cluster with the real ssh, through a real gateway. A pretend ssh only does what somebody believed: with it everything
 // worked, while the real one lost every connection at the moment of success. Gateway and cluster are two servers on this Mac that only this
-// test can reach; keys and settings are made for it, and neither the owner's nor the Keychain are used.
+// test can reach; keys and settings are made for it, and neither the owner's nor the Keychain are used. It needs sshd (openssh-server).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -75,6 +75,7 @@ Host *
   IdentitiesOnly yes
   IdentityAgent none
   AddKeysToAgent no
+  IgnoreUnknown UseKeychain
   UseKeychain no
   UserKnownHostsFile ${at("known")}
   GlobalKnownHostsFile /dev/null
@@ -84,7 +85,12 @@ Host *
   // The app's own command line, to the letter: the real ssh with these settings, and its connection in this folder.
   const socket = String.raw`\/tmp\/cluster-%r.sock`;
   writeFileSync(at("ssh"), `#!/bin/bash\nexec /usr/bin/ssh -F ${at("config")} "\${@//${socket}/${at("m.sock")}}"\n`, { mode: 0o755 });
-  writeFileSync(join(home, ".zshrc"), `path=(${dir} $path)\n`);
+  // Where the owner's shell looks: zsh on a Mac, bash on Linux, which reads .profile when it is a login shell.
+  if (process.platform === "linux") Object.assign(extra, { SHELL: "/bin/bash" });
+  writeFileSync(
+    join(home, process.platform === "linux" ? ".profile" : ".zshrc"),
+    process.platform === "linux" ? `PATH=${dir}:$PATH\n` : `path=(${dir} $path)\n`,
+  );
   Object.assign(extra, { BATON_SSH: at("ssh"), BATON_SCP: "/usr/bin/false", BATON_SSH_CONFIG: at("config") });
   await up();
 }, 30000);

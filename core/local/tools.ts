@@ -4,6 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { describeTool, makeDiff, type ToolView } from "../tools.ts";
 import type { DiffFile } from "../types.ts";
 import { HOME, clip, tilde } from "../util.ts";
+import { LINUX } from "../os.ts";
 import { DULL, type Exec, type Ran } from "./exec.ts";
 import { secret, trap, type Box } from "./sandbox.ts";
 import type { ToolSpec } from "./wire.ts";
@@ -84,7 +85,7 @@ const run = (fenced: boolean, more: boolean) =>
   tool(
     "run_command",
     fenced
-      ? `Runs a bash command in the working folder. It runs in a sandbox: no network${more ? ", and it can write only in the working folder" : ", and it can change nothing"}.`
+      ? `Runs a bash command in the working folder. It runs in a sandbox: no network${more && !LINUX ? ", and it can write only in the working folder" : ", and it can change nothing"}.`
       : "Runs a bash command in the working folder.",
     {
       command: S,
@@ -273,7 +274,8 @@ export async function prepare(p: Place, name: string, a: Record<string, any>): P
                 `grep -${s.dir ? "r" : ""}nIH${how} ${[...DULL].map((d) => `--exclude-dir=${quote(d)}`).join(" ")} ${a.include ? `--include=${quote(a.include)}` : ""} -e ${quote(a.pattern)} -- ${s.dir ? "." : quote(basename(path))}`,
                 { cwd: s.dir ? path : resolve(path, ".."), box: { write: [], open: own(open(p)) }, timeout: 30_000, max: 400_000, signal },
               ),
-            r = await grep("E"),
+            // What models write are patterns like "\\d+", which only the grep of a Mac takes with -E.
+            r = await grep(LINUX ? "P" : "E"),
             all = r.code > 1 && !/^\.?\/?[^:\n]+:\d+:/.test(r.out) ? await grep("F") : r, // not a pattern after all: taken as it is
             l = lines(all.out)
               .filter((x) => /:\d+:/.test(x))

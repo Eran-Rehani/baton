@@ -365,7 +365,8 @@ export interface Prefs {
   /** Long conversations are summarized while that is cheap: shortly before a limit, and before their cache expires. */ shrink: boolean;
   /** From how many tokens on Claude Code summarizes; 0: as the owner has set it there. */ compactAt: number;
   /** Only the session that holds the research lease may start, stop or change cluster jobs (lease.ts). */ leaseGuard: boolean;
-  /** Agents may start other agents, so many at a time. */ team: { on: boolean; most: number };
+  /** Agents may start other agents, so many at a time. mid: they are told to choose middle models for them. */
+  team: { on: boolean; most: number; mid: boolean };
   /** The model that sorts ideas, when the owner has chosen one. */ ideas: { account?: string; model?: string };
   /** Whether conversations about ideas search the web and read these sites without asking (sites.ts). */ ideaWeb: {
     on: boolean;
@@ -469,6 +470,7 @@ export interface HistoryPrefs {
   /** Minutes of inactivity before an auto-update runs (default 60). */ quietMin: number;
   /** Consistent Claude model used for History sweeps ("haiku" | "sonnet") on Claude 1 / Claude 2. */ sweepModel: "haiku" | "sonnet";
   /** Consistent Claude model used for Suggestions ("sonnet" | "opus") on Claude 1 / Claude 2. */ suggestModel: "sonnet" | "opus";
+  /** Sessions get short names from a model (names.ts); those that the owner has typed stay. */ names: boolean;
 }
 
 export type HistoryStatus =
@@ -498,7 +500,41 @@ export interface HistoryEntry {
   resolves?: string[];
   done: string;
   open: string;
+  /** What waits for the owner, one action each. Missing in entries from before 28 Dec 2026. */ asks?: HistoryAsk[];
   by: string;
+}
+export interface HistoryAsk {
+  do: string;
+  /** "2026-12-30" or "2026-12-30T09:00" (asks.ts). */ due?: string;
+}
+/** One finding of the picture of all recent sessions (overview.ts). */
+export interface Finding {
+  text: string;
+  /** The sessions it comes from. */ uids: string[];
+  /** When it was last written. */ at: number;
+  /** New or changed with the last look. */ fresh?: true;
+}
+export interface Overview {
+  state: "idle" | "busy" | "err";
+  findings: Finding[];
+  /** When the findings were last written. */ at?: number;
+  /** When somebody last looked whether there is something new. */ checked?: number;
+  by?: string;
+  error?: string;
+}
+/** One line of what waits for the owner (todo.ts). */
+export interface TodoLine {
+  id: string;
+  /** request: an agent stands still until it is answered. question: its last answer ended with one. open: from the History. stuck: it could not go
+   * on after a pause. next, idea: the owner has put it here, from the suggestions or from the ideas. */
+  kind: "request" | "question" | "open" | "stuck" | "next" | "idea";
+  text: string;
+  at: number;
+  /** "2026-12-30" or "2026-12-30T09:00" (asks.ts). */ due?: string;
+  uid?: string;
+  /** The entry of the owner's ideas. */ idea?: string;
+  suggestion?: ContinueSuggestion | FreshSuggestion;
+  /** Only a sentence out of an older History entry. */ rough?: true;
 }
 
 export interface HistoryState {
@@ -517,6 +553,10 @@ export interface HistoryState {
 export type SuggestScope = "all" | "30d" | "7d";
 export type SuggestAction = "send" | "handoff" | "merge" | "idea";
 
+/** What became of a suggestion that is not on the list any more. */
+export const SUGGEST_ENDS = ["dismissed", "started", "saved", "todo"] as const;
+export type SuggestEnd = (typeof SUGGEST_ENDS)[number];
+
 export interface ContinueSuggestion {
   id: string;
   title: string;
@@ -525,6 +565,10 @@ export interface ContinueSuggestion {
   ideaId?: string;
   why: string;
   verified?: string;
+  /** When it was suggested. The list grows, so each one has its own. */ at?: number;
+  /** The field it belongs to: "report defence". */ area?: string;
+  /** Its session has gone on since, so it may be out of date. Worked out when it is shown. */ moved?: boolean;
+  /** Class of model, effort and why, in the form of takes.ts. */ takes?: string;
   cwd: string;
   prompt: string;
 }
@@ -535,6 +579,11 @@ export interface FreshSuggestion {
   kind: string;
   why: string;
   basedOn: string[];
+  at?: number;
+  area?: string;
+  /** What backs it, checked by the core: how many separate pieces of work showed the need and when the last one was, or what the owner has said. */
+  backed?: { times: number; last: number; quote?: string; quoteAt?: number };
+  /** Class of model, effort and why, in the form of takes.ts. */ takes?: string;
   cwd: string;
   prompt: string;
 }
@@ -548,12 +597,14 @@ export interface SuggestState {
   account?: string;
   historyCount?: number;
   checksRun?: number;
+  /** How many the last run has put on the list. */ added?: number;
   continue: ContinueSuggestion[];
   fresh: FreshSuggestion[];
   error?: string;
 }
 
 export interface HostInfo {
+  /** What it runs on. A core from before the Linux version does not say. */ os?: "mac" | "linux";
   name: string;
   remote: boolean;
   fallback: boolean;

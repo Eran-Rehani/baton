@@ -52,7 +52,7 @@ describe("claude sessions", () => {
     expect(it[2].text).toBe("Done: hi +rules");
     const r = last(".claude-secondary");
     expect(r.config).toBe(join(home, ".claude-secondary"));
-    expect(r.env).toEqual(["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "CLAUDE_CONFIG_DIR"]);
+    expect(r.env.sort()).toEqual(["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "CLAUDE_CONFIG_DIR"]);
     expect(r.args).toContain("--effort");
     expect(r.args.join(" ")).toContain("--permission-mode manual");
   });

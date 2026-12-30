@@ -47,12 +47,14 @@ test("a scheduled message waits for the reset, and can be sent now after a yes",
     before = (await call("boot")).quotas.find((q: any) => q.account === "claude-2").windows.find((w: any) => w.span === 300).resetsAt;
   expect(await refused(start("claude-2", "new"))).toHaveLength(1);
   const first = await start("claude-1", "first");
+  await idle(first); // the plan waits for the end of a turn that begins after it
   const t = await call("trigger", {
     when: { type: "session", uid: first },
     do: { type: "send", uid: target.uid, text: "later" },
     label: "later",
   });
-  await has(first, "You said first");
+  await call("send", { uid: first, text: "second" });
+  await has(first, "You said second");
   const mine = async () => (await call("boot")).triggers.find((x: any) => x.id === t.id);
   let x = await mine();
   for (let i = 0; i < 100 && !(x.dueAt > 0); i++) {

@@ -12,7 +12,7 @@ import { Role } from "./Lease.tsx";
 import { machineName } from "./Remote.tsx";
 import { PendingCard } from "./Pending.tsx";
 import { putAway } from "./Select.tsx";
-import { Diff, Todos, Transcript, copy } from "./Transcript.tsx";
+import { Diff, OnMac, Todos, Transcript, copy } from "./Transcript.tsx";
 import { Load, isLong, tokens } from "./Cost.tsx";
 import { picsOf } from "./Pictures.tsx";
 import { JobStrip, TeamAsks, TeamStrip, WithAgents } from "./Team.tsx";
@@ -55,6 +55,7 @@ import {
   toast,
   trOf,
   view,
+  isMacApp,
 } from "./store.ts";
 
 const KIND: Record<string, [string, string]> = {
@@ -330,7 +331,7 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
                       { label: "Find in this conversation", icon: "search", run: () => (finding.value = uid) },
                       { label: "Rename", icon: "edit", run: () => setEdit(true) },
                       { label: s.pinned ? "Unpin" : "Pin", icon: "pin", run: () => act(rpc("pin", { uid, v: !s.pinned })) },
-                      isNative && { label: "Keep in view", icon: "pip", on: s.inView, run: () => keepInView(s) },
+                      isMacApp && { label: "Keep in view", icon: "pip", on: s.inView, run: () => keepInView(s) },
                       !s.lead && { label: "Move to a folder…", icon: "folder", run: () => (modal.value = { m: "folder", uids: [uid] }) },
                       !s.copy?.gone && {
                         label: "Branch into a copy",
@@ -485,7 +486,9 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
         </div>
       )}
       {finding.value === uid && <FindBar uid={uid} />}
-      <Transcript s={s} />
+      <OnMac.Provider value={!s.place}>
+        <Transcript s={s} />
+      </OnMac.Provider>
       {(s.pending.length > 0 || team(uid).some((k) => k.pending.length)) && (
         <div class="pend-w">
           {s.pending.map((p, n) => (

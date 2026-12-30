@@ -1,13 +1,13 @@
 // Coordination between agents: hand-offs, cross-checks, ensembles and triggers.
 import { cpSync, constants, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { account, prefs, profileDir } from "./config.ts";
+import { ROOT, account, prefs, profileDir } from "./config.ts";
 import { homeOf } from "./copy-notes.ts";
 import { db, kv } from "./db.ts";
 import { changes, changesThere } from "./git.ts";
 import * as hub from "./hub.ts";
 import { along } from "./pictures/index.ts";
-import { usableAt } from "./advice.ts";
+import { awaited, usedUpUntil } from "./advice.ts";
 import { manner, pass } from "./anew.ts";
 import { AGAIN, changed, framed, lastAnswer } from "./digest.ts";
 import { canBrief, canMove, crosses, folderVerdict, isMetered } from "./policy.ts";
@@ -112,6 +112,15 @@ const onward = (title: string) => {
   const m = / \(continued(?: (\d+))?\)$/.exec(title);
   return m ? `${title.slice(0, m.index)} (continued ${+(m[1] || 1) + 1})` : `${title} (continued)`;
 };
+/** Where a hand-off of this session goes on: in its folder; when its separate copy is gone, in the project; and when that is gone too, in the
+ * usual folder, with the one that is missing in "lost". */
+export function seat(uid: string): { cwd: string; lost?: string } {
+  const s = hub.view(uid)!;
+  let cwd = s.cwd;
+  if (s.place) return { cwd };
+  for (let h; !existsSync(cwd) && (h = homeOf(cwd));) cwd = h;
+  return cwd && !existsSync(cwd) ? { cwd: ROOT, lost: cwd } : { cwd };
+}
 /** mode move: same conversation on another Claude account. mode brief: a new session that starts from a written summary, also with the same. */
 export async function handoff(
   uid: string,
@@ -125,6 +134,7 @@ export async function handoff(
     effort?: string;
     access?: any;
     confirm?: string[];
+    /** The folder is gone, the owner was told, and it may go on in the usual one. */ root?: boolean;
   },
 ): Promise<string> {
   const s = hub.view(uid)!,
@@ -169,12 +179,10 @@ export async function handoff(
   if (crosses(from, to)) b.text = b.text.replace(new RegExp(`\\n+${RECORD}[\\s\\S]*$`), "");
   if (s.place && to.provider !== "claude")
     throw new Error(`This session works on another machine, where ${to.label} cannot go on. Choose a Claude account.`);
-  // When its separate copy is gone, the work goes on in the project.
-  let cwd = s.cwd;
-  if (!s.place) {
-    for (let h; !existsSync(cwd) && (h = homeOf(cwd));) cwd = h;
-    if (cwd && !existsSync(cwd)) throw new Error("The folder of this session no longer exists");
-  }
+  // Another folder than that of the session only if the owner has been told.
+  const at = seat(uid);
+  if (at.lost && !(o.root && existsSync(at.cwd))) throw new Error("The folder of this session no longer exists");
+  const cwd = at.cwd;
   const dirs = await record(uid, to.id, b.file),
     title = from.id === to.id ? onward(s.title) : s.title;
   const nu = await hub.start({
@@ -189,7 +197,7 @@ export async function handoff(
     place: s.place,
     addDirs: s.place ? undefined : dirs,
   });
-  hub.rename(nu, title); // otherwise the list would show the first line of the brief until the agent has stored a name
+  hub.nameAfter(uid, nu, title); // otherwise the list would show the first line of the brief until the agent has stored a name
   link("handoff", uid, nu);
   stay(uid);
   return nu;
@@ -453,7 +461,7 @@ const going = (uid: string) =>
 /** When this account can be used again, as far as its last reading knows; null when nothing in it is used up now. */
 const later = (acc: string | undefined, uid: string) => {
   const q = acc ? quotaOf(acc) : null,
-    u = q ? usableAt(q, hub.modelOf(uid)) : null;
+    u = q ? usedUpUntil(q, hub.modelOf(uid)) : null;
   return u && u > now() ? u : null;
 };
 function goOn(uid: string, until?: number | null): { at: number; how: string } | null {
@@ -461,8 +469,9 @@ function goOn(uid: string, until?: number | null): { at: number; how: string } |
     a = s && account(s.account);
   if (!prefs.goOn || !a || isMetered(a, hub.modelOf(uid))) return null;
   // The later of the two: the turn names the limit that ended it, and the reading may know another one that ends after it. Going on
-  // between the two would be refused again, or would be paid for.
-  const at = Math.max(until && until > now() ? until : 0, later(a.id, uid) ?? 0);
+  // between the two would be refused again, or would be paid for. Only what is used up counts: a week at 98 % is no reason to wait for its end.
+  const q = quotaOf(a.id),
+    at = Math.max(until && until > now() ? until : 0, later(a.id, uid) ?? 0) || (q && awaited(q, hub.modelOf(uid))?.resetsAt) || 0;
   if (!at || at - now() > FAR) return null; // the session offers "After reset" instead
   if ((went.get(uid) || 0) >= TIMES) {
     hub.note(uid, "info", "It has gone on by itself three times. Now it waits for you.");

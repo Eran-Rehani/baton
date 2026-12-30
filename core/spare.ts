@@ -29,6 +29,8 @@ export interface Helper {
   /** Until when its cache probably lives. */ warm: number;
   /** An error ended it in the middle of its work, for example a limit. */ cut: boolean;
   /** What it has said last. */ said: string;
+  /** When its file was begun and last written. */ began: number;
+  wrote: number;
   tree?: string;
   branch?: string;
 }
@@ -79,6 +81,8 @@ export function helpersOf(uid: string): Helper[] {
           warm: 0,
           cut: false,
           said: "",
+          began: at.birthtimeMs || at.ctimeMs,
+          wrote: at.mtimeMs,
           tree: meta.worktreePath,
           branch: meta.worktreeBranch,
         };
@@ -117,7 +121,8 @@ export function helpersOf(uid: string): Helper[] {
     }
   });
 }
-const atWork = (uid: string) =>
+/** The helpers inside the agent that work now. */
+export const atWork = (uid: string) =>
   hub
     .running4()
     .find((x) => x.uid === uid)

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { startModels, type Models } from "./fake-model.ts";
 import { fakeSsh } from "./fake-ssh.ts";
 import { S, call, data, down, events, extra, h, has, home, idle, items, start, until, up } from "./harness.ts";
+import { landlock } from "../core/local/sandbox.ts";
 
 let ollama: Models, studio: Models, far: Models, small: Models;
 const work = join(h.wb, "projects/local"),
@@ -286,6 +287,8 @@ test("edits: free inside the folder; outside, in Git and through links it asks; 
   expect(JSON.stringify(t)).not.toContain("PRIVATE");
   expect(existsSync(join(home, "outside.txt"))).toBe(true);
 });
+const LINUX = process.platform === "linux",
+  /** What a program says when the fence is in its way. */ REFUSED = LINUX ? "Permission denied" : "Operation not permitted";
 test("auto: commands run without a question inside the sandbox, and ask when they need more", async () => {
   const out = join(home, "beyond.txt"),
     u = await local(
@@ -301,11 +304,12 @@ test("auto: commands run without a question inside the sandbox, and ask when the
     ),
     a = await card(u);
   expect(ollama.chats.at(-1)!.tools.find((x) => x.function.name === "run_command").function.description).toContain("no network");
-  expect(readFileSync(join(work, "in.txt"), "utf8")).toBe("in\n");
+  // The fence on Linux lets a command write nowhere but in its own temporary folder (core/local/sandbox.ts).
+  expect(existsSync(join(work, "in.txt")) && readFileSync(join(work, "in.txt"), "utf8")).toBe(LINUX ? false : "in\n");
   const first = (await tools(u))[0];
   expect(first).toMatchObject({ status: "ok" });
-  expect(first.out).toContain("in\n");
-  expect(first.out).toContain("Operation not permitted");
+  if (!LINUX) expect(first.out).toContain("in\n");
+  expect(first.out).toContain(REFUSED);
   expect(first.out).not.toContain("PRIVATE");
   expect(a.reason).toContain("The sandbox has stopped it");
   expect(a.choices[0].label).toBe("Run without sandbox");
@@ -336,6 +340,17 @@ test("a lasting yes that was given outside Auto does not open the sandbox at Aut
   await say(u, b, "always"); // now it was said what this means
   await has(u, "Again.");
   expect(readFileSync(out, "utf8")).toBe("out\nout\nout\nout\n");
+});
+// Before version 6 of the kernel's fence (Linux 6.12) a command in it can still end other programs of the owner. macOS keeps it from that.
+test.skipIf(!LINUX || landlock() >= 6)("auto on Linux: what ends programs is asked about", async () => {
+  const other = Bun.spawn(["sleep", "61"]),
+    u = await local(plan({ tool: "run_command", args: { command: `kill ${other.pid}` } }, { say: "Left alone." }), { access: "auto" }),
+    a = await card(u);
+  expect(a.reason).toContain("may end programs that are not its own");
+  await say(u, a, "deny");
+  await has(u, "Left alone.");
+  expect(other.exitCode).toBeNull();
+  other.kill();
 });
 test("a conversation that cannot be written down ends its turn and says why, and goes on when there is room again", async () => {
   const u = await local("before");
@@ -372,7 +387,7 @@ test("a cross-check may look and try, but writes nothing", async () => {
     text: plan({ tool: "run_command", args: { command: "touch reviewer.txt; echo $?; cat b.txt | wc -l" } }, { say: "Checked." }),
   });
   const t = (await has(c, "Checked.")).filter((i) => i.k === "tool").at(-1);
-  expect(t.out).toContain("Operation not permitted");
+  expect(t.out).toContain(REFUSED);
   expect(t.out).toContain("40");
   expect(existsSync(join(work, "reviewer.txt"))).toBe(false);
   expect(S.get(c).pending).toEqual([]);

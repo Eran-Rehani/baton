@@ -1,4 +1,4 @@
-// Live core + phone tests for per-session summaries: Haiku selection via byExpiry, fallback, institutional policy isolation,
+// Live core + phone tests for per-session summaries: Sonnet, the account via byExpiry, fallback, institutional policy isolation,
 // mid-run snapshots, cross-provider (ACP) sessions, deduplication, invalidation on new prompts, and phone permissions.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
@@ -44,6 +44,7 @@ beforeAll(async () => {
   });
   personalUid = `claude-1:${pid}`;
   workUid = `claude-work:${hid}`;
+  writeFileSync(join(home, "with-sonnet"), "");
   await up();
   await call("prefs", { reserve: {} });
   for (const account of ["claude-1", "claude-2", "claude-work"]) await call("caps", { account, force: true });
@@ -63,7 +64,7 @@ afterAll(async () => {
 });
 
 describe("session summary", () => {
-  test("summarizes a session with Haiku on the soonest-expiring eligible Claude account without touching the transcript", async () => {
+  test("summarizes a session with Sonnet on the soonest-expiring eligible Claude account without touching the transcript", async () => {
     const beforeItems = await items(personalUid);
     const n0 = asked().length;
     const r = await call("recap", { uid: personalUid });
@@ -83,7 +84,7 @@ describe("session summary", () => {
     expect(q.cwd).toBe(join(data, "quiet"));
     expect(q.env).toBe("1");
     const arg = (flag: string) => q.args[q.args.indexOf(flag) + 1];
-    expect([arg("--model"), arg("--effort"), arg("--tools"), arg("--permission-mode")]).toEqual(["haiku", "low", "", "plan"]);
+    expect([arg("--model"), arg("--effort"), arg("--tools"), arg("--permission-mode")]).toEqual(["sonnet", "low", "", "manual"]);
     for (const f of ["--no-session-persistence", "--safe-mode", "--strict-mcp-config"]) expect(q.args).toContain(f);
     expect(q.text).toContain("The time step is too large near shock fronts.");
 

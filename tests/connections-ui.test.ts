@@ -39,7 +39,7 @@ it("connect with a key, set the rules, give up a sign-in", async () => {
     await W(60);
     B("Connect", $(".sheet > footer")).click();
     await U(() => txt(".ttl h1") === "Notes");
-    R.closed = !$(".sheet");
+    R.closed = await U(() => !$(".sheet")); // the list can hear of the new account before the sheet hears that it is done
     R.toast = txt(".toast");
     await U(() => $(".agts button.on"));
     const chip = (t) => $$(".agts button").find((b) => b.textContent.includes(t));

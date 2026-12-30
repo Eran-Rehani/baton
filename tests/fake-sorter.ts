@@ -33,14 +33,48 @@ export const sorterLog = (home: string): any[] => {
     : [];
 };
 
-export const TAKES = "A mid-tier model can be used, since it is ordinary work, on medium effort, since it is short.";
+export const TAKES = "mid-tier · medium · ordinary work that is short";
+const takes = { class: "mid-tier", effort: "medium", why: "ordinary work that is short." };
 const tries = new Map<string, number>();
 let suggestContext = "";
+/** Three words that tell what a name was made of. */
+const three = (s: string) => s.split(/\s+/).slice(0, 3).join(" ");
 function answer(message: string): string {
+  if (message.startsWith("NAME THIS SESSION"))
+    return JSON.stringify({ name: `Named ${three(JSON.parse(message.slice(message.indexOf("{"))).message.replace("Please ", ""))}` });
+  if (message.startsWith("NAME PAST SESSIONS")) {
+    const l: any[] = JSON.parse(message.slice(message.indexOf("[")));
+    return JSON.stringify({ names: Object.fromEntries(l.map((x) => [x.n, x.rough ? `Past ${three(x.first)}` : ""])) });
+  }
   if (message.startsWith("SESSION STATE:")) {
     const state = /^SESSION STATE: (.+)$/m.exec(message)?.[1] || "Done",
       prompt = /--- USER'S LAST PROMPT[^\n]*---\n([^\n]+)/.exec(message)?.[1] || "";
     return `**Status:** ${state}.\n- Summarized after: ${prompt}`;
+  }
+  // Every session with news has a finding of its own; an earlier one that cites it is brought up to date, all others stay. "settled" ends one.
+  if (message.startsWith("OVERVIEW REQUEST")) {
+    const [before, now] = message.split(/^SESSIONS.*:$/m),
+      old = [...before.matchAll(/^(\d+)\. .*\[(.*)\]$/gm)].map((m) => ({ n: +m[1], ids: m[2].split(", ") })),
+      blocks = [...now.matchAll(/^(S\d+) \| [^|]+ \| ([^|]+) \|[^]*?(?=^S\d+ \| |$(?![^]))/gm)].map((m) => ({
+        id: m[1],
+        title: m[2],
+        all: m[0],
+      })),
+      news = blocks.map((b) => ({
+        was: old.find((o) => o.ids.includes(b.id))?.n,
+        text: `Found in ${b.title}${b.all.includes("| FRESH") ? " (fresh)" : ""}`,
+        sessions: [b.id],
+      }));
+    if (now.includes("overview-garbage")) return "Here is your overview!";
+    return JSON.stringify({
+      findings: [...news, ...old.filter((o) => !news.some((x) => x.was === o.n)).map((o) => o.n)],
+      waiting: blocks
+        .filter((b) => b.all.includes("| FRESH"))
+        .map((b) => ({
+          session: b.id,
+          asks: [...new Set([...b.all.matchAll(/WAITS\(([^)|]+)/g)].map((x) => x[1]))].map((x) => ({ do: x })),
+        })),
+    });
   }
   if (message.startsWith("HISTORY ENTRY REQUEST")) {
     const title = /^TITLE: (.+)$/m.exec(message)?.[1]?.trim() || "Session";
@@ -59,7 +93,21 @@ function answer(message: string): string {
       done: isInc ? `Updated entry with new work: ${firstU || title}.` : `Worked on ${title}: ${firstU || "completed steps"}.`,
       open: status === "open-next-steps" ? `Follow-up still open for ${title}.` : "Cleanly completed; no open threads.",
       commits: [],
-      resolves: [],
+      resolves: [...message.matchAll(/RESOLVES\(([^)]+)\)/g)].map((x) => x[1]),
+      // What waits for the owner, as a prompt of the test says it: WAITS(what|when|the words that say when),
+      // where "-" are words that stand nowhere.
+      asks: [...new Set([...message.matchAll(/^\[U .*?\] .*$/gm)].flatMap((u) => [...u[0].matchAll(/WAITS\(([^)]+)\)/g)].map((x) => x[1])))]
+        // As the real one is told: what the owner has settled comes back only when it is asked for anew.
+        .filter(
+          (x) =>
+            isInc || (!message.includes(`\n- ${x.split("|")[0]} (done, `) && !message.includes(`\n- ${x.split("|")[0]} (not wanted, `)),
+        )
+        .map((x) => {
+          const [what, due, words] = x.split("|");
+          return { do: what, due, said: words === "-" ? "by 31 December" : words };
+        }),
+      // A sweep keeps a name that fits. "Moved on" is about something else.
+      name: /^CURRENT NAME: .*only the beginning/m.test(message) || /^Moved on/.test(firstU) ? `Swept ${three(firstU)}` : "",
     });
   }
   if (message.startsWith("SUGGESTION REQUEST")) {
@@ -78,10 +126,30 @@ function answer(message: string): string {
   if (message.startsWith("VERIFICATION RESULTS:")) {
     return buildSuggestReply(suggestContext, message);
   }
+  // It has said the same again, as a real one does, and is told so. The next one of these that it has not said yet.
+  if (message.startsWith("NOT TAKEN:")) {
+    const uids = [...suggestContext.matchAll(/- \*\*ID\*\*: `([^`]+)`/g)].map((m) => m[1]),
+      o = OTHERS.find(([title]) => !suggestContext.includes(title));
+    return JSON.stringify({ continue: [], fresh: o && uids[1] ? [fresh(o[0], o[1], o[2], [uids[0], uids[1]])] : [] });
+  }
   if (message.startsWith("Your answer cannot be used")) return reply(last);
   last = message.slice(message.search(/^(Sort this|Bring this entry|Say what this takes)/m));
   return reply(last);
 }
+const OTHERS = [
+  ["Index the scanned letters", "genealogy", "Letters were searched by hand twice."],
+  ["Print the packing list", "travel", "The list was typed anew for each trip."],
+];
+const fresh = (title: string, area: string, why: string, basedOn: string[]) => ({
+  title,
+  area,
+  kind: "workflow",
+  why,
+  basedOn,
+  cwd: "",
+  takes: { class: "mid-tier", effort: "high", why: "small, and the tests check it" },
+  prompt: `${title}, based on the recent work.`,
+});
 function buildSuggestReply(ctx: string, ver: string): string {
   const uids = [...ctx.matchAll(/- \*\*ID\*\*: `([^`]+)`/g)].map((m) => m[1]);
   const cont: any[] = [];
@@ -93,40 +161,38 @@ function buildSuggestReply(ctx: string, ver: string): string {
       why: "Has concrete open follow-up from History.",
       verified: ver ? "Verified session tail and FTS" : "Checked live snapshot",
       cwd: "~",
+      takes: { class: "SOTA", effort: "high", why: "the cause is still unknown" },
       prompt: "Continue from where you stopped and finish the remaining open item.",
     });
   }
-  if (uids.length >= 2) {
+  if (uids.length >= 3) {
     cont.push({
       title: "Merge related threads",
       action: "merge",
-      uids: [uids[0], uids[1]],
+      uids: [uids[1], uids[2]],
       why: "Both sessions cover overlapping work that benefits from combining.",
       verified: "Checked both sessions in History",
       cwd: "~",
+      takes: { class: "SOTA", effort: "high", why: "two threads that depend on each other" },
       prompt: "Combine findings from both sessions and finish the next step.",
     });
   }
-  const fresh: any[] = uids[0]
+  const news = uids[1]
     ? [
         {
-          title: "Automate regression check",
-          kind: "workflow",
-          why: "Past sessions repeatedly checked convergence by hand.",
-          basedOn: [uids[0]],
-          cwd: "",
+          ...fresh("Automate regression check", "solver", "Past sessions repeatedly checked convergence by hand.", [uids[0], uids[1]]),
           prompt: "Add a fast automated regression check based on the recent solver work.",
         },
       ]
     : [];
-  return JSON.stringify({ continue: cont, fresh });
+  return JSON.stringify({ continue: cont, fresh: news });
 }
 let last = "";
 function reply(m: string): string {
   const q = JSON.parse(m.slice(m.indexOf("{"))),
     n = (tries.get(m) || 0) + 1;
   tries.set(m, n);
-  if (q.entry && !q.conversation) return JSON.stringify({ setup: `A low-level model can be used for ${q.entry.title}, on high effort.` });
+  if (q.entry && !q.conversation) return JSON.stringify({ setup: { class: "low-level", effort: "high", why: `for ${q.entry.title}` } });
   if (q.entry) {
     const mine = q.conversation.filter((x: any) => x.who === "person").at(-1).text;
     return JSON.stringify({
@@ -134,9 +200,13 @@ function reply(m: string): string {
       text: `${q.entry.text} ${mine}`,
       kind: "idea",
       decided: [mine],
-      open: ["What does it cost?"],
+      // "answered: …" settles all that was open; "forget" loses it without a word.
+      open: /^answered: /.test(mine)
+        ? []
+        : [...(/forget/.test(mine) ? [] : q.entry.open.filter((x: string) => !/cost/.test(x))), "What does it cost?"],
+      answered: /^answered: /.test(mine) ? q.entry.open.map((x: string) => ({ question: x, answer: mine.slice(10) })) : [],
       step: "Write down three numbers",
-      setup: "A SOTA model is needed now, on highest effort.",
+      setup: { class: "SOTA", effort: "max", why: "it is needed now" },
       note: "It has become smaller.",
     });
   }
@@ -171,7 +241,7 @@ function reply(m: string): string {
             open: [],
             step: todo ? "" : "Try it small",
             // "bare" has none at first, "bare always" never.
-            setup: /bare always/.test(title) || (/bare/.test(title) && n === 1) ? undefined : TAKES,
+            setup: /bare always/.test(title) || (/bare/.test(title) && n === 1) ? undefined : takes,
             related: [],
           };
     });
@@ -220,10 +290,17 @@ if (import.meta.main) {
       if (
         /"text": ".*limit/.test(text) ||
         (text.startsWith("SESSION STATE:") && existsSync(join(cfgDir, "recap-limit"))) ||
+        (text.startsWith("OVERVIEW REQUEST") && existsSync(join(cfgDir, "overview-limit"))) ||
         ((text.startsWith("HISTORY ENTRY REQUEST") || text.startsWith("SUGGESTION REQUEST")) && existsSync(join(cfgDir, "history-limit")))
       )
         return out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your session limit" });
-      if (/"text": ".*slow/.test(text) || (text.startsWith("SESSION STATE:") && text.includes("recap-slow"))) await Bun.sleep(350);
+      if (
+        /"text": ".*slow/.test(text) ||
+        /^NAME THIS SESSION[^]*slowly/.test(text) ||
+        (text.startsWith("SESSION STATE:") && text.includes("recap-slow")) ||
+        text.startsWith("OVERVIEW REQUEST")
+      )
+        await Bun.sleep(350);
       const block = /"text": ".*tools/.test(text)
         ? { type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "ls ~" } }
         : { type: "text", text: answer(text) };

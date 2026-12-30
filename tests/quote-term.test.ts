@@ -8,6 +8,8 @@ const MARK = `
     const pick = (e) => { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
     const part = (e, from, to) => { const r = document.createRange(); r.setStart(e, from); r.setEnd(e, to); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
     const pane = (u) => $$(".ses-m").find((x) => x.dataset.uid === u);
+    // The message field of a pane that has just come takes the focus a moment later, and with it what was selected. Then it is selected again.
+    const marked = (again) => U(() => $(".quote-b") || (getSelection().isCollapsed && again(), null));
 `;
 
 it("what is selected goes above the message field, formulas as TeX, and is sent as a quote", async () => {
@@ -19,7 +21,7 @@ it("what is selected goes above the message field, formulas as TeX, and is sent 
     baton.command("open", ${JSON.stringify(main)});
     const p = await U(() => $$(".say .md p").find((x) => x.textContent.includes("The blow-up is numerical")));
     pick(p);
-    const b = await U(() => $(".quote-b"));
+    const b = await marked(() => pick(p));
     R.buttons = $$("button", b).length;
     B("Quote", b).click();
     await U(() => $(".quoted blockquote"));
@@ -36,7 +38,7 @@ it("what is selected goes above the message field, formulas as TeX, and is sent 
     await U(() => pane(${JSON.stringify(u)})?.textContent.includes("You said second"));
     const t = $$(".user .ut", pane(${JSON.stringify(main)}))[0].firstChild;
     part(t, 0, 28);
-    const c = await U(() => $(".quote-b"));
+    const c = await marked(() => part(t, 0, 28));
     R.two = $$("button", c).length;
     $$("button", c)[1].click();
     const right = pane(${JSON.stringify(u)});

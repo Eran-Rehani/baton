@@ -172,7 +172,7 @@ describe("passing it on", () => {
         '[ "$OWNER_APPROVED" = 1 ] || { echo "REFUSED"; exit 1; }',
         `env | grep -c ANTHROPIC > "${home}/leaked"`,
         `echo "$1" > "${home}/handoff-by"`,
-        `sed -i '' "s/^status: .*/status: released by $1/" "${ACTIVE}"`,
+        `sed -i.was "s/^status: .*/status: released by $1/" "${ACTIVE}"`,
       ].join("\n"),
     );
     await call("leaseFree", { force: true });
@@ -212,6 +212,7 @@ it("in the window: a word in every session of the programme, and the sheet that 
     R.lead = (await U(() => $(".role"))).textContent;
     baton.command("open", ${JSON.stringify(other)});
     await U(() => txt(".role") === "Reviewer");
+    R.crownless = $(".role svg").innerHTML !== $(".crown svg").innerHTML; // the crown is the lead's alone
     $(".role").click();
     const sheet = await U(() => $(".sheet"));
     R.chosen = $(".pick .on", sheet).textContent;
@@ -224,7 +225,37 @@ it("in the window: a word in every session of the programme, and the sheet that 
     "lease",
   );
   expect(r.card).toContain("I lead");
-  expect(r).toMatchObject({ lead: "Lead", may: true, other: "Reviewer" });
+  expect(r).toMatchObject({ lead: "Lead", may: true, other: "Reviewer", crownless: true });
   expect(r.chosen).toContain("I review");
   expect(r.says).toContain("Baton asks Claude 1 to conclude its work");
 }, 30000);
+
+it("in the list: the one that leads has the crown and stands first, for as long as it leads", async () => {
+  record(lead);
+  await settled(lead);
+  await Promise.all([idle(lead), idle(other)]);
+  const top = `
+    const secs = () => $$(".side .sec").map((x) => [$(".sec-h > [aria-expanded] > span[dir]", x).textContent, $$(".row-s:not(.sub) .rt", x).map((r) => r.textContent)]),
+      crowned = () => $$(".side .row-s:has(.crown) .rt").map((x) => x.textContent);`;
+  const r = await ui(`${top}
+    await U(() => crowned().length);
+    R.crown = [...new Set(crowned())];
+    R.pinned = secs().find(([t]) => t === "Pinned")?.[1];`);
+  expect(r).toEqual({ crown: ["I lead"], pinned: ["I lead"] });
+  expect(S.get(lead).pinned).toBe(false); // nothing is stored, so nothing has to be taken back
+  record(other);
+  await settled(other);
+  const n = await ui(`${top}
+    await U(() => crowned().includes("I review"));
+    R.crown = [...new Set(crowned())];
+    R.pinned = secs().find(([t]) => t === "Pinned")?.[1];`);
+  expect(n).toEqual({ crown: ["I review"], pinned: ["I review"] });
+  record(other, "released by claude-opus-5.6");
+  await until(() => events.filter((e) => e.t === "lease").at(-1)?.lease?.active === false);
+  const f = await ui(`${top}
+    await U(() => $$(".side .row-s").length);
+    await W(200);
+    R.crown = crowned();
+    R.pinned = secs().some(([t]) => t === "Pinned");`);
+  expect(f).toEqual({ crown: [], pinned: false });
+}, 40000);

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sorterOn } from "./fake-sorter.ts";
-import { S, call, data, down, extra, h, home, items, until, up } from "./harness.ts";
+import { S, call, data, down, extra, h, has, home, items, until, up } from "./harness.ts";
 import { it, ui } from "./webkit.ts";
 
 /** One evening's thoughts, and what the model makes of them. */
@@ -19,7 +19,7 @@ const one = (x: any) => ({
   related: [],
   step: "",
   thoughts: "",
-  setup: "A low-level model can be used, since it is simple, on low effort, since it is short.",
+  setup: { class: "low-level", effort: "low", why: "simple and short" },
   ...x,
 });
 const ANSWER = [
@@ -59,7 +59,7 @@ const ANSWER = [
     thoughts: "The list goes out of date as soon as somebody moves a thing. A photo when the box is closed may be all the upkeep there is.",
     open: ["Does it have to work without the internet in the cellar?"],
     step: "Photograph three boxes and see how good the lists are",
-    setup: "A mid-tier model can be used, since it is ordinary app work, on medium effort, since photos, lists and search belong together.",
+    setup: { class: "mid-tier", effort: "high", why: "photos, lists and search belong together" },
   }),
 ];
 const found = async (t: string): Promise<any> => {
@@ -176,8 +176,8 @@ it("an entry is changed where it stands: title, text, category, questions, notes
   expect(r).toMatchObject({
     first: ["Two-temperature fit of the spectrum", 1, 1, "Why does the wind slow down far out?"],
     kept: "Two-temperature fit of the spectrum",
-    takes: "A low-level model can be used, since it is simple, on low effort, since it is short.",
-    again: "A low-level model can be used for Two-temperature fit of the spectrum, on high effort.",
+    takes: "Low-level · low simple and short",
+    again: "Low-level · high for Two-temperature fit of the spectrum",
     open: ["Is it better than chance?", "Which lines?"],
     all: POUR,
   });
@@ -237,7 +237,7 @@ it("talking about it: the conversation stands beside the entry and in no list; t
   );
   expect(p.title).toBe("Fit with two temperatures");
   expect(p.card).toContain("It has become smaller.");
-  expect(p.card).toContain("A SOTA model is needed now");
+  expect(p.card).toContain("SOTA · max · it is needed now");
   expect(p.marked.join(" ")).toContain("thought through");
   expect((await found("Fit with two temperatures")).text).not.toContain("brightest");
   // In a narrow window the two halves take turns.
@@ -259,6 +259,29 @@ it("talking about it: the conversation stands beside the entry and in no list; t
     B("Use it", await U(() => $(".id-prop"))).click();
     await U(() => !$(".id-prop") && txt(".id-p h1") === "Fit with two temperatures, thought through");`);
   expect((await found("Fit with two temperatures, thought through")).text).toContain("Only the brightest star");
+  // The list says whether something is left to decide. What was not talked about has no mark.
+  const LIST = `
+    baton.command("ideas");
+    const row = (t) => $$(".id-row").find((x) => x.textContent.includes(t)),
+      marks = (t) => $$(".tag", row(t)).map((x) => x.textContent);
+    await U(() => row("thought through"));`;
+  expect(await ui(`${LIST} R.one = marks("thought through"); R.none = marks("cellar boxes");`)).toEqual({ one: ["3 open"], none: [] });
+  await call("send", { uid: i.chat, text: "answered: nothing" });
+  await has(i.chat, "You said answered: nothing");
+  await until(() => S.get(i.chat)?.status === "idle");
+  const a = await ui(
+    `${OPEN("thought through")}
+    await U(() => $$(".ses-m")[1] && !B("Update the entry").disabled);
+    B("Update the entry").click();
+    R.card = await U(() => txt(".id-prop"));
+    B("Use it", $(".id-prop")).click();
+    await U(() => !$(".id-prop"));
+    R.tag = txt(".id-meta .tag");`,
+    "ideas-answered",
+  );
+  expect(a.card).toMatch(/Answered.*What does it cost\? nothing/);
+  expect(a.tag).toBe("Ready");
+  expect(await ui(`${LIST} R.one = marks("thought through");`, "ideas-ready")).toEqual({ one: ["Ready"] });
 }, 40000);
 
 it("a project out of it: brief, new folder, a strong model; the entry leads to the session and the session back to the entry", async () => {
@@ -267,28 +290,47 @@ it("a project out of it: brief, new folder, a strong model; the entry leads to t
     B("Make it a project").click();
     const box = await U(() => $(".sheet .editor textarea"));
     R.brief = box.value;
+    R.usual = $(".sheet .chip.big").title;
+    $(".sheet .chip.big").click();
+    (await U(() => B("New folder", $(".folders .pop")))).click();
+    await U(() => txt(".sheet .chip.big").trim() !== "workspace");
     R.folder = txt(".sheet .chip.big").trim();
     R.new = await U(() => $$(".sheet .quiet").map((x) => x.textContent).find((x) => x.startsWith("New, made")));
     R.agent = await U(() => txt(".ag.on b"));
     R.model = await U(() => txt(".cfg .chip"));
     R.compare = !!B("Compare", $(".sheet"));
     R.takes = txt(".sheet .id-hint");
+    // It is chosen already. Another choice stands, and one click goes back.
+    const chips = () => $$(".sheet .cfg .chip").map((x) => x.textContent.trim());
+    R.chosen = chips()[1];
+    $$(".sheet .cfg .chip")[1].click();
+    (await U(() => $$(".pop button").find((x) => /^low/i.test(x.textContent.trim())))).click();
+    const again = await U(() => B("Choose what is suggested", $(".sheet .id-hint")));
+    R.other = chips()[1];
+    again.click();
+    await U(() => txt(".sheet .id-hint").includes("Chosen below"));
+    R.back = chips()[1];
   `,
     "ideas-push",
   );
+  expect([r.chosen, r.other, r.back].map((x: string) => x.toLowerCase())).toEqual(["high", "low", "high"]);
+  expect(r.takes).toMatch(/Chosen below: .+, high\. You can change it/);
   expect(r.brief).toStartWith("# App that knows what is in the cellar boxes");
   expect(r.brief).toContain("## First step\nPhotograph three boxes");
   expect(r).toMatchObject({ folder: "app-that-knows-what-is-in-the-cellar-box", agent: "Claude 1", compare: false });
   expect(r.model).not.toContain("Haiku");
-  expect(r.takes).toStartWith("A mid-tier model can be used, since it is ordinary app work");
+  expect(r.takes).toStartWith("Mid-tier · high photos, lists and search belong together");
   expect(r.brief).not.toContain("mid-tier");
   const dir = join(h.wb, "projects/app-that-knows-what-is-in-the-cellar-box");
+  expect(r.usual).toBe("~/workspace");
   expect(r.new).toContain("projects/app-that-knows");
   expect(existsSync(dir)).toBe(false);
   const s = await ui(
     `${OPEN("cellar boxes")}
     B("Make it a project").click();
     await U(() => $(".sheet .editor textarea"));
+    $(".sheet .chip.big").click();
+    (await U(() => B("New folder", $(".folders .pop")))).click();
     await U(() => $$(".sheet .quiet").some((x) => x.textContent.startsWith("New, made")));
     const go = await U(() => { const b = B("Start", $(".sheet footer")); return !b.disabled && b; });
     go.click();
@@ -304,7 +346,7 @@ it("a project out of it: brief, new folder, a strong model; the entry leads to t
   expect(s.from).toContain("Began as your idea");
   expect(s.title).toBe("App that knows what is in the cellar boxes");
   expect(s.back).toContain("Became a project");
-  expect(s.tag).toBe("Started");
+  expect(s.tag).toBe("Done");
   expect(existsSync(dir)).toBe(true);
   const u = (await found("App that knows what is in the cellar boxes")).session;
   await until(() => S.get(u)?.status === "idle");
@@ -380,7 +422,11 @@ it("several at once: select, one sheet with a numbered brief, one session that l
     const box = await U(() => $(".sheet .editor textarea"));
     R.brief = box.value;
     R.title = $(".sheet").textContent.includes("Make one project of 3 ideas");
-    R.takes = txt(".sheet .id-hint").trim().split("\\n").length;
+    R.takes = $$(".sheet .id-hint .tk").length;
+    R.usual = $(".sheet .chip.big").title;
+    $(".sheet .chip.big").click();
+    (await U(() => B("New folder", $(".folders .pop")))).click();
+    await U(() => txt(".sheet .chip.big").trim() !== "workspace");
     R.folder = txt(".sheet .chip.big").trim();
     await U(() => $$(".sheet .quiet").some((x) => x.textContent.startsWith("New, made")));
     const go = await U(() => { const b = B("Start", $(".sheet footer")); return !b.disabled && b; });
@@ -397,7 +443,14 @@ it("several at once: select, one sheet with a numbered brief, one session that l
   );
   expect(s.brief).toStartWith("# 3 ideas: A door that knows the cat, A lamp that follows the sun and 1 more\n");
   expect(s.brief).toContain("## 3. A shelf that counts its books");
-  expect(s).toMatchObject({ title: true, takes: 3, folder: "tools-ideas", back: "A lamp that follows the sun", tag: "Started" });
+  expect(s).toMatchObject({
+    title: true,
+    takes: 3,
+    usual: "~/workspace",
+    folder: "tools-ideas",
+    back: "A lamp that follows the sun",
+    tag: "Started",
+  });
   expect(s.from).toContain("0 done");
   expect(s.list).toHaveLength(3);
   expect(s.list[1]).toContain("2. A lamp that follows the sun");

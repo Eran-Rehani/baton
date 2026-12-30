@@ -14,6 +14,7 @@ import { HostPill } from "./RemoteHost.tsx";
 import { Behind, SelectBar, folderMenu, leave, pick, pickAll, picked, picking, putAway, select, swipes, useLongPress } from "./Select.tsx";
 import { SleepChip } from "./Sleep.tsx";
 import { useSwipe } from "./touch.ts";
+import { cmd } from "./keys.ts";
 import {
   accounts,
   act,
@@ -27,13 +28,14 @@ import {
   ideaNews,
   indexing,
   isBusy,
-  isNative,
   isPhone,
   keepInView,
+  leadUid,
   look,
   mayAct,
   modal,
   needs,
+  overview,
   palette,
   prefs,
   quotas,
@@ -43,9 +45,12 @@ import {
   slow,
   systems,
   team,
+  todoCount,
+  todoLate,
   unread,
   view,
   type View,
+  isMacApp,
 } from "./store.ts";
 
 /** Pages that belong to a place without having one of their own. */
@@ -142,6 +147,7 @@ export function Rail() {
           tone="warn"
         />
         <Nav to="ideas" icon="ideas" label="Ideas" keys="⌘7" n={ideaNews.value} tone="live" />
+        <Nav to="todo" icon="todo" label="To do" keys="⌘8" n={todoCount.value} tone={todoLate.value ? "need" : ""} />
       </div>
       <span class="sp" data-drag />
       <Caps />
@@ -225,7 +231,7 @@ export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?:
         onContextMenu={(e) => isPhone && mayAct.value && canSelect && e.preventDefault()}
         onClick={(e) => {
           if (hold.swallow()) return;
-          if (canSelect && !isPhone && (e.metaKey || e.shiftKey)) pick(sec, s.uid, e);
+          if (canSelect && !isPhone && (cmd(e) || e.shiftKey)) pick(sec, s.uid, e);
           else if (choose) pick(sec, s.uid, e);
           else openRow(s.uid, e);
         }}
@@ -240,6 +246,11 @@ export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?:
         {choose && <span class="bx">{on && <Icon n="check" s={11} />}</span>}
         {s.private ? <Icon n="lock" s={14} c="priv-i" /> : null}
         <Badge a={s.account} />
+        {s.uid === leadUid.value && (
+          <span class="crown" title="Holds the research lead">
+            <Icon n="lead" s={15} />
+          </span>
+        )}
         <span class="rb">
           <span class="rt" dir="auto">
             {s.title}
@@ -283,7 +294,7 @@ export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?:
                     icon: "pin",
                     run: () => act(rpc("pin", { uid: s.uid, v: !s.pinned })),
                   },
-                  isNative && !s.archived && { label: "Keep in view", icon: "pip", on: s.inView, run: () => keepInView(s) },
+                  isMacApp && !s.archived && { label: "Keep in view", icon: "pip", on: s.inView, run: () => keepInView(s) },
                   !sub && { label: "Move to a folder…", icon: "folder", run: () => (modal.value = { m: "folder", uids: [s.uid] }) },
                   !sub && { label: "Select (⌘ click)", icon: "check", run: () => select(s.uid, sec) },
                   "-",
@@ -348,6 +359,16 @@ export function Sidebar() {
           {indexing.value && <span class="spin" title="Reading the history of your agents" />}
         </h2>
         <span class="sp" />
+        {mayAct.value && (
+          <Btn
+            sm
+            kind={`quiet ${view.value.v === "overview" ? "on" : ""}`}
+            icon="read"
+            busy={overview.value.state === "busy"}
+            title="Summary of recent sessions"
+            onClick={() => commands.overview()}
+          />
+        )}
         <Btn sm kind="quiet" icon="spark" title="Suggestions & History (⇧⌘S)" onClick={() => (modal.value = { m: "suggest" })} />
         <Btn sm kind="quiet" icon="lock" title="New private session (⇧⌘N)" onClick={() => (modal.value = { m: "new", priv: true })} />
         <Btn sm kind="quiet" icon="plus" title="New session (⌘N)" onClick={() => (modal.value = { m: "new" })} />

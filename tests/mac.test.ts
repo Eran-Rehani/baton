@@ -110,6 +110,10 @@ test("files come whole, with names that need care, and only from where agents wo
   writeFileSync(join(th, "run.command"), "#!/bin/sh\n", { mode: 0o755 });
   writeFileSync(join(th, "page.svg"), "<svg/>");
   expect((await m.ask("statPath", { path: join(th, "run.command") })).mode).toBe("reveal");
+  expect(await m.ask("pathsThere", { paths: [f, th, join(th, "none.md"), "/etc/hosts", join(data, "core.json"), "", "x"] })).toEqual([
+    f,
+    th,
+  ]);
   const svg = await file(join(th, "page.svg"), secret, "&inline=1");
   expect([svg.headers.get("content-disposition")!.split(";")[0], svg.headers.get("content-security-policy")]).toEqual([
     "attachment",

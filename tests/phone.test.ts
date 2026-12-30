@@ -1,15 +1,15 @@
 // The phone interface itself, in WebKit at iPhone size, through the real gateway with scripted agents. Needs dist/Baton.app.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { call, down, extra, home, start, up } from "./harness.ts";
+import { call, down, extra, gate, home, start, up } from "./harness.ts";
 import { fakeTailscale, proxy, type Proxied } from "./phone-proxy.ts";
+import { app, shows } from "./webkit.ts";
 
-const app = join(import.meta.dir, "../dist/Baton.app/Contents/MacOS/Baton"),
-  it = existsSync(app) ? test : test.skip,
+const it = shows ? test : test.skip,
   NAME = "mac.tail0.ts.net",
   WHO = "owner@example.org",
-  PORT = 47900 + Math.floor(Math.random() * 90);
+  PORT = gate(47900, 90);
 let px: Proxied;
 beforeAll(async () => {
   writeFileSync(join(home, "tailscale"), fakeTailscale(process.execPath, NAME, WHO, join(home, "net.json")), { mode: 0o755 });

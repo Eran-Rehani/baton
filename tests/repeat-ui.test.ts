@@ -24,6 +24,7 @@ beforeAll(async () => {
   // The browser of the tests knows only this Mac's own time zone, so the core stays in it as well.
   network({ BATON_AWAY: "1", BATON_AWAY_WAIT: "200", BATON_GRACE: "400" });
   await up();
+  await call("prefs", { policyOk: { [`trust:${h.wb}`]: true } }); // a new session begins there
   await call("phonesOn", { on: true });
 }, 20000);
 afterAll(down);
@@ -112,7 +113,7 @@ it("from the new-session sheet: repeating, then changed, run, paused, resumed an
 it("the questions come when it is made; full access and pictures are refused; what failed says why", async () => {
   const fresh = join(h.wb, "never-used");
   mkdirSync(fresh, { recursive: true });
-  await call("prefs", { defaults: { "claude-1": { access: "full" } } });
+  await call("prefs", { defaults: { "claude-1": { access: "full" } }, policyOk: {} });
   const r = await ui(`${LIB}
     baton.command("link","baton://new?dir=" + encodeURIComponent(${JSON.stringify(fresh)}) + "&prompt=Tidy%20up");
     await Q(() => $(".sheet textarea").value === "Tidy up");
@@ -143,7 +144,7 @@ it("the questions come when it is made; full access and pictures are refused; wh
     baton.command("relay");
     await Q(() => row("Tidy up"));`);
   expect(r).toEqual({ full: true, refused: true, level: true, picture: true, shut: true, asks: true });
-  await call("prefs", { defaults: {} });
+  await call("prefs", { defaults: {}, policyOk: { [`trust:${h.wb}`]: true } });
   const [t] = await list();
   expect(t).toMatchObject({ state: "armed", do: { type: "start", spec: { account: "claude-1", cwd: fresh, access: "ask" } } });
   // The folder goes away, and the time comes.

@@ -1,10 +1,12 @@
 // Everything a client can ask of the core. The Mac window gets all of it; a phone gets the part that remote.ts lets through.
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { setShellAtMac } from "./away.ts";
 import { kv } from "./db.ts";
-import { account, accounts, accountEnv, loadAccounts, prefs, quotaBarApp, saveAccounts, setPrefs } from "./config.ts";
+import { ROOT, account, accounts, accountEnv, loadAccounts, prefs, quotaBarApp, saveAccounts, setPrefs } from "./config.ts";
 import { DOES, PATIENCE } from "./calls.ts";
+import { copyPicture, inTerminal, quoted, script, scriptName, show } from "./desktop.ts";
 import GUIDE from "../docs/USER_GUIDE.md" with { type: "text" };
 import RIGHTS from "../docs/SECURITY.md" with { type: "text" };
 import type { Device } from "./devices.ts";
@@ -22,12 +24,15 @@ import * as card from "./pictures/card.ts";
 import * as pictures from "./pictures/index.ts";
 import * as priv from "./private.ts";
 import * as local from "./local/servers.ts";
+import { LINUX, TMP, outside } from "./os.ts";
 import * as machines from "./machines/index.ts";
 import { away as putAway, notices } from "./notices.ts";
 import * as relay from "./relay.ts";
+import * as overview from "./overview.ts";
 import * as recap from "./recap.ts";
 import * as history from "./history.ts";
 import * as suggestMod from "./suggest.ts";
+import * as todo from "./todo.ts";
 import { checkDuplicates } from "./duplicate.ts";
 import { readSites } from "./sites.ts";
 import { carryOn } from "./anew.ts";
@@ -48,7 +53,7 @@ import { macName, standby } from "./standby.ts";
 import { check as sysCheck, monitors, refreshSystems } from "./systems.ts";
 import type { BrowseDir, BrowseEntry, HostInfo, Updates } from "./types.ts";
 import { cancel, updates } from "./updates.ts";
-import { DATA, HOME, ensureDir, expand, log, now, openMode, readJson, rid, run, tilde, which, within, writeJson } from "./util.ts";
+import { DATA, HOME, ensureDir, expand, isText, log, now, openMode, readJson, rid, tilde, which, within, writeJson } from "./util.ts";
 import { VERSION } from "./version.ts";
 
 export { VERSION };
@@ -73,7 +78,6 @@ export const setGate = (f: () => boolean) => {
   gateOn = f;
 };
 
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const noPriv = (uid: unknown) => {
   if (typeof uid === "string" && hub.isPrivate(uid))
     throw Object.assign(new Error("Not available in a private session"), { expected: true });
@@ -105,31 +109,23 @@ async function cliCommand(p: { uid?: string; account?: string; cwd?: string }) {
             : [bin, "--conversation", s.id];
   return { a, s, cwd, argv };
 }
-/** Opens Terminal.app with the account's own environment. Nothing is typed or sent for the user. */
+/** Opens the terminal of the system with the account's own environment. Nothing is typed or sent for the user. */
 async function terminal(p: { uid?: string; account?: string; cwd?: string; login?: boolean }) {
   const { a, cwd, argv } = await cliCommand(p);
-  const args = argv
-    .slice(1)
-    .map((x) => ` ${shq(x)}`)
-    .join("");
   const env =
     a.provider === "claude"
       ? accountEnv(a).CLAUDE_CONFIG_DIR
-        ? `export CLAUDE_CONFIG_DIR=${shq(accountEnv(a).CLAUDE_CONFIG_DIR!)}\n`
+        ? `export CLAUDE_CONFIG_DIR=${quoted(accountEnv(a).CLAUDE_CONFIG_DIR!)}\n`
         : "unset CLAUDE_CONFIG_DIR\n"
       : "";
-  const f = join(ensureDir(join(DATA, "run")), `${a.id}.command`);
-  writeFileSync(
-    f,
-    `#!/bin/zsh -l\nzmodload zsh/parameter\nfor v in \${(k)parameters}; do [[ $v == (ANTHROPIC_*|CLAUDE_CODE_*|CLAUDECODE|OPENAI_*|CODEX_*|GEMINI_*|GOOGLE_API*|GOOGLE_GENAI*|DEEPSEEK_*|OPENROUTER_*|MISTRAL_*|XAI_*|AI_GATEWAY*) ]] && unset $v; done\n${env}cd ${shq(cwd)} || exit 1\nclear\nexec ${shq(argv[0])}${args}\n`,
-    { mode: 0o700 },
-  );
-  const r = await run(["/usr/bin/open", "-a", "Terminal", f]);
-  if (r.code) throw new Error("Terminal could not be opened");
+  const f = join(ensureDir(join(DATA, "run")), scriptName(a.id));
+  writeFileSync(f, script(cwd, env, argv.map(quoted).join(" ")), { mode: 0o700 });
+  if (!(await inTerminal(f))) throw new Error("Terminal could not be opened");
   return true;
 }
 let disk = { at: 0, v: null as HostInfo["disk"] };
 const hostInfo = (c?: Client): HostInfo => ({
+  os: LINUX ? "linux" : "mac",
   name: macName(),
   remote: !!c?.remote,
   fallback: standby() != null,
@@ -138,6 +134,7 @@ const hostInfo = (c?: Client): HostInfo => ({
 export const boot = (c?: Client) => ({
   version: VERSION,
   home: HOME,
+  root: ROOT,
   host: hostInfo(c),
   accounts: accounts.map((a) => ({ ...a, accountFile: undefined })),
   sessions: hub.list(),
@@ -159,15 +156,39 @@ export const boot = (c?: Client) => ({
   sleep: sleep.state(),
   history: history.state(),
   suggest: suggestMod.state(),
+  todo: todo.current(),
+  overview: overview.state(),
   quotaBar: existsSync(quotaBarApp),
   indexing: !hub.indexed,
   pid: process.pid,
 });
 export const safePath = (p: string) => {
   const r = realpathSync(expand(p));
-  if (!within(r, HOME) && !within(r, "/private/tmp") && !within(r, "/Volumes")) throw new Error("Outside your home folder");
+  if (![HOME, ...outside()].some((d) => within(r, d))) throw new Error("Outside your home folder");
   return r;
 };
+/**
+ * Which of these paths exist, for the links in what agents write. It only asks for their properties, which makes macOS ask nobody, and does not wait
+ * for a disk that sleeps. The data of other apps is left out. What a click may open is decided by openPath.
+ */
+export async function pathsThere(paths: string[]): Promise<string[]> {
+  const other = ["Library/Containers", "Library/Group Containers"].map((d) => join(HOME, d)),
+    places = [HOME, ...outside()];
+  const look = async (p: string) => {
+    if (!p) return false; // it would be the folder in which this core runs
+    const f = resolve(expand(p)).replace(/^\/tmp(?=\/|$)/, TMP);
+    if (!places.some((d) => within(f, d)) || isSecretInternal(f) || other.some((d) => within(f, d))) return false;
+    return Promise.race([
+      stat(f).then(
+        () => true,
+        () => false,
+      ),
+      Bun.sleep(1500).then(() => false),
+    ]);
+  };
+  const yes = await Promise.all(paths.map(look));
+  return paths.filter((_, i) => yes[i]);
+}
 const SECRET_INTERNALS = () => [join(DATA, "signing"), join(DATA, "private"), join(DATA, "core.json"), join(DATA, "push-key.json")];
 export const isSecretInternal = (p: string) => SECRET_INTERNALS().some((s) => within(p, s));
 
@@ -234,7 +255,7 @@ function browseDir(p: { path?: string; dirsOnly?: boolean; showHidden?: boolean 
     (a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
   );
   const up = dirname(dir),
-    parent = up !== dir && (within(up, HOME) || within(up, "/private/tmp") || within(up, "/Volumes")) ? up : null;
+    parent = up !== dir && [HOME, ...outside()].some((d) => within(up, d)) ? up : null;
   return { path: dir, parent, entries: entries.slice(0, 400) };
 }
 function makeDir(p: { parent?: string; name?: string }) {
@@ -279,6 +300,7 @@ export const rpc: Record<string, H> = {
       mode: openMode(f, st),
     };
   },
+  pathsThere: (p) => pathsThere(Array.isArray(p?.paths) ? p.paths.slice(0, 200).map(String) : []),
   browseDir,
   makeDir,
   open: async (p, c) => {
@@ -289,6 +311,7 @@ export const rpc: Record<string, H> = {
     return { ...(await hub.open(p.uid, c.device?.scope === "view")), recap: recap.recapOf(p.uid) };
   },
   recap: (p) => (noPriv(p.uid), recap.summarize(String(p.uid))),
+  overviewRun: () => overview.run(),
   recapClear: (p) => (noPriv(p.uid), recap.clearRecap(String(p.uid))),
   historyState: () => history.state(),
   historyList: (p) => history.allEntries().slice(0, Math.min(500, Math.max(1, Number(p?.limit) || 250))),
@@ -297,7 +320,18 @@ export const rpc: Record<string, H> = {
   historyRefreshOne: (p) => (noPriv(p.uid), history.refreshOne(String(p.uid))),
   suggestState: () => suggestMod.state(),
   suggestRun: (p) => suggestMod.suggest(p?.scope === "7d" || p?.scope === "30d" ? p.scope : "all"),
-  suggestDismiss: (p) => suggestMod.dismiss(String(p?.id || "")),
+  suggestDismiss: (p) => {
+    const id = String(p?.id || "");
+    todo.begun(id);
+    return suggestMod.dismiss(id, suggestMod.endOf(p?.how));
+  },
+  suggestBack: (p) => suggestMod.restore(String(p?.id || "")),
+  todo: () => todo.lines(),
+  /** Done, or not wanted. One line or several. */
+  todoSettle: (p) => todo.settle(Array.isArray(p.ids) ? p.ids : [p.id], p.done === true),
+  todoBack: (p) => todo.back(Array.isArray(p.ids) ? p.ids : [p.id]),
+  todoDue: (p) => todo.setDue(p.id, p.due),
+  todoPush: (p) => todo.push(p),
   duplicateCheck: (p) =>
     checkDuplicates({
       prompt: String(p?.prompt || ""),
@@ -414,16 +448,14 @@ export const rpc: Record<string, H> = {
   pictureCopy: async (p) => {
     const f = pictures.fileOf(String(p.uid), Number(p.n));
     if (!f) throw new Error("The file of this picture is gone");
-    const l = ["on run a", "set the clipboard to (read (POSIX file (item 1 of a)) as «class PNGf»)", "end run"],
-      r = await run([process.env.BATON_OSA || "/usr/bin/osascript", ...l.flatMap((x) => ["-e", x]), f], { timeout: 20_000 });
-    if (r.code) throw new Error("The picture could not be copied");
+    if (!(await copyPicture(f))) throw new Error("The picture could not be copied");
   },
   pictureServer: async (p) => {
     if (p.do === "start") await card.startNow(p.anyway === true);
     if (p.do === "stop") await card.stopAll("pictures");
     return { ...(await card.view()), ...pictures.size() };
   },
-  rename: (p) => hub.rename(p.uid, p.title),
+  rename: (p) => hub.rename(p.uid, p.title, "owner"),
   annotate: (p) => hub.annotate(p.uid, p.note),
   read: (p) => hub.markRead(p.uid),
   unread: (p) => hub.markUnread(p.uid),
@@ -431,6 +463,7 @@ export const rpc: Record<string, H> = {
   result: (p) => relay.resultOf(p.uid),
   brief: (p) => (noPriv(p.uid), relay.brief(p.uid, p.account)),
   handoff: (p) => (noPriv(p.uid), relay.handoff(p.uid, p)),
+  handoffSeat: (p) => (noPriv(p.uid), relay.seat(p.uid)),
   crosscheck: (p) => (noPriv(p.uid), relay.crosscheck(p.uid, p)),
   sendBack: (p) => (noPriv(p.uid), relay.sendBack(p.uid, p.confirm)),
   /** Several sessions become one: what the new one would get to read, and then that it begins. */
@@ -459,7 +492,7 @@ export const rpc: Record<string, H> = {
     if (c.remote) return { remote: true, name: `${stem}.md`, text };
     const f = join(ensureDir(join(HOME, "Downloads")), `${stem}.md`);
     writeFileSync(f, text, { mode: 0o600 });
-    await run(["/usr/bin/open", "-R", f]);
+    await show(f, "reveal");
     return tilde(f);
   },
   trigger: (p, c) => {
@@ -553,6 +586,7 @@ export const rpc: Record<string, H> = {
   backupRestore: (p) => {
     const r = backups.restore(String(p.name));
     folders.reread();
+    todo.reread();
     toldFolders();
     return r;
   },
@@ -590,14 +624,15 @@ export const rpc: Record<string, H> = {
     hub.emit({ t: "accounts", list: boot().accounts });
   },
   reveal: async (p) => {
-    await run(["/usr/bin/open", "-R", safePath(p.path)]);
+    await show(safePath(p.path), "reveal");
   },
   openPath: async (p) => {
     const f = safePath(p.path);
-    await run(["/usr/bin/open", ...(openMode(f, statSync(f)) === "reveal" ? ["-R"] : []), f]);
+    // What is not opened as a document is read in the text editor if it is text, a script for example. The editor runs nothing.
+    await show(f, openMode(f, statSync(f)) === "open" ? "open" : isText(f) ? "text" : "reveal");
   },
   quotabar: async () => {
-    await run(["/usr/bin/open", quotaBarApp]);
+    await show(quotaBarApp);
   },
   folder: (p) => {
     const d = expand(p.path);

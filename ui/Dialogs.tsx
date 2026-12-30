@@ -1,12 +1,13 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { isSmall, limits, strongOf, telling, type Ranked } from "../core/advice.ts";
+import { isSmall, limits, nextReset, strongOf, telling, type Ranked } from "../core/advice.ts";
 import type { Access, DuplicateMatch, Img, Trigger } from "../core/types.ts";
 import { Badge, Btn, Menu, Seg, Toggle, tip, useOnce } from "./bits.tsx";
 import { Attach, Editor, ModelPick, modelIn } from "./Composer.tsx";
 import { ago, pctLeft, project, span, tilde, when } from "./format.ts";
 import { Help } from "./Help.tsx";
 import { MergeIdea } from "./Ideas.tsx";
+import { TakesHint, wanted } from "./Takes.tsx";
 import { Icon } from "./icons.tsx";
 import { Choices, Large, Plain, paint, type PicDraft } from "./Pictures.tsx";
 import { Connect } from "./Connections.tsx";
@@ -30,6 +31,7 @@ import { useLeaving } from "./look.ts";
 import { useSheetDrag } from "./touch.ts";
 import { Keys, Welcome } from "./Welcome.tsx";
 import { AgentTranscript } from "./Transcript.tsx";
+import { cmd } from "./keys.ts";
 import {
   acc,
   accounts,
@@ -56,6 +58,7 @@ import {
   sessions,
   slow,
   toast,
+  root,
 } from "./store.ts";
 
 /** Open sheets, the top one last. Only that one reacts to keys. */
@@ -164,11 +167,22 @@ export function Agents({
   multi?: boolean;
   filter?: (id: string) => boolean;
 }) {
-  const top = rank.find((r) => r.verdict === "ok" && r.state === "ok" && (!filter || filter(r.account)))?.account;
+  const top = rank.find((r) => r.verdict === "ok" && r.state === "ok" && (!filter || filter(r.account)))?.account,
+    here = accounts.value.filter((a) => a.enabled && a.installed);
+  if (!here.length)
+    return (
+      <p class="hint">
+        <Icon n="warn" s={14} />
+        <span>
+          No agent can be used here yet. Baton finds Claude Code, Codex, Antigravity and OpenCode in the PATH of your shell. Install one,
+          sign in once in Terminal, and open Baton again.
+        </span>
+      </p>
+    );
   return (
     <div class="agents">
-      {accounts.value
-        .filter((a) => a.enabled && a.installed && (!filter || filter(a.id)))
+      {here
+        .filter((a) => !filter || filter(a.id))
         .map((a) => {
           const r = rank.find((x) => x.account === a.id),
             sel = value.includes(a.id),
@@ -222,6 +236,11 @@ export function Agents({
     </div>
   );
 }
+/** Where a session begins unless something leads it elsewhere. A phone may only use folders in which an agent has worked before. */
+const rootFolder = () => {
+  const r = root.value;
+  return !isPhone || list.value.some((s) => !s.place && (s.cwd === r || s.project === r)) ? r : "";
+};
 /** "fresh": a folder that does not exist yet and may be made. Then another new one can be typed as well. */
 function Folder({ cwd, set, fresh }: { cwd: string; set: (p: string) => void; fresh?: string }) {
   const known = useMemo(() => {
@@ -230,10 +249,12 @@ function Folder({ cwd, set, fresh }: { cwd: string; set: (p: string) => void; fr
         const p = s.project === "scratch" ? "" : s.project;
         if (p) m.set(p, Math.max(m.get(p) || 0, s.updated));
       }
-      return [...m]
-        .sort((a, b) => b[1] - a[1])
-        .map((x) => x[0])
-        .slice(0, 14);
+      const root = rootFolder(),
+        rest = [...m]
+          .sort((a, b) => b[1] - a[1])
+          .map((x) => x[0])
+          .filter((p) => p !== root);
+      return [...(root ? [root] : []), ...rest].slice(0, 14);
     }, []),
     [typed, setTyped] = useState<string | null>(null);
   const browse = async () => {
@@ -301,6 +322,7 @@ export function NewSession({
   paint: p1,
   priv: pr0,
   extra: ex0,
+  takes,
   suggestionId,
 }: {
   prompt?: string;
@@ -310,8 +332,8 @@ export function NewSession({
   /** It begins as a project of these ideas, mostly one, perhaps in a new folder. */ idea?: {
     ids: string[];
     fresh?: string;
-    /** What it takes, in words. */ setup?: string;
   };
+  /** What it takes, in the lines of takes.ts: one, or one for each idea in the order of the brief. */ takes?: (string | undefined)[];
   place?: string;
   /** The prompt is a saved one, perhaps with gaps. */ fill?: boolean;
   /** Not now, but at a time that is chosen here. */ later?: boolean;
@@ -324,7 +346,8 @@ export function NewSession({
 }) {
   const old = edit?.do.type === "start" ? edit.do.spec : undefined,
     last = list.value.find((s) => s.project !== "scratch" && !s.private && s.origin !== "automated"),
-    usual = last?.project || home.value + "/workspace",
+    root = rootFolder(),
+    usual = root || last?.project || "",
     machine = old ? old.place : p0,
     folder = old ? old.cwd : c0,
     key = idea ? "push:" + idea.ids.join() : "new",
@@ -335,6 +358,7 @@ export function NewSession({
     [images, setImages] = useState<Img[]>(kept?.images || []),
     [cwd, setCwd] = useState(machine ? usual : (folder ?? usual)),
     [exists, setExists] = useState(true),
+    /** The folder to which it was led, and which is not there. */ [lost, setLost] = useState(""),
     // On another machine: a folder there, one agent, and only Claude.
     [place, setPlace] = useState(machine || ""),
     [there, setThere] = useState(machine ? folder || "~" : "~"),
@@ -424,18 +448,32 @@ export function NewSession({
   }, [rank, multi, place, priv, extra, localReady]);
   useEffect(() => {
     if (!cwd || priv) return; // private sessions use their own self-cleaning temporary folder
+    let on = true;
     rpc("folder", { path: cwd }).then((r) => {
+      if (!on) return;
+      // What it was led to is gone: it begins in the usual folder and says so. A schedule keeps its own, and an idea may make a new one.
+      if (!r.ok && !edit && !idea && cwd === c0 && cwd !== usual) {
+        setLost(cwd);
+        return setCwd(usual);
+      }
+      // A Mac without the usual folder begins where the work was last.
+      if (!r.ok && !edit && cwd === root && last && last.project !== root) return setCwd(last.project);
       setExists(r.ok);
       setGit(r.git);
       if (!r.git) setWt(false);
     });
+    return () => {
+      on = false;
+    };
   }, [cwd, priv]);
   useEffect(() => {
     for (const p of pick) if (!caps.value[p]) rpc("caps", { account: p }).catch(() => {});
   }, [pick]);
+  // What was suggested for this work comes before what the account usually starts with, and what is chosen here before both.
+  const want = (id: string) => (priv ? {} : wanted(takes, id));
   const of = (id: string) => ({
-    model: cfg[id]?.model ?? (idea ? strong(id) : defModel(id)),
-    effort: cfg[id]?.effort ?? defs(id).effort ?? "",
+    model: cfg[id]?.model ?? want(id).model ?? (idea ? strong(id) : defModel(id)),
+    effort: cfg[id]?.effort ?? want(id).effort ?? defs(id).effort ?? "",
     access: cfg[id]?.access ?? defs(id).access ?? ("ask" as Access),
   });
   const level = pick[0] && of(pick[0]).access,
@@ -672,7 +710,7 @@ export function NewSession({
           pic ? "Describe a picture" : priv ? "Ask anything privately (or open empty to upload a photo)…" : "What should be done?"
         }
         autoFocus
-        onKey={(e) => !!idea && e.key === "Enter" && !e.metaKey} // a brief has lines
+        onKey={(e) => !!idea && e.key === "Enter" && !cmd(e)} // a brief has lines
         rows={4}
         fill={fill}
       />
@@ -850,7 +888,16 @@ export function NewSession({
             ) : (
               <Folder cwd={cwd} set={setCwd} fresh={idea?.fresh} />
             )}
-            {!exists && !place && <span class="quiet">New, made when you start: {tilde(cwd)}</span>}
+            {!exists && !place && (
+              <span class="quiet">
+                {idea ? "New, made when you start" : "This folder does not exist"}: {tilde(cwd)}
+              </span>
+            )}
+            {lost && !place && (
+              <span class="quiet lost" role="status">
+                {tilde(lost)} no longer exists. {cwd === usual ? `Starts in ${tilde(cwd)} instead.` : ""}
+              </span>
+            )}
             <Attach add={(l) => setImages([...images, ...l])} />
             {git && !place && (
               <label class="ck" title={multi ? "Each agent gets its own Git worktree" : "A new Git worktree and branch"}>
@@ -860,11 +907,14 @@ export function NewSession({
             )}
           </div>
           {place && !multi && <Missing place={place} account={pick[0]} />}
-          {idea?.setup && (
-            <p class="id-hint" dir="auto">
-              <Icon n="ideas" s={14} />
-              <span class="pre">{idea.setup}</span>
-            </p>
+          {takes && (
+            <TakesHint
+              lines={takes}
+              account={pick[0] || ""}
+              want={multi ? {} : want(pick[0] || "")}
+              now={pick[0] ? of(pick[0]) : undefined}
+              use={() => setCfg({ ...cfg, [pick[0]]: { access: cfg[pick[0]]?.access } })}
+            />
           )}
           <Agents
             rank={rank}
@@ -919,15 +969,32 @@ export function NewSession({
     </Sheet>
   );
 }
-export function Handoff({ uid, instruction, suggestionId }: { uid: string; instruction?: string; suggestionId?: string }) {
+export function Handoff({
+  uid,
+  instruction,
+  takes,
+  suggestionId,
+}: {
+  uid: string;
+  instruction?: string;
+  takes?: string;
+  suggestionId?: string;
+}) {
   const s = sessions.value.get(uid)!,
     from = acc(s.account)!,
-    rank = useRank(s.place ? `${s.place}:${s.cwd}` : s.cwd),
+    /** Where it goes on when the folder of the session is gone. Only the Mac may choose another one. */
+    [seat] = useOnce<{ lost?: string; cwd: string }>(
+      () => (isPhone || s.place ? Promise.resolve({ cwd: s.cwd }) : rpc("handoffSeat", { uid })),
+      [uid],
+    ),
+    lost = seat?.lost,
+    rank = useRank(s.place ? `${s.place}:${s.cwd}` : lost ? seat!.cwd : s.cwd),
     /** On another machine only Claude can go on. */ can = (id: string) => !s.place || acc(id)?.provider === "claude",
     movable = (id: string) => {
       const a = acc(id)!;
       return (
         !s.copy?.gone && // the conversation itself is bound to its folder
+        !lost &&
         a.id !== from.id &&
         a.provider === "claude" &&
         from.provider === "claude" &&
@@ -947,8 +1014,9 @@ export function Handoff({ uid, instruction, suggestionId }: { uid: string; instr
     // The same subscription goes on as the session is now, another one with its own usual settings.
     own = to === s.account,
     same = own && caps.value[to]?.access.includes(s.access as Access) ? s.access : "",
-    model = cfg.model || (own && modelIn(to, s.model)?.id) || defModel(to),
-    effort = cfg.effort || (own && s.effort) || defs(to).effort || "",
+    want = wanted([takes], to),
+    model = cfg.model || want.model || (own && modelIn(to, s.model)?.id) || defModel(to),
+    effort = cfg.effort || want.effort || (own && s.effort) || defs(to).effort || "",
     access = cfg.access || same || defs(to).access || s.access || "ask";
   useEffect(() => {
     if (!chosen.current && !to && rank.length) {
@@ -963,6 +1031,9 @@ export function Handoff({ uid, instruction, suggestionId }: { uid: string; instr
     }
   }, [rank]);
   useEffect(() => {
+    if (lost) setMode("brief");
+  }, [lost]);
+  useEffect(() => {
     if (mode === "brief" && to && !edited.current) act(rpc("brief", { uid, account: to })).then((b) => b && setBrief(b));
   }, [mode, secret, !!to]);
   const go_ = async () => {
@@ -976,6 +1047,7 @@ export function Handoff({ uid, instruction, suggestionId }: { uid: string; instr
           text: mode === "brief" ? brief?.text : undefined,
           file: brief?.file,
           instruction: task,
+          root: !!lost || undefined,
           model: model || undefined,
           effort: effort || undefined,
           access,
@@ -1001,7 +1073,7 @@ export function Handoff({ uid, instruction, suggestionId }: { uid: string; instr
         <>
           <span class="sp" />
           <Btn onClick={() => (modal.value = null)}>Cancel</Btn>
-          <Btn kind="solid" busy={busy} disabled={!to || (mode === "brief" && !brief)} onClick={go_}>
+          <Btn kind="solid" busy={busy} disabled={!to || !seat || (mode === "brief" && !brief)} onClick={go_}>
             Hand off
           </Btn>
         </>
@@ -1022,6 +1094,12 @@ export function Handoff({ uid, instruction, suggestionId }: { uid: string; instr
         <div class="row wrap cfg">
           <ModelPick up={false} account={to} model={model} effort={effort} access={access} set={(p) => setCfg({ ...cfg, ...p })} />
         </div>
+      )}
+      {takes && <TakesHint lines={[takes]} account={to} want={want} now={{ model, effort }} use={() => setCfg({ access: cfg.access })} />}
+      {lost && (
+        <p class="quiet lost" role="status">
+          {tilde(lost)} no longer exists. The new session starts in {tilde(seat!.cwd)} instead.
+        </p>
       )}
       {to && movable(to) && (
         <Seg
@@ -1165,7 +1243,10 @@ export function Schedule({ uid, text: t0 = "", edit }: { uid?: string; text?: st
     [text, setText] = useState(edit?.do.type === "send" ? edit.do.text : t0),
     [kind, setKind] = useState<"quota" | "time" | "session">(!edit && wins.length && (q?.headroom ?? 100) < 20 ? "quota" : "time"),
     [at, setAt] = useState(() => moment(edit)),
-    [win, setWin] = useState(q?.binding && wins.some((w) => w.id === q.binding) ? q.binding : wins[0]?.id || ""),
+    [win, setWin] = useState(() => {
+      const w = q && nextReset(q, s.model);
+      return (wins.find((x) => x.id === w?.id) || wins[0])?.id || "";
+    }),
     [other, setOther] = useState(others[0]?.uid || ""),
     [way, setWay] = useState<"here" | "new" | undefined>(edit?.way);
   if (!s) return null;
@@ -1342,19 +1423,18 @@ export function Synth({ id }: { id: string }) {
   );
 }
 /** A project out of an idea, or of several: the sheet for a new session, filled in. The brief is put together without a model. */
-function Push({ ids, suggestionId }: { ids: string[]; suggestionId?: string }) {
-  const [b, e] = useOnce(() => rpc("ideaBrief", { ids }), [ids.join()]),
-    takes = ids.map((id) => ideas.value.get(id)?.setup || "");
+function Push({ ids, takes, suggestionId }: { ids: string[]; takes?: string; suggestionId?: string }) {
+  const [b, e] = useOnce(() => rpc("ideaBrief", { ids }), [ids.join()]);
   return b ? (
     <NewSession
       prompt={b.text}
-      cwd={b.near || b.fresh || ""}
+      cwd={b.near || rootFolder()}
       idea={{
         ids,
         fresh: b.fresh,
-        // With the numbers of the brief: the model has to be right for the hardest of them.
-        setup: ids.length > 1 ? takes.flatMap((t, n) => (t ? `${n + 1}. ${t}` : [])).join("\n") : takes[0],
       }}
+      // With the numbers of the brief: the model has to be right for the hardest of them.
+      takes={takes ? [takes] : ids.map((id) => ideas.value.get(id)?.setup)}
       suggestionId={suggestionId}
     />
   ) : (
@@ -1366,11 +1446,11 @@ export function Modals() {
     q = asks.value;
   return (
     <>
-      {m?.m === "new" && <NewSession key={m.edit?.id} {...m} />}
-      {m?.m === "push" && <Push key={m.ids.join()} ids={m.ids} suggestionId={m.suggestionId} />}
+      {m?.m === "new" && <NewSession key={m.edit?.id} {...m} takes={m.takes ? [m.takes] : undefined} />}
+      {m?.m === "push" && <Push key={m.ids.join()} ids={m.ids} takes={m.takes} suggestionId={m.suggestionId} />}
       {m?.m === "merge" && <MergeIdea id={m.id} />}
-      {m?.m === "handoff" && <Handoff uid={m.uid} instruction={m.instruction} suggestionId={m.suggestionId} />}
-      {m?.m === "join" && <MergeSheet uids={m.uids} instruction={m.instruction} suggestionId={m.suggestionId} />}
+      {m?.m === "handoff" && <Handoff uid={m.uid} instruction={m.instruction} takes={m.takes} suggestionId={m.suggestionId} />}
+      {m?.m === "join" && <MergeSheet uids={m.uids} instruction={m.instruction} takes={m.takes} suggestionId={m.suggestionId} />}
       {m?.m === "delete" && <DeleteSheet uids={m.uids} />}
       {m?.m === "folder" && <FolderSheet key={m.id} uids={m.uids} id={m.id} />}
       {m?.m === "check" && <CrossCheck uid={m.uid} />}

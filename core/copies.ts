@@ -19,6 +19,7 @@ import { account } from "./config.ts";
 import { COPIES, gone, hold, keep, nameOf, noteOf, type Note } from "./copy-notes.ts";
 import { changes, type Changes } from "./git.ts";
 import * as hub from "./hub.ts";
+import { spelled } from "./os.ts";
 import type { Session } from "./types.ts";
 import { WARY, agentEnv, clip, clock, now, oneLine, run, tilde, within } from "./util.ts";
 
@@ -350,8 +351,7 @@ const trial = (c: Place, h: Heads, dirty: boolean) =>
 async function inTheWay(repo: string, touched: Touch[], forward: boolean) {
   const st = await status(repo, "--untracked-files=no"),
     changed = new Set(st.flatMap((e) => (e.from ? [e.path, e.from] : [e.path]))),
-    fold = (p: string) => p.normalize("NFC").toLowerCase(), // for a Mac, a.txt and A.txt are one file
-    goes = new Set(touched.filter((t) => t.after === NONE && !changed.has(t.path)).map((t) => fold(t.path))),
+    goes = new Set(touched.filter((t) => t.after === NONE && !changed.has(t.path)).map((t) => spelled(t.path))),
     // A real merge starts from an index without anything prepared for the next commit.
     out = new Set(forward ? [] : st.filter((e) => e.xy[0] !== ".").map((e) => e.path));
   for (const t of touched) {
@@ -371,7 +371,7 @@ async function inTheWay(repo: string, touched: Touch[], forward: boolean) {
         // A file has to go where a folder is. What Git knows in there is safe in its history; what it does not know would be deleted.
         const l = must(await git(repo, ["--no-optional-locks", "ls-files", "--others", "-z", "--", `:(literal)${p}/`]));
         for (const f of l.split("\0")) if (f) out.add(f);
-      } else if (!goes.has(fold(p))) out.add(p);
+      } else if (!goes.has(spelled(p))) out.add(p);
       break;
     }
   }

@@ -12,6 +12,7 @@ import { Window, reserve, sizeOfTools, guess, squeeze } from "./context.ts";
 import { Here, type Exec } from "./exec.ts";
 import { Lost } from "./net.ts";
 import { system } from "./prompt.ts";
+import { holdsSignals } from "./sandbox.ts";
 import { ahead, caps, choose, epoch, inMemory, leave, onCard, reach, ready, windowOf, type Chosen, type Lease } from "./servers.ts";
 import { Taken } from "../pictures/card.ts";
 import { fork, index, load, messages, put, show, type Rec } from "./store.ts";
@@ -606,8 +607,17 @@ export class LocalDriver implements Driver {
       const r = await s.go({ signal, box: { write: [], open } });
       return end(r.text + (fenced(r.ran!) ? "\n[This was stopped: here you can only look.]" : ""), r.ok ? "ok" : "err");
     }
-    if (!auto || s.free || known()) {
-      const no = await allowed(auto ? "Without the sandbox: it can use the network and write everywhere" : undefined, "Allow");
+    // On most Linux systems the fence holds everything but this. A simulation of the owner's must not end because a model has cleaned up.
+    const ends = auto && !holdsSignals() && /(^|[\s;&|(`{])(p?kill|killall5?|fuser|skill|xkill)(\s|$)/.test(cmd);
+    if (!auto || s.free || known() || ends) {
+      const no = await allowed(
+        ends && !s.free
+          ? "It may end programs that are not its own, and the sandbox cannot prevent that here"
+          : auto
+            ? "Without the sandbox: it can use the network and write everywhere"
+            : undefined,
+        "Allow",
+      );
       return no === null ? free() : end(no, "denied");
     }
     const r = await s.go({ signal, box: { write: [this.place.cwd], open } }),

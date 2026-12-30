@@ -1,0 +1,70 @@
+{
+  "asOf": "2026-12-28",
+  "providers": {
+    "claude": {
+      "SOTA": ["Opus 5.6", "Fable 5.2"],
+      "mid-tier": ["Sonnet 5.6", "Opus 5.5", "Sonnet 5.5", "Fable 5.1", "Opus 5", "Sonnet 5"],
+      "low-level": ["Haiku 5.5", "Haiku 4.5"],
+      "effort": {
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      }
+    },
+    "codex": {
+      "SOTA": ["GPT-6.3-Astra"],
+      "mid-tier": ["GPT-6.2-Astra", "GPT-6.2-Sol"],
+      "low-level": ["GPT-6.1 Terra", "GPT-6-Luna"],
+      "effort": {
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      }
+    },
+    "antigravity": {
+      "SOTA": ["Gemini 4 Neon"],
+      "mid-tier": ["Gemini 4 Carbon", "Gemini Helium", "Gemini 4 Hydrogen"],
+      "low-level": [],
+      "effort": {
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "xhigh"
+      },
+      "least": {
+        "SOTA": "high"
+      }
+    },
+    "local": {
+      "SOTA": [],
+      "mid-tier": [],
+      "low-level": ["Muse Glimmer 30B", "Qwen4 35B", "gpt-oss:20b", "qwen3.5 9.7B"],
+      "effort": {
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "high",
+        "max": "high"
+      }
+    }
+  },
+  "notes": [
+    "Basis: classes follow the Artificial Analysis Intelligence Index v5.1.1 (independent, read 2026-12-28), checked against Vals Index v2.3, ARC-AGI-3 and vendor system cards. Index at top effort: Opus 5.6 65, Fable 5.2 62, GPT-6.3-Astra 61, Gemini 4 Neon 59, Sonnet 5.6 59, Opus 5.5 55, Gemini 4 Carbon 55, Gemini Helium 55, GPT-6.2-Sol 54, Gemini 4 Hydrogen 51, GPT-6.1 Terra 47, Haiku 5.5 34, GPT-6-Luna 24. Details and sources are in docs/MODEL_GUIDE.md.",
+    "claude: Opus 5.6 is first because it leads Fable 5.2 on the independent index at every effort level, on coding and on ARC-AGI-3, at a third to a fifth of the cost and about half the time. Fable 5.2 (one account only) leads only on the hardest science questions (HLE-Diamond 80.2 against 75.9, CritPt hard subset 76.5 against 70.5): prefer it there, at high or xhigh.",
+    "claude: Opus 5.5 and Fable 5.1 are previous flagships that now measure level with Sonnet 5.6 (Opus 5.5 index 55 at max, 45 at medium; Sonnet 5.6 59 and 49) and use more quota, so they stand in mid-tier after it. Fable 5.1, Opus 5, Sonnet 5 and Haiku 4.5 are not on the current index; they are placed by vendor data and listed last. Haiku 4.5 has no effort setting: the effort word is ignored there.",
+    "codex: GPT-6.2-Astra has no score on the current index; the two independent results found (Vals 66.9, ARC-AGI-3 70.3) put it level with the best mid-tier models, above GPT-6.2-Sol (65.0, 54.9). GPT-6.1 Terra is low-level because at medium it scores 34, the same as Haiku 5.5 at max. GPT-6-Luna supports low to max only, and OpenAI advises starting it at high; for naming and tagging Luna is enough.",
+    "antigravity: max becomes xhigh. Google's API lists Gemini 4 Carbon with low, medium and high only, so it stops at high if the CLI offers no more. For low-level tasks Gemini Helium at low, the smallest that is there. SOTA begins at high (\"least\"): Gemini 4 Neon at medium has index 51 and Carbon at high 55, but Neon at high 57 in half of Carbon's time.",
+    "antigravity: Gemini Helium and Gemini 4 Hydrogen are mid-tier only from high upward (Helium: medium 40, high 50, xhigh 55; Hydrogen: 36, 47, 51). When the guide says mid-tier with medium, run these two at high, which is also Google's default for them.",
+    "local: all four models are low-level (independent index: Muse Glimmer 1.5 at xhigh 31, Qwen4 35B A3B at xhigh 24; no current score found for gpt-oss:20b or the 9.7B Qwen). Which Muse Glimmer version is installed is not known here; the score is for 1.5. Only gpt-oss:20b has effort levels (low, medium, high), so xhigh and max map to high; the other three ignore the word. On gpt-oss:20b use high unless speed matters (OpenAI model card: SWE-bench Verified 37.4, 53.2, 60.7 at low, medium, high). The 8K to 32K context rules out work on many files whatever the class.",
+    "The effort words are calibrated per model, not across providers. Index points lost from top effort down to low: Opus 5.6 6, Sonnet 5.6 13, GPT-6.2-Sol 18, Gemini 4 Neon 20, GPT-6.3-Astra 22, Gemini Helium 30. On codex and antigravity low is a far deeper cut than on claude: use it there only for lookups and naming, and take medium when in doubt. On ARC-AGI-3, max is worse than xhigh for the Claude models and better for the GPT models by 10 to 15 points.",
+    "Defaults when no effort is sent: medium for Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2 (in Claude Code) and the GPT-6 models; high for Gemini 4 Neon, Gemini Helium and Gemini 4 Hydrogen; medium for Gemini 4 Carbon. Always send the level explicitly.",
+    "ultra (codex, not on GPT-6-Luna): according to OpenAI maximum reasoning that may delegate independent parts to subagents. The guide never says it. Worth choosing instead of max only where the work divides into independent parts, not for one dependent chain. The one independent test found had delegation switched off, so its benefit is unmeasured.",
+    "persistent (codex, GPT-6.3-Astra only): according to OpenAI it is a mode, not an effort level; the model keeps working toward a goal over hours, rests between checks without using tokens, and the reasoning effort is fixed while it is on. Worth choosing for (a) unattended runs of hours to days with a goal and a stop condition stated beforehand, and (b) one open research problem where the guide says max and hours are acceptable (OpenAI's own figures: 78.5% against 67.3% at max on open mathematics problems with up to 24 hours each). Not for bounded tasks: on the independent index it scored the same as max (61) for 1.8 times the time and tokens, and a published test saw it widen the scope of an open-ended prompt. It uses much more quota.",
+    "Uncertain: the Codex CLI and Antigravity CLI level lists are taken from PROFILE.md and vendor pages, not tested here. Re-check this file when a provider releases a model; the index version and the calibration of the effort words change with releases."
+  ]
+}

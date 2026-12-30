@@ -45,7 +45,7 @@ export const Role = ({ s }: { s: Session }) => {
       }
       onClick={() => (modal.value = { m: "lease", to: r === "lead" ? undefined : s.uid })}
     >
-      <Icon n="lead" s={12} />
+      <Icon n={r === "lead" || next ? "lead" : "eye"} s={12} />
       {next ? "Next lead" : r === "lead" ? "Lead" : "Reviewer"}
     </button>
   );

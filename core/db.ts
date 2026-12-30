@@ -72,6 +72,8 @@ export function openDb(path = join(ensureDir(DATA), "baton.db")) {
     "CREATE TABLE IF NOT EXISTS history(uid TEXT PRIMARY KEY, updated INTEGER NOT NULL, summarizedAt INTEGER NOT NULL, itemsCount INTEGER DEFAULT 0, status TEXT NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL, data TEXT NOT NULL)",
   );
   db.run("CREATE INDEX IF NOT EXISTS h_updated ON history(updated DESC)");
+  // What waits for the owner: questions, what they have put there themselves, and what they have settled (todo.ts).
+  db.run("CREATE TABLE IF NOT EXISTS todo(id TEXT PRIMARY KEY, at INTEGER, uid TEXT, state TEXT, data TEXT)");
   // What is connected (without any login), and what agents did there.
   db.run("CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, at INTEGER, data TEXT)");
   db.run(

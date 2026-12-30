@@ -338,6 +338,6 @@ describe("what a look says", () => {
     await bring(c.name);
     expect([get(p, "new/n.txt"), get(p, "b.txt")]).toEqual(["n\n", "b\n"]);
     expect((await look(c.name)).no.why).toBe("copy");
-    expect(S.get(c.u).copy.in).toBe("main");
+    await until(() => S.get(c.u).copy.in === "main"); // the list of sessions hears it a moment later
   }, 25000);
 });

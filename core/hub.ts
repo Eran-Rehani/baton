@@ -23,11 +23,13 @@ import { codexBehind, codexTokens, codexUsage } from "./codex-usage.ts";
 import { account, accounts, prefs, profileDir, setPrefs } from "./config.ts";
 import { free, gone, heldBy, holding, homeOf, keep, mark, unmake } from "./copy-notes.ts";
 import { db, fts, kv } from "./db.ts";
+import { mayStayAwake, stayAwake } from "./desktop.ts";
 import type { Answer, Driver, Pass, Sink } from "./driver.ts";
 import { isFolder } from "./folders.ts";
 import { LocalDriver } from "./local/driver.ts";
 import { LOCAL, caps as localCaps } from "./local/servers.ts";
 import { LocalTranscript, index as indexOneLocal, indexAll as indexLocal, put as putLocal } from "./local/store.ts";
+import { TMP } from "./os.ts";
 import { OpenCodeTranscript, ocFirst, ocIds, ocSessions, ocStamp, ocTexts, ocUsage } from "./opencode-db.ts";
 import { check, missing, setListed } from "./policy.ts";
 import { Transcript } from "./transcript.ts";
@@ -81,6 +83,9 @@ interface Conf {
   cwd?: string;
   accountSwitch?: boolean;
   title?: string;
+  /** Who has given its name: the owner, then no model changes it, or a model (names.ts). */ named?: "owner" | "model";
+  /** When a sweep last looked whether the name fits. */ nameAt?: number;
+  /** When the owner last wrote here by hand (todo.ts). */ wroteAt?: number;
   readOnly?: boolean;
   /** What the owner has allowed for the whole session in connected accounts. */ grants?: string[];
   /** The machine on which it works; see machines/agents.ts. */ place?: string;
@@ -201,7 +206,12 @@ export const setTrash = (t: typeof trash) => {
 setCutoff((uid) => conf(uid).rewindAt);
 /** A session has gone on in a new one. */ export const succeeded = new Set<(old: string, nu: string) => void>();
 /** The owner has pressed Stop. */ export const interrupted = new Set<(uid: string) => void>();
-/** The owner has written to a session. */ export const written = new Set<(uid: string) => void>();
+/** A session has got its first message, and nobody has given it a name. */ export const began = new Set<
+  (uid: string, prompt: string) => void
+>();
+/** The owner has written to a session. byHand: now, and not some time ago for a time that has come. */ export const written = new Set<
+  (uid: string, byHand: boolean) => void
+>();
 export let limitSink: (acc: string, l: Parameters<Sink["limits"]>[0]) => void = () => {};
 export const setLimitSink = (f: typeof limitSink) => {
   limitSink = f;
@@ -450,8 +460,7 @@ export function outputOf(uid: string, id: string): string | null {
       .find((j) => j.id === id),
     step = job?.tool ? live.get(uid)?.tr?.get(job.tool) : undefined,
     said = step?.k === "tool" ? /written to: (\/\S[^\n]*?\.output)/.exec(step.out || "")?.[1] : undefined,
-    p =
-      said || `/private/tmp/claude-${process.getuid!()}/${String(r?.cwd || "").replace(/[^a-zA-Z0-9]/g, "-")}/${r?.id}/tasks/${id}.output`;
+    p = said || `${TMP}/claude-${process.getuid!()}/${String(r?.cwd || "").replace(/[^a-zA-Z0-9]/g, "-")}/${r?.id}/tasks/${id}.output`;
   if (!r || !/^[\w-]{1,80}$/.test(id) || !p.endsWith(`/${r.id}/tasks/${id}.output`) || p.includes("/../")) return null;
   try {
     const real = realpathSync(p);
@@ -578,7 +587,18 @@ export const archive = (uid: string, v: boolean) => {
   // Its agents go and come back with it.
   for (const [u, m] of meta) if (m.conf.lead === uid && !!m.archived !== v) archive(u, v);
 };
-export const rename = (uid: string, title: string) => (noPriv(uid), setMeta(uid, { title: title.trim() || null }));
+/** "by": who has thought of it, when it is not Baton. Without a title it is called again as its agent calls it. */
+export const rename = (uid: string, title: string, by?: Conf["named"]) => (
+  noPriv(uid),
+  setMeta(uid, {
+    title: title.trim() || null,
+    conf: { ...conf(uid), named: title.trim() ? by : undefined, ...(!title.trim() && { nameAt: undefined }) },
+  })
+);
+/** The name that somebody has given it in Baton, if anybody has. */
+export const given = (uid: string) => meta.get(uid)?.title || undefined;
+/** What follows from a session has its name with something added. If the owner has typed that name, it stays the owner's. */
+export const nameAfter = (from: string, to: string, title: string) => rename(to, title, conf(from).named === "owner" ? "owner" : undefined);
 /** Into a folder of the list, or out of it. */
 export const lay = (uid: string, folder?: string) => (noPriv(uid), rows.has(uid) && setConf(uid, { folder }));
 /** What comes out of a session in a folder belongs there as well, unless it lies in one already. */
@@ -1142,6 +1162,11 @@ export function lastWords(uid: string, since: number): string {
   const i = live.get(uid)?.tr?.items.findLast((x) => x.k === "text");
   return i?.k === "text" && i.ts >= since ? i.text.slice(-300) : "";
 }
+/** The last answer of a session that is in use here. Undefined when something was written after it. */
+export function lastText(uid: string): { id: string; text: string; ts: number } | undefined {
+  const i = live.get(uid)?.tr?.items.findLast((x) => x.k === "text" || x.k === "user");
+  return i?.k === "text" ? { id: i.id, text: i.text, ts: i.ts } : undefined;
+}
 export function note(uid: string, level: "info" | "warn" | "error", text: string, body?: string) {
   const l = L(uid),
     it: Item = { k: "note", id: "b" + crypto.randomUUID().slice(0, 8), ts: now(), level, text, body };
@@ -1495,7 +1520,8 @@ export async function send(
     behind = flag && (relayed || planned || mode === "queue");
   if (flag && !behind) await rewrite(uid, l, flag, true);
   plan.drop(uid);
-  if (!relayed) for (const f of written) f(uid);
+  if (!relayed) for (const f of written) f(uid, !planned);
+  if (!relayed && !r.turns && !r.firstPrompt && !privSet.has(uid)) for (const f of began) f(uid, text);
   // The owner goes on here after all: then what comes by itself comes here again as well.
   if (!relayed && conf(uid).next && !planned) setConf(uid, { next: undefined });
   if (meta.get(uid)?.archived) setMeta(uid, { archived: 0 });
@@ -1585,7 +1611,7 @@ export const timersOf = (uid: string): { id: string; at?: number; cron?: string;
 };
 export function stopKeepAwake() {
   if (caf) {
-    caf.kill();
+    caf();
     caf = null;
   }
 }
@@ -1981,6 +2007,7 @@ async function begin1(spec: StartSpec, extra: Extra): Promise<string> {
   }
   if (spec.prompt.trim() || spec.images?.length)
     deliver(uid, { id: crypto.randomUUID(), text: spec.prompt, images: spec.images }).catch((e) => fail(uid, e));
+  if (!isPriv && !spec.title && spec.prompt.trim()) for (const f of began) f(uid, spec.prompt);
   touch(uid);
   return uid;
 }
@@ -2100,6 +2127,7 @@ export function succeed(old: string, nu: string) {
     setMeta(old, { pinned: 0 });
   }
   setMeta(nu, { title: view(old)!.title, ...(m?.note ? { note: m.note } : {}) });
+  setConf(nu, { named: c.named, nameAt: c.nameAt });
   // Two sessions of the same name would be a riddle. The old one is one click away from the new one, and nothing of it is deleted.
   if (!l?.bg) setMeta(old, { archived: 1 });
   settle(old);
@@ -2139,7 +2167,7 @@ export async function branch(
     },
     at === null ? { implied: true } : { resume: r.id, fork: true, implied: true, at: at ?? c.rewindAt },
   );
-  setMeta(n, { title: over.title || `${s.title} (branch)` });
+  nameAfter(uid, n, over.title || `${s.title} (branch)`);
   // The copy is as long as the original, and its first message costs as much. Where it ends earlier, nobody knows yet.
   const i = L(n).info;
   if (at === undefined && !c.rewindAt && !i.ctxUsed)
@@ -2476,6 +2504,22 @@ function fileChanged(a: Account, root: string, name: string) {
       } catch {}
     }, 900),
   );
+}
+/** Watches a folder of Claude Code. Before its first conversation there is none, so it is looked for until it is there. */
+function follow(dir: string, begin: () => unknown) {
+  if (existsSync(dir))
+    try {
+      begin();
+      return;
+    } catch (e) {
+      return log("watch", dir, e as Error); // it is there and cannot be watched: that does not change by waiting
+    }
+  const t = setInterval(() => {
+    if (!existsSync(dir)) return;
+    clearInterval(t);
+    follow(dir, begin);
+    scanClaude().catch((e) => log("scan", dir, e as Error));
+  }, 15_000);
 }
 /** Claude Code publishes one file per running session with its state. */
 export async function readRegistry() {
@@ -2860,7 +2904,8 @@ async function drainTexts() {
 }
 
 // ---------------------------------------------------------------- housekeeping
-let caf: ReturnType<typeof Bun.spawn> | null = null;
+/** Ends what keeps the computer awake, while something does. */
+let caf: (() => void) | null = null;
 export const working = () =>
   [...live.values()].filter(
     (l) => l.delivering > 0 || !!l.starting || !!l.ensuring || (l.driver && (l.status === "working" || l.status === "waiting" || l.bg > 0)),
@@ -2901,9 +2946,9 @@ export function tick() {
   for (const c of acpClients()) if (c.alive && !c.active && c.idleFor > 120_000) c.close();
   stretches.keep((uid) => rows.has(uid));
   const busy = prefs.keepAwake && !sleepHooks.ready() && working().length > 0;
-  if (busy && !caf) caf = Bun.spawn(["/usr/bin/caffeinate", "-s", "-w", String(process.pid)], { stdout: "ignore", stderr: "ignore" });
-  else if (!busy && caf) {
-    caf.kill();
+  if (busy && mayStayAwake()) caf ??= stayAwake();
+  else if (caf) {
+    caf();
     caf = null;
   }
 }
@@ -2945,20 +2990,16 @@ export async function begin() {
   for (const a of claudes()) {
     const root = join(profileDir(a), "projects"),
       reg = join(profileDir(a), "sessions");
-    try {
-      watch(root, { recursive: true }, (_e, f) => f && fileChanged(a, root, String(f)));
-    } catch (e) {
-      log("watch", root, e as Error);
-    }
-    try {
-      let t: Timer | null = null;
+    let t: Timer | null = null;
+    follow(root, () => watch(root, { recursive: true }, (_e, f) => f && fileChanged(a, root, String(f))));
+    follow(reg, () =>
       watch(reg, () => {
         t ??= setTimeout(() => {
           t = null;
           readRegistry().catch(() => {});
         }, 80);
-      });
-    } catch {}
+      }),
+    );
   }
   // A large backlog (first run, long absence) is indexed by a short-lived child, so this process stays small.
   const back = claudes()
@@ -3009,7 +3050,7 @@ export async function shutdown() {
   );
   await Promise.allSettled([...live.values()].map((l) => l.driver?.close()));
   await Promise.allSettled([...codexClients().map((c) => c.close()), ...acpClients().map((c) => c.close())]);
-  caf?.kill();
+  caf?.();
 }
 /** Files a client may send: only what it uploaded. Private sessions take private uploads only, and never vice versa. */
 export function uploads(list: unknown, isPriv = false): Img[] | undefined {

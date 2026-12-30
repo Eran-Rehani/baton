@@ -42,6 +42,9 @@ import {
   slow,
   systems,
   toast,
+  todo,
+  todoCount,
+  todoLate,
   triggers,
   unread,
   view,
@@ -307,7 +310,7 @@ const TABS: [View["v"], string, string][] = [
   ["control", "control", "Control"],
 ];
 /** What lies on top of Control. */
-const UNDER = ["relay", "capacity", "systems", "insights", "settings"];
+const UNDER = ["todo", "relay", "capacity", "systems", "insights", "settings"];
 /** The bar of glass: four places, and the button for what one does most. A second tap on a place goes to its top. */
 const Dock = () => {
   const box = useRef<HTMLElement>(null),
@@ -465,6 +468,17 @@ export function Control() {
           ) : (
             !ran?.list.length && <p>Hand-offs, comparisons, and what waits for its time</p>
           )}
+        </button>
+        <button type="button" class="tile flat w2" onClick={() => go({ v: "todo" })}>
+          <Icon n="todo" s={21} />
+          <span>
+            <b>To do</b>
+            <p class={todoLate.value ? "need-t" : ""} dir="auto">
+              {todo.value.find((x) => !x.rough)?.text || "Nothing waits for you"}
+            </p>
+          </span>
+          {todoCount.value > 0 && <span class={`cnt ${todoLate.value ? "need" : ""}`}>{todoCount.value}</span>}
+          <Icon n="chev" s={13} />
         </button>
         <button type="button" class="tile flat w2" onClick={() => (modal.value = { m: "suggest" })}>
           <Icon n="spark" s={21} />

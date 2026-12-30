@@ -30,7 +30,7 @@ const TEXT = `Buy a lamp for the desk - the old one “flickers”.\nMaybe write
     words: "Buy a lamp for the desk",
     kind: "todo",
     category: "Home",
-    setup: "A low-level model on low effort.",
+    setup: { class: "low-level", effort: "low", why: "simple." },
     ...x,
   }),
   o = {
@@ -62,14 +62,14 @@ describe("the answer", () => {
         thoughts: "",
         open: [],
         step: "",
-        setup: "A low-level model on low effort.",
+        setup: "low-level · low · simple",
         related: [],
       },
     ]);
   });
   test("what an entry takes is asked for once more when it is missing, and never keeps an entry from being made", () => {
-    expect(why([entry({ setup: undefined })])).toBe('entry 1: "setup" has to be a text.');
-    expect(why([entry({ setup: " " })])).toBe('entry 1: "setup" is empty.');
+    expect(why([entry({ setup: undefined })])).toBe('entry 1: "setup" has to be an object with "class", "effort" and "why".');
+    expect(why([entry({ setup: " " })])).toContain('"setup" has to be an object');
     expect(read([entry({ setup: undefined })], true).entries[0].setup).toBe("");
     expect(read([entry({ as: "extend", id: "e1", setup: undefined })]).entries[0].setup).toBe("");
   });
@@ -135,11 +135,53 @@ test("the question holds the day, the titles and the text, and nothing else of w
   });
 });
 test("a proposal has to be whole", () => {
-  const r = { title: "T", text: "X", kind: "idea", step: "", setup: "S", open: ["a", "a"], decided: [], note: "" };
-  expect(readRewrite(JSON.stringify(r))).toEqual({ ...r, open: ["a"] } as any);
+  const r = {
+    title: "T",
+    text: "X",
+    kind: "idea",
+    step: "",
+    setup: { class: "SOTA", effort: "high", why: "it is delicate" },
+    open: ["a", "a"],
+    decided: [],
+    note: "",
+  };
+  expect(readRewrite(JSON.stringify(r))).toEqual({ ...r, open: ["a"], setup: "SOTA · high · it is delicate" } as any);
   expect(() => readRewrite(JSON.stringify({ ...r, text: "" }))).toThrow('"text" is empty');
   expect(() => readRewrite(JSON.stringify({ ...r, setup: undefined }))).toThrow('"setup"');
   expect(readRewrite(JSON.stringify({ ...r, setup: undefined }), true).setup).toBe("");
+});
+test("a proposal cannot lose an open question: it is open, answered, asked for, or put back", () => {
+  const r = {
+      title: "T",
+      text: "X",
+      kind: "idea",
+      step: "",
+      setup: { class: "SOTA", effort: "high", why: "it is delicate" },
+      open: ["How “bright”?"],
+      decided: [],
+      note: "",
+    },
+    of = (x: any, before: string[], last = false) => {
+      const { open, answered } = readRewrite(JSON.stringify({ ...r, ...x }), last, before);
+      return { open, answered };
+    };
+  // A copy may lose a quote or a capital.
+  expect(of({}, ['how "bright"?'])).toEqual({ open: ["How “bright”?"], answered: undefined });
+  expect(of({ answered: [{ question: "Which room", answer: "the small one" }] }, ["Which room?"])).toEqual({
+    open: ["How “bright”?"],
+    answered: [{ q: "Which room?", a: "the small one" }],
+  });
+  expect(() => of({}, ["How bright?", "Which room?"])).toThrow(
+    'neither in "open" nor in "answered", copy them letter by letter: ["Which room?"]',
+  );
+  expect(of({}, ["Which room?"], true).open).toEqual(["Which room?", "How “bright”?"]);
+  // Open and answered at once is open. An answer to a question that nobody had asked is none.
+  const both = [
+    { question: "How bright?", answer: "very" },
+    { question: "Why?", answer: "so" },
+  ];
+  expect(of({ answered: both }, ["How bright?"]).answered).toBeUndefined();
+  expect(() => of({ answered: ["yes"] }, [])).toThrow('"answered"');
 });
 
 const idea: Idea = {
@@ -152,7 +194,7 @@ const idea: Idea = {
   category: "Home",
   stage: "open",
   step: "Measure the desk",
-  setup: "A low-level model on low effort.",
+  setup: "low-level · low · simple",
   open: ["How bright?"],
   decided: ["No plastic"],
   words: [{ pour: "p", at: 0, text: "lamp!\nfor the desk" }],
@@ -233,8 +275,9 @@ test("what an idea takes is asked for in classes, never with names, and stays ou
       step: "Measure the desk",
     },
   });
-  expect(readSetup('{"setup": " A low-level\\nmodel "}')).toBe("A low-level model");
-  expect(() => readSetup("{}")).toThrow('"setup" has to be a text');
+  expect(readSetup('{"setup": {"class": "sota", "effort": "XHigh", "why": " unknown\\ncause. "}}')).toBe("SOTA · xhigh · unknown cause");
+  expect(() => readSetup("{}")).toThrow('"setup" has to be an object');
+  expect(() => readSetup('{"setup": {"class": "strong", "effort": "high", "why": "x"}}')).toThrow('"class" in "setup" has to be one of');
   expect(briefOf(idea) + opening(idea)).not.toContain("low-level");
 });
 test("lists and notices show the idea and not the rules that follow it", () => {

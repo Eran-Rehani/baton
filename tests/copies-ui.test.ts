@@ -47,11 +47,12 @@ it.concurrent(
     const done = await F("Clean up");
     R.title = txt(".sheet h2");
     R.goes = txt(".sheet-b > p");
-    R.note = $$(".nt").some((x) => x.textContent.includes("Brought into main"));
+    R.note = !!(await U(() => $$(".nt").find((x) => x.textContent.includes("Brought into main"))));
     done.click();
     R.gone = (await U(() => $(".ext"))).textContent;
     R.field = !!$(".comp");
-    R.changes = (await U(() => $(".insp .empty"))).textContent;
+    // Until it has looked once more it says that everything is in main.
+    R.changes = (await U(() => $$(".insp .empty").find((x) => x.textContent.includes("removed")))).textContent;
     R.read = $$(".say").length > 0;
     B("Go on in the project").click();
     R.brief = (await U(() => $(".brief"))).value;

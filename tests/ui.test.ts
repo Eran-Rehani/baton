@@ -1,10 +1,13 @@
 // Clicks and types in the real interface, in WebKit, against scripted agents.
 import { afterAll, beforeAll, expect } from "bun:test";
 import { join } from "node:path";
-import { S, down, h, up } from "./harness.ts";
+import { S, call, down, h, up } from "./harness.ts";
 import { it, ui } from "./webkit.ts";
 
-beforeAll(up, 15000);
+beforeAll(async () => {
+  await up();
+  await call("prefs", { policyOk: { [`trust:${h.wb}`]: true } }); // a new session begins there
+}, 15000);
 afterAll(down);
 const main = "claude-work:" + h.main;
 
@@ -216,7 +219,7 @@ it.concurrent(
     await U(() => $(".ttl h1") && txt(".ttl h1") !== ${JSON.stringify(old.title)} && $(".say"));
     R.today = new Set($$(".say-d").map((x) => x.textContent)).size === $$(".say-d").length;`);
     expect(r).toMatchObject({ said: true, asked: true, days: 1, today: true });
-    expect(r.day).toMatch(/^\w{3} \d{1,2} \w{3}/);
+    expect(r.day).toMatch(/^\w{3},? \d{1,2} \w{3}/); // the engine of Linux writes a comma after the day of the week
     expect(r.day).toBe(r.want);
   },
   25000,

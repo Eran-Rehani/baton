@@ -55,13 +55,15 @@ export function folderVerdict(a: Account, cwd: string): "ok" | "ask" | "deny" {
 let listed: (account: string, model: string) => string | undefined = () => undefined;
 export const setListed = (f: typeof listed) => void (listed = f);
 const holders = (l: string[]) => l.map((id) => `${account(id)?.label || id} (${id})`).join(" or ");
+/** Without the subscription that has the model nobody here knows whether another one includes it. */
+const onlySome = () => (accounts.length ? ONLY.filter((x) => x.accounts.some((id) => account(id))) : ONLY);
 /** Why this account cannot use this model, or nothing: only some of the owner's subscriptions include it. */
 export function missing(a: Pick<Account, "id">, model?: string, said = (model && listed(a.id, model)) || ""): string | undefined {
   // "fable" is the newest Fable. The list says which one that is, in the name or in the description. As long as it does not, it is taken for
   // the one that is meant.
   const o =
     !!model &&
-    ONLY.find(
+    onlySome().find(
       (x) => !x.accounts.includes(a.id) && (x.model.test(model) || x.model.test(said) || (x.alias.test(model) && !x.versions.test(said))),
     );
   return o
@@ -70,7 +72,7 @@ export function missing(a: Pick<Account, "id">, model?: string, said = (model &&
 }
 /** The same for agents, before they choose. */
 export const onlyWith = () =>
-  ONLY.map(
+  onlySome().map(
     (o) =>
       `${o.name} is included only in the subscription of ${holders(o.accounts)}. Never choose it with another account, also not for helpers of your own there: it would end at once.`,
   );

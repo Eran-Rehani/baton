@@ -1,16 +1,23 @@
-// The real interface in WebKit, driven by scripts. Needs dist/Baton.app (scripts/build.sh); without it these tests are skipped.
+// The real interface in WebKit, driven by scripts. On a Mac it needs dist/Baton.app (scripts/build.sh), on Linux dist/ui (scripts/build-ui.sh) and a
+// screen, which scripts/test.sh provides. Without them these tests are skipped.
 import { test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { TOKEN, home, portOf } from "./harness.ts";
 
-const app = join(import.meta.dir, "../dist/Baton.app/Contents/MacOS/Baton");
-export const it = existsSync(app) ? test : test.skip;
+const LINUX = process.platform === "linux",
+  root = join(import.meta.dir, "..");
+/** What shows a page, runs a script in it and takes a picture: `--snapshot` of the app, or the same in WebKitGTK. */
+export const app = join(root, LINUX ? "shell/linux/snapshot.py" : "dist/Baton.app/Contents/MacOS/Baton");
+export const shows =
+  existsSync(app) && (!LINUX || (existsSync(join(root, "dist/ui/app.js")) && !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)));
+export const it = shows ? test : test.skip;
 /** Small helpers available to every script below: find, wait, type, press. */
 const LIB = `
 const W = (ms) => new Promise((r) => setTimeout(r, ms));
-const $ = (q, r = document) => r.querySelector(q);
-const $$ = (q, r = document) => [...r.querySelectorAll(q)];
+// What goes away leaves a copy of itself behind that fades for a quarter of a second (useLeaving in ui/look.ts). Nobody can press anything in it.
+const $$ = (q, r = document) => [...r.querySelectorAll(q)].filter((e) => !e.closest("[inert]"));
+const $ = (q, r = document) => $$(q, r)[0] || null;
 const U = async (f, m = 7000) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(20); } };
 const V = (e, v) => { const p = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(p.prototype, "value").set.call(e, v); e.setSelectionRange(v.length, v.length); e.dispatchEvent(new Event("input", { bubbles: true })); };
 const K = (e, key, o = {}) => e.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...o }));

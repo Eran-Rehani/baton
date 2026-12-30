@@ -10,7 +10,6 @@ import {
   checkNotices,
   clock,
   isBusy,
-  isNative,
   isPhone,
   native,
   notices,
@@ -21,6 +20,7 @@ import {
   team,
   toast,
   triggers,
+  isMacApp,
 } from "./store.ts";
 /** Which account: a small tile, with its name beside it where that is not clear from the place. */
 export const Badge = ({ a, name }: { a: string; name?: boolean }) => {
@@ -83,7 +83,7 @@ export const Marks = ({ s }: { s: Session }) => {
           {s.shells}
         </span>
       ) : null}
-      {s.inView && isNative && (
+      {s.inView && isMacApp && (
         <span class="mk" title="Kept in view above other apps">
           <Icon n="pip" s={12} />
         </span>
@@ -568,6 +568,8 @@ export const Skel = () => (
     <i />
   </div>
 );
+/** A shortcut in brackets, as it is written on a Mac and on Linux. */
+const SHORTCUT = / ?\(((?:[⌃⌥⇧⌘]+|(?:Ctrl|Alt|Shift)\+)[^\s)]*|⏎|Enter|Esc|F9|F11)\)/g;
 /**
  * What a pointer rests on says what it is, with its keys as caps. The words stand in "title", as they always did, so that screen readers and
  * tests find them; the title is taken away only while the pointer is there, or the system would show its own label as well.
@@ -599,8 +601,8 @@ export function Tips() {
       if (x.closest(".side-l .hit-a")) return; // a row of the list has a card of its own (Peek.tsx)
       const show = () => {
         if (!on?.isConnected) return off();
-        const keys = [...had.matchAll(/ ?\(((?:[⌃⌥⇧⌘]+[^\s)]*|⏎|Esc))\)/g)].map((m) => m[1]),
-          text = had.replace(/ ?\((?:[⌃⌥⇧⌘]+[^\s)]*|⏎|Esc)\)/g, "").trim();
+        const keys = [...had.matchAll(SHORTCUT)].map((m) => m[1]),
+          text = had.replace(SHORTCUT, "").trim();
         if (on.dataset.keys) keys.push(on.dataset.keys);
         set({ text, keys, r: on.getBoundingClientRect(), side });
       };

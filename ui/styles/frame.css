@@ -35,7 +35,7 @@
 .rail-b .btn { width: 34px; height: 30px; border-radius: 10px; }
 .rail-b .btn .ic { width: 18px; height: 18px; }
 @media (max-height: 720px) { .nav { height: 43px; gap: 3px; } .navs:before { height: 43px; } .caps { gap: 4px; padding: 4px 6px; } .rail { padding-bottom: 7px; } }
-@media (max-height: 610px) { .nav { height: 39px; } .navs:before { height: 39px; } }
+@media (max-height: 610px) { .nav { height: 34px; gap: 2px; } .navs:before { height: 34px; } }
 /* the list */
 .side { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; transition: opacity 0.22s, visibility 0s; }
 .app > .side > * { width: calc(var(--list) - 6px); }
@@ -74,6 +74,7 @@
 .row-s.on { background: light-dark(rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.1)); box-shadow: var(--e1); }
 .hit-a { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 9px 0 8px; }
 .compact .hit-a { height: 30px; }
+.crown { flex: none; display: flex; margin-right: -3px; color: var(--accent); }
 .rb { flex: 1; min-width: 0; display: grid; }
 .rt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink3); font-size: 0.88em; line-height: 1.35; }

@@ -8,6 +8,7 @@
 //   baton-core disk-access                   has macOS given "Full Disk Access" to whoever is responsible for this process?
 import { closeSync, openSync } from "node:fs";
 import { join } from "node:path";
+import { LINUX } from "./os.ts";
 import { DATA, HOME, alive, readJson } from "./util.ts";
 
 const COMMANDS = ["host-status", "pair-mac", "move-copy", "take-up", "disk-access"];
@@ -15,6 +16,7 @@ export const hostCommand = (argv: string[]) => argv.some((a) => COMMANDS.include
 
 /** Opening this file needs Full Disk Access. Trying it asks nobody anything. */
 export const diskAccess = (): "on" | "off" => {
+  if (LINUX) return "on"; // there is no such permission
   try {
     closeSync(openSync(join(HOME, "Library/Application Support/com.apple.TCC/TCC.db"), "r"));
     return "on";

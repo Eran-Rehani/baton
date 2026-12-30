@@ -87,6 +87,7 @@ if (import.meta.main) {
           log(`fork ${p.threadId} through ${p.lastTurnId ?? "all"}`);
           past.set(id, p.lastTurnId ? l.slice(0, l.findIndex((t) => t.id === p.lastTurnId) + 1) : l.slice());
         }
+        log(`rights ${id} ${p.sandbox} ${p.approvalPolicy} ${p.approvalsReviewer}`);
         doors.set(id, p.config?.["mcp_servers.baton"]);
         threads.set(id, { id, cwd: p.cwd, name: null, preview: "", createdAt: secs(), updatedAt: secs(), source: "appServer", path: null });
         r = { thread: threads.get(id), model: p.model || "gpt-6-codex", cwd: p.cwd, reasoningEffort: "medium" };
@@ -164,6 +165,12 @@ if (import.meta.main) {
       else if (m.method === "model/list")
         r = { data: [{ id: "gpt-6-codex", displayName: "GPT-6 Codex", isDefault: true, supportedReasoningEfforts: [] }] };
       else if (m.method === "account/rateLimits/read") r = { rateLimits: limits(1) };
+      else if (m.method === "command/exec") {
+        // Where Ubuntu keeps its sandbox from starting, no command begins. The words of the real program (0.180).
+        const no = existsSync(join(HOME, "codex-no-sandbox"));
+        log(`exec ${p.command.join(" ")} ${p.sandboxPolicy?.type}`);
+        r = { exitCode: no ? 1 : 0, stdout: "", stderr: no ? "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n" : "" };
+      }
       out({ id: m.id, result: r });
     }
   }

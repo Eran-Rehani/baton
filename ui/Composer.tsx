@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { atReserve } from "../core/advice.ts";
+import { atReserve, nextReset } from "../core/advice.ts";
 import { find } from "../core/prompt.ts";
 import type { Access, Img, Session } from "../core/types.ts";
 import { Btn, Menu, Ring } from "./bits.tsx";
@@ -569,7 +569,9 @@ function Messages({ s, quiet }: { s: Session; quiet?: boolean }) {
         </div>
       </div>
     );
-  const b = q?.windows.find((w) => w.id === q.binding),
+  // The window that stops it, which is not always the fullest one: at 98 % the week still goes on after the 5 hours.
+  const b = (q && nextReset(q, s.model)) || q?.windows.find((w) => w.id === q.binding),
+    left = b?.used != null ? Math.max(0, 100 - b.used) : (q?.headroom ?? 0),
     keeps = q ? atReserve(q, prefs.value?.reserve[s.account], s.model)[0] : undefined,
     out = q?.headroom != null && q.headroom < 2,
     limited = s.statusText === "Usage limit reached" || (out && !busy),
@@ -644,7 +646,7 @@ function Messages({ s, quiet }: { s: Session; quiet?: boolean }) {
         <div class="limit">
           <Icon n="capacity" s={16} />
           <span>
-            {q!.headroom! < 1 ? "Limit reached" : `${Math.round(q!.headroom!)}% left`}
+            {left < 1 ? "Limit reached" : `${Math.round(left)}% left`}
             {b.resetsAt ? `, resets ${when(b.resetsAt)}` : ""}
           </span>
           <Btn sm icon="handoff" title="Continue with another agent" onClick={() => (modal.value = { m: "handoff", uid: s.uid })}>

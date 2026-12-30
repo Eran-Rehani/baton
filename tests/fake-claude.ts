@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // A scripted Claude Code CLI: stream-json control protocol plus a transcript file, like the real one. No model, no network.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { useDoor } from "./use-door.ts";
 const a = process.argv.slice(2),
@@ -22,6 +23,20 @@ if (a[0] === "auth" && a[1] === "status") {
   );
   process.exit(0);
 }
+/** Which places this process can write to, for tests/claude-fence.test.ts, which asks for it with a file. */
+const tried = existsSync(join(homedir(), "try-writing"))
+  ? Object.fromEntries(
+      Object.entries({ project: process.cwd(), home: homedir(), profile: dir, tmp: tmpdir() }).map(([k, d]) => {
+        try {
+          writeFileSync(join(d, ".fence-test"), "x");
+          rmSync(join(d, ".fence-test"));
+          return [k, true];
+        } catch {
+          return [k, false];
+        }
+      }),
+    )
+  : undefined;
 const probe = a.includes("--no-session-persistence");
 if (!probe || process.env.BATON_TEST_LOG_ARGS)
   writeFileSync(
@@ -30,6 +45,8 @@ if (!probe || process.env.BATON_TEST_LOG_ARGS)
       args: a,
       env: Object.keys(process.env).filter((k) => /ANTHROPIC|CLAUDE|API_KEY|BATON|TELEMETRY|ERROR_REPORTING|AUTOUPDATER/.test(k)),
       config: process.env.CLAUDE_CONFIG_DIR || null,
+      pid: process.pid,
+      tried,
     }),
   );
 const doors = opt("--mcp-config") ? JSON.parse(readFileSync(opt("--mcp-config")!, "utf8")).mcpServers : null; // read once, at the start
@@ -438,12 +455,15 @@ async function turn(said: string) {
   const t = said.replace(/^\[Baton: [^\]]+\]\n+/, "").split("\n\n---\nYou work for another agent")[0];
   out({ type: "system", subtype: "init", session_id: id, model, permissionMode: mode, cwd: process.cwd() });
   const limit = /^overage/.test(t); // "overage short": the turn ends by itself before anybody can stop it
+  // "…, week at 98": the week as well, which ends in 20 hours.
+  const pct = t.match(/, week at (\d+)$/)?.[1],
+    week = pct && { seven_day: { utilization: +pct / 100, resetsAt: Math.floor(Date.now() / 1000) + 20 * 3600 } };
   out({
     type: "rate_limit_event",
     rate_limit_info: {
       status: "allowed",
       isUsingOverage: limit,
-      unifiedWindows: { five_hour: { utilization: limit ? 1 : 0.33, resetsAt: Math.floor(Date.now() / 1000) + 7200 } },
+      unifiedWindows: { five_hour: { utilization: limit ? 1 : 0.33, resetsAt: Math.floor(Date.now() / 1000) + 7200 }, ...week },
     },
   });
   if (limit && !/^overage short/.test(t)) await Bun.sleep(400);
@@ -473,7 +493,7 @@ async function turn(said: string) {
     const at = Math.ceil(Date.now() / 1000) + +secs;
     out({
       type: "rate_limit_event",
-      rate_limit_info: { status: "rejected", resetsAt: at, unifiedWindows: { five_hour: { utilization: 1, resetsAt: at } } },
+      rate_limit_info: { status: "rejected", resetsAt: at, unifiedWindows: { five_hour: { utilization: 1, resetsAt: at }, ...week } },
     });
     return out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, result: "You've hit your session limit" });
   }
@@ -518,7 +538,8 @@ async function turn(said: string) {
         block({ type: "text", text: "Step " + i });
       }
     }
-  if (/^(overage )?long/.test(t)) for (let i = 0; i < 200 && !stop; i++) await Bun.sleep(20);
+  // Four seconds of work; "long, long" is half a minute, for a test that has to get two pages up before the turn may end.
+  if (/^(overage )?long/.test(t)) for (let i = 0; i < (t.startsWith("long, long") ? 1500 : 200) && !stop; i++) await Bun.sleep(20);
   if (/^steerable/.test(t)) {
     steered = false;
     for (let i = 0; i < 200 && !stop && !steered; i++) await Bun.sleep(20);
@@ -602,7 +623,13 @@ async function turn(said: string) {
     // A command in the background, as Claude Code reports it: a step that ends at once, a file with what it prints, and a task.
     const tid = "toolu_" + crypto.randomUUID().slice(0, 12),
       task = "b" + crypto.randomUUID().slice(0, 8),
-      dirs = join("/private/tmp", `claude-${process.getuid!()}`, process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), id, "tasks"),
+      dirs = join(
+        process.platform === "linux" ? "/tmp" : "/private/tmp",
+        `claude-${process.getuid!()}`,
+        process.cwd().replace(/[^a-zA-Z0-9]/g, "-"),
+        id,
+        "tasks",
+      ),
       f = join(dirs, `${task}.output`);
     mkdirSync(dirs, { recursive: true });
     writeFileSync(f, "");

@@ -90,6 +90,18 @@ const put = (tex: string, display: boolean) => {
 };
 /** "$5 and $10" is money; "$v_0$" is math. */ const mathy = (t: string) =>
   /[\\^_=<>]|^[A-Za-z]$|^[A-Za-z]['′]?$|[A-Za-z]\s*[+\-*/]\s*[A-Za-z0-9]|^\d+(\.\d+)?\s*[+\-*/×]/.test(t);
+/**
+ * The path in a piece of text that is nothing but a path, without the line it points to: a full one, one with a slash, or a name with an ending.
+ * Whether it exists only the core knows: the text gets an <a> without an address, and Transcript.tsx gives it one if there is such a file.
+ */
+export function pathIn(s: string): string | null {
+  const p = s.trim().replace(/(?::\d+(?:[-:]\d+)?|#L\d+(?:-L?\d+)?)$/, "");
+  if (!p || p.length > 1023 || /[\n\0]/.test(p)) return null;
+  if (/^~?\//.test(p)) return /^~?\/[^/\s]/.test(p) ? p : null;
+  return !/^[-~]|:\/\/|[*?"'`<>|\\$]/.test(p) && /\/|\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(p) ? p : null;
+}
+/** Inside a link nothing else is one. */ let inLink = false;
+const maybe = (p: string | null, html: string) => (p && !inLink ? `<a data-path="${esc(p)}">${html}</a>` : html);
 const m = new Marked({ gfm: true, breaks: false });
 m.use({
   extensions: [
@@ -117,6 +129,24 @@ m.use({
       },
       renderer: (t: any) => put(t.tex, !!t.d),
     },
+    {
+      name: "path",
+      level: "inline",
+      start: (s: string) => {
+        const x = /[\s("'“‘](?:~?\/[^/\s]|[\w.][\w.+@-]*(?:\/|\.[A-Za-z]))/.exec(s);
+        return x ? x.index + 1 : undefined;
+      },
+      tokenizer(s: string) {
+        // Two names at least: "/compact" and "/5" are no paths. What ends the sentence does not belong to it.
+        const x = /^~?(?:\/[^\s/"'`“”‘’<>()[\]{}|*$\\]+)+\/?/.exec(s)?.[0].replace(/[.,;:!?…]+$/, "");
+        if (x) return /^(?:~\/.|\/[^/]+\/.)/.test(x) ? { type: "path", raw: x } : undefined;
+        // From the folder of the session: "core/api.ts", "figures/", "notes.md". Addresses of the web and of people stay what they are.
+        const y = /^(?!www\.)[\w.][\w.+-]*(?:\/[\w.+@-]+)*\/?(?::\d+(?:[-:]\d+)?)?/.exec(s)?.[0].replace(/[.+-]+$/, "");
+        if (!y || !pathIn(y) || /^_.*_$/.test(y) || !/^(?:$|[\s.,;:!?…)\]"'”’—–])/.test(s.slice(y.length, y.length + 1))) return;
+        return { type: "path", raw: y };
+      },
+      renderer: (t: any) => maybe(pathIn(t.raw), esc(t.raw)),
+    },
   ] as any,
   renderer: {
     code({ text, lang }: any) {
@@ -124,7 +154,15 @@ m.use({
       return `<div class="code"><div class="code-h"><span>${esc(l || "text")}</span><button data-copy type="button">Copy</button></div><pre><code>${highlight(text, l)}</code></pre></div>`;
     },
     link({ href, tokens }: any) {
-      return `<a href="${esc(href)}" title="${esc(href)}">${(this as any).parser.parseInline(tokens)}</a>`;
+      inLink = true;
+      try {
+        return `<a href="${esc(href)}" title="${esc(href)}">${(this as any).parser.parseInline(tokens)}</a>`;
+      } finally {
+        inLink = false;
+      }
+    },
+    codespan({ text }: any) {
+      return maybe(pathIn(text), `<code>${esc(text)}</code>`);
     },
     image({ href, text }: any) {
       return `<a href="${esc(href)}">${esc(text || "image")}</a>`;
@@ -151,7 +189,7 @@ export function markdown(src: string, live = false): string {
   let h: string;
   try {
     h = DOMPurify.sanitize(m.parse(src) as string, {
-      ADD_ATTR: ["data-math", "data-copy", "dir"],
+      ADD_ATTR: ["data-math", "data-copy", "data-path", "dir"],
       FORBID_TAGS: ["style", "form", "input", "img", "iframe"],
       ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|file:|\/|\.|#|~|[\w.-]+(?:\/|$))/i,
     });

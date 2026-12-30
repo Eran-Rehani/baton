@@ -147,7 +147,7 @@ it("four places, and everything else in Control, each with the way back", async 
   );
   expect(r).toEqual({
     places: ["Now", "Sessions", "Ideas", "Control"],
-    tiles: ["Capacity", "Machines", "Insights", "Relay", "Suggest", "This phone"],
+    tiles: ["Capacity", "Machines", "Insights", "Relay", "To do", "Suggest", "This phone"],
     rings: 3,
     back: "Control",
     on: "Control",

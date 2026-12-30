@@ -65,7 +65,7 @@ const KEYS: [group: string, keys: [what: string, keys: string][]][] = [
   [
     "Go to",
     [
-      ["Now, Relay, Capacity, Insights …", "⌘1 – ⌘7"],
+      ["Now, Relay, Capacity, Insights …", "⌘1 – ⌘8"],
       ["What needs me", "⇧⌘A"],
       ["Next and previous session", "⌥⌘↓ ⌥⌘↑"],
       ["Back and forward", "⌘[ ⌘]"],
@@ -105,7 +105,7 @@ export const Keys = () => (
         <section key={g}>
           <h3>{g}</h3>
           {l
-            .filter(([, k]) => isNative || !/⌥⌘(Space|B)/.test(k))
+            .filter(([, k]) => isNative || !/(⌥⌘|Alt\+)(Space|B)/.test(k))
             .map(([what, keys]) => (
               <div key={what}>
                 <span>{what}</span>

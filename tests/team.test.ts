@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ask, begin, session } from "./connection-kit.ts";
-import { codexOn } from "./fake-codex.ts";
-import { S, call, data, down, events, h, has, home, idle, items, last, start, th, until } from "./harness.ts";
+import { codexLog, codexOn } from "./fake-codex.ts";
+import { S, call, data, down, events, h, has, home, idle, items, last, portOf, start, th, until } from "./harness.ts";
 
 const sink = join(home, "push.jsonl"),
   kids = (u: string) => [...S.values()].filter((s) => s.lead === u).sort((a, b) => a.created - b.created),
@@ -123,6 +123,34 @@ describe("a lead and its agents", () => {
     await call("prefs", { defaults: {} });
   }, 30000);
 
+  test("an agent asks nobody about what its lead may do without a question, also one that only reads", async () => {
+    // Codex has something left for once.
+    const file = join(home, "Library/Application Support/AIQuotaBar/openai-rate-limits.json"),
+      was = readFileSync(file, "utf8"),
+      q = JSON.parse(was);
+    q.primary.usedPercent = q.secondary.usedPercent = 5;
+    writeFileSync(file, JSON.stringify({ ...q, capturedAt: new Date(Date.now() + 1000).toISOString() }));
+    await call("refreshQuota");
+    const rights = async (access: string, x: any = {}) => {
+      const u = await session("claude-2", { access });
+      expect(await go(u, { agent: "openai-plus", task: "t", ...x })).toContain("Started a1");
+      const k = await kid(u);
+      return [k.access, codexLog(home).split("\n").find((l) => l.startsWith(`rights ${k.id} `))?.split(" ").slice(2).join(" ")]; // prettier-ignore
+    };
+    // No level is set for Codex here, so it is that of the lead. It never writes when it only reads, whoever decides about the rest.
+    expect(await rights("auto")).toEqual(["auto", "workspace-write on-request auto_review"]);
+    expect(await rights("auto", { read_only: true })).toEqual(["auto", "read-only on-request auto_review"]);
+    expect(await rights("edits", { read_only: true })).toEqual(["plan", "read-only on-request user"]);
+    expect(await rights("ask")).toEqual(["ask", "workspace-write untrusted user"]);
+    // A lower one that the owner has set for the account holds.
+    await call("prefs", { defaults: { "openai-plus": { access: "ask" } } });
+    expect(await rights("auto")).toEqual(["ask", "workspace-write untrusted user"]);
+    expect(await rights("auto", { read_only: true })).toEqual(["plan", "read-only on-request user"]);
+    await call("prefs", { defaults: {} });
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(was), capturedAt: new Date(Date.now() + 2000).toISOString() }));
+    await call("refreshQuota");
+  }, 30000);
+
   test("one that works for another starts none itself, and a reviewer gets no tools", async () => {
     const u = await session("claude-2");
     await go(u, { agent: "claude-1", task: "t" });
@@ -161,6 +189,41 @@ describe("a lead and its agents", () => {
     expect(await go(u, { agent: "claude-1", task: "t" })).toContain("switched off");
     await call("prefs", { team: { on: true, most: 4 } });
     expect(kids(u)).toHaveLength(2);
+  }, 30000);
+
+  test("the owner's switch for middle models: off nothing is said, on it is advice with a reminder, and nothing is refused", async () => {
+    const read = async (u: string) => {
+      const said = await ask(u, "agents"), // its key is written down with every call
+        r = await fetch(`http://127.0.0.1:${portOf()}/mcp`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${readFileSync(join(home, ".claude-secondary/key.txt"), "utf8")}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+        });
+      return [((await r.json()) as any).result.instructions as string, said];
+    };
+    writeFileSync(join(home, "with-sonnet"), "");
+    await call("caps", { account: "claude-1", force: true });
+    expect((await call("boot")).prefs.team.mid).toBeFalsy();
+    const u = await session("claude-2");
+    for (const t of await read(u)) expect(t).not.toMatch(/MID-TIER|mid-tier/);
+    expect((await read(u))[0]).toContain("A strong model with high effort for hard reasoning");
+    expect(await go(u, { agent: "claude-1", task: "t", model: "opus" })).not.toContain("mid-tier");
+    await call("prefs", { team: { on: true, most: 4, mid: true } });
+    const [intro, who] = await read(u);
+    for (const t of [intro, who]) expect(t).toContain("THE USER WANTS MID-TIER MODELS FOR YOUR AGENTS: Sonnet, Sol or Neon.");
+    expect(intro).not.toContain("A strong model with high effort for hard reasoning");
+    expect(who).toContain("sonnet = Sonnet 5.6 (mid-tier, take this one)");
+    const high = await go(u, { agent: "claude-1", task: "t", model: "opus" });
+    expect(high).toContain("Started a2");
+    expect(high).toContain("tell the user in one sentence");
+    expect(await go(u, { agent: "claude-1", task: "t" })).toContain("tell the user in one sentence"); // the default of the account
+    expect(await go(u, { agent: "claude-1", task: "t", model: "sonnet" })).not.toContain("tell the user in one sentence");
+    await call("prefs", { team: { on: true, most: 4 } });
+    rmSync(join(home, "with-sonnet"));
+    await call("caps", { account: "claude-1", force: true });
   }, 30000);
 
   test("several asked for in the same moment have names of their own, and the limit holds for them too", async () => {
@@ -256,7 +319,10 @@ describe("without waiting", () => {
     const git = (...a: string[]) =>
       Bun.spawnSync(["git", "-C", th, ...a], { env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1" } });
     git("init", "-q", "-b", "main");
-    git("-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--allow-empty", "-m", "start");
+    // Without a name of its own Git asks what this computer is called for every line of its logs, and that can take seconds.
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@example.org");
+    git("commit", "-q", "--allow-empty", "-m", "start");
     const u = await session("claude-2"),
       r = await go(u, { agent: "claude-1", task: "change it", separate_copy: true }),
       k = await kid(u);

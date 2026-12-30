@@ -6,6 +6,7 @@ import { pass } from "./anew.ts";
 import { LARGE, thousands } from "./cache.ts";
 import { account } from "./config.ts";
 import { kv } from "./db.ts";
+import { lidClosed } from "./desktop.ts";
 import * as hub from "./hub.ts";
 import { placeOf } from "./machines/index.ts";
 import { ask as sshAsk, open as sshOpen } from "./machines/ssh.ts";
@@ -15,7 +16,7 @@ import { SLEEP_KEEP, SLEEP_STAYS, SLEEP_WRAP, saysDone, sleepCountdownMsg, sleep
 import { isSpent, setSpareSleepHold } from "./spare.ts";
 import * as team from "./team.ts";
 import type { Session, SleepItem, SleepItemState, SleepPhase, SleepState } from "./types.ts";
-import { clip, clock, log, now, run } from "./util.ts";
+import { clip, clock, log, now } from "./util.ts";
 
 const envMs = (k: string, d: number) => {
   const v = Number(process.env[k]);
@@ -155,13 +156,7 @@ export const keepCoreAlive = () => phase !== "awake" && phase !== "returned";
 async function isLidClosed(): Promise<boolean> {
   if (process.env.BATON_SLEEP_LID_CLOSED === "1") return true;
   if (process.env.BATON_SLEEP_LID_CLOSED === "0") return false;
-  if (process.platform !== "darwin") return false;
-  try {
-    const r = await run(["/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d", "4"], { timeout: 2000 });
-    return /"AppleClamshellState"\s*=\s*Yes\b/.test(r.out);
-  } catch {
-    return false;
-  }
+  return lidClosed().catch(() => false);
 }
 /**
  * Is this only a dark wake? Then nothing goes on yet: it would be cut off again within seconds, over and over. A closed lid alone does not say
@@ -245,6 +240,13 @@ const report = () => {
   return parts.length ? `${manualResume ? "I'm back" : "Back from sleep"} — ${parts.join(", ")}` : "All clear — nothing left paused";
 };
 const ALREADY = "Already working";
+/** Who has not gone on after a pause, for the list of what waits for the owner (todo.ts). */
+export const stuck = (): { uid: string; at: number; failed: boolean; why?: string }[] =>
+  phase !== "returned"
+    ? []
+    : [...items.values()]
+        .filter((e) => (e.state === "error" || e.state === "paused") && !e.private)
+        .map((e) => ({ uid: e.uid, at: e.askedAt || e.since || wokeAt || startedAt || 0, failed: e.state === "error", why: e.detail }));
 
 const toPublic = ({
   open: _o,

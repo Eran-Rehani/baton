@@ -1,3 +1,4 @@
+import { pressing } from "../core/asks.ts";
 import { batch, computed, signal } from "@preact/signals";
 import { byExpiry, outlook } from "../core/advice.ts";
 import { DOES, PATIENCE } from "../core/calls.ts";
@@ -24,17 +25,22 @@ import type {
   Monitor,
   Prefs,
   Quota,
+  Overview,
   Recap,
   Session,
   SleepState,
   SuggestState,
+  TodoLine,
   Trigger,
   Verdict,
 } from "../core/types.ts";
+import { onMac } from "./keys.ts";
 
 // ---------------------------------------------------------------- native shell
 const mh = (window as any).webkit?.messageHandlers?.baton;
 export const isNative = !!mh;
+/** The window on a Mac, which has a menu bar and draws above other apps. The one on Linux (shell/linux/baton.py) knows the same words and less. */
+export const isMacApp = isNative && onMac;
 const waitingNative = new Map<number, (v: any) => void>();
 let nn = 0;
 export const native = (m: string, p: any = {}) => mh?.postMessage({ m, ...p });
@@ -225,6 +231,8 @@ export type View =
   | { v: "connections" }
   | { v: "connection"; id: string }
   | { v: "ideas" }
+  | { v: "todo" }
+  | { v: "overview" }
   | { v: "idea"; id: string; /** The conversation about it, on the screen as well. */ chat?: string }
   | { v: "insights" }
   | { v: "settings" }
@@ -260,6 +268,8 @@ export const sessions = signal<Map<string, Session>>(new Map()),
     continue: [],
     fresh: [],
   }),
+  /** The picture of all recent sessions (core/overview.ts). */ overview = signal<Overview>({ state: "idle", findings: [] }),
+  /** What waits for the owner, over all sessions (core/todo.ts). */ todo = signal<TodoLine[]>([]),
   /** From scripts and agents, until they are put away. */ messages = signal<Notice[]>([]),
   /** Ideas.tsx asks for them when they are needed first; from then on they follow the events. */ ideas = signal<Map<string, Idea>>(
     new Map(),
@@ -270,6 +280,7 @@ export const sessions = signal<Map<string, Session>>(new Map()),
 export const view = signal<View>({ v: "now" }),
   indexing = signal(false),
   home = signal(""),
+  /** Where a session begins unless something leads it elsewhere (`ROOT` in core/config.ts). */ root = signal(""),
   hostInfo = signal<HostInfo | null>(null),
   clock = signal(Date.now()),
   ready = signal(false),
@@ -302,6 +313,19 @@ const every = computed(() =>
     .filter((s) => !s.private && !s.archived && (s.origin !== "automated" || prefs.value?.showAutomated || s.status !== "idle" || s.pinned))
     .sort((a, b) => b.updated - a.updated),
 );
+/**
+ * The session that holds the research lead, for its crown and its place at the top of the list. An older record names only the account: then it
+ * is the one session of it that can be meant, or nobody.
+ */
+export const leadUid = computed(() => {
+  const l = lease.value;
+  if (!l?.active) return "";
+  if (l.uid) return l.uid;
+  const may = every.value.filter(
+    (s) => !s.lead && !s.readOnly && s.account === l.account && (s.cwd === l.root || s.cwd.startsWith(`${l.root}/`)),
+  );
+  return may.length === 1 ? may[0].uid : "";
+});
 /** The agents of every session that has some, the oldest first, also those in the archive. */
 const teams = computed(() => {
   const m = new Map<string, Session[]>();
@@ -326,6 +350,9 @@ export const ideaNews = computed(
     every.value.filter((s) => s.idea && s.unread && s.status !== "working").length +
     pours.value.filter((p) => p.state === "waiting" && p.next === null).length,
 );
+/** The lines that count in the bar: sentences out of old History entries only stand there. And is one of them due today? */
+export const todoCount = computed(() => todo.value.filter((x) => !x.rough).length);
+export const todoLate = computed(() => todo.value.some((x) => pressing(x.due, slow.value)));
 
 /** The share of a window that agents leave to the owner. */
 export const kept = (account: string, span: number) => {
@@ -377,8 +404,11 @@ async function load() {
     if (b.sleep) sleep.value = b.sleep;
     if (b.history) historyState.value = b.history;
     if (b.suggest) suggestState.value = b.suggest;
+    todo.value = b.todo || [];
+    if (b.overview) overview.value = b.overview;
     indexing.value = b.indexing;
     home.value = b.home;
+    root.value = b.root || b.home + "/workspace"; // a core from before it said so
     hostInfo.value = b.host || null;
     version.value = b.version;
     ready.value = true;
@@ -485,6 +515,12 @@ function event(d: any) {
     case "suggest":
       suggestState.value = d.state;
       return;
+    case "todo":
+      todo.value = d.list;
+      return;
+    case "overview":
+      overview.value = d.overview;
+      return;
     case "connected":
       native("front"); // the last step was in the browser
       return toast(`${d.name} is connected`);
@@ -575,6 +611,7 @@ function gotRecap(uid: string, r: Recap | null | undefined) {
   else m.delete(uid);
   recaps.value = m;
 }
+export const askOverview = () => act(rpc("overviewRun"));
 export const askRecap = (uid: string) => act(rpc("recap", { uid }));
 export const dropRecap = (uid: string) => act(rpc("recapClear", { uid }));
 /** There is a PC that can make pictures. */ export const paints = signal(false);
@@ -844,6 +881,31 @@ const parentDir = (p: string) => {
     i = s.lastIndexOf("/");
   return i > 0 ? s.slice(0, i) : "/";
 };
+/** Paths that were there. That one is missing is not remembered: an agent often names a file before it writes it. */
+const there = new Set<string>();
+let asked: Map<string, ((yes: boolean) => void)[]> | null = null;
+/** Is there such a file or folder? All that is asked at about the same time goes in one call. */
+export function pathExists(path: string): Promise<boolean> {
+  if (there.has(path)) return Promise.resolve(true);
+  return new Promise((ok) => {
+    if (!asked) {
+      const now = (asked = new Map());
+      setTimeout(async () => {
+        asked = null;
+        const all = [...now.keys()];
+        for (let i = 0; i < all.length; i += 200) {
+          const some = all.slice(i, i + 200),
+            found = new Set(await rpc<string[]>("pathsThere", { paths: some }).catch(() => []));
+          for (const p of some) {
+            if (found.has(p)) there.add(p);
+            for (const f of now.get(p)!) f(found.has(p));
+          }
+        }
+      }, 30);
+    }
+    asked.set(path, [...(asked.get(path) || []), ok]);
+  });
+}
 /** Opens a file or folder. One that lies on the other Mac is fetched first and opens in the usual app of this one. */
 export async function openFileOnMac(path: string) {
   if (isPhone) return void toast("Files open on the Mac only");
@@ -989,11 +1051,12 @@ export type Modal =
       /** Not now, but at a time that is chosen there. */ later?: boolean;
       /** A schedule that is changed instead. */ edit?: Trigger;
       /** It begins in this folder of the list. */ folder?: string;
+      /** What the work takes, as Baton suggests it (core/takes.ts). */ takes?: string;
       /** Suggestion card to dismiss once this session is created. */ suggestionId?: string;
     }
-  | { m: "handoff"; uid: string; instruction?: string; suggestionId?: string }
+  | { m: "handoff"; uid: string; instruction?: string; takes?: string; suggestionId?: string }
   /** What the owner has selected in the list: becomes one session, or is deleted. */
-  | { m: "join" | "delete"; uids: string[]; instruction?: string; suggestionId?: string }
+  | { m: "join" | "delete"; uids: string[]; instruction?: string; takes?: string; suggestionId?: string }
   /** Into a folder of the list. Without sessions: a new folder, or one that gets another name. */
   | { m: "folder"; uids: string[]; id?: string }
   | { m: "check"; uid: string }
@@ -1006,7 +1069,7 @@ export type Modal =
   | { m: "synth"; id: string }
   | { m: "copy"; name: string; act: "in" | "away"; uid?: string }
   | { m: "machine" }
-  | { m: "push"; /** The ideas that become one project, in the order of its brief. */ ids: string[]; suggestionId?: string }
+  | { m: "push"; /** The ideas that become one project, in the order of its brief. */ ids: string[]; takes?: string; suggestionId?: string }
   | { m: "merge"; /** The idea. */ id: string }
   | { m: "login"; id: string }
   /** What a machine needs for agents. */
@@ -1023,8 +1086,8 @@ export type Modal =
   | { m: "connect"; service?: string; id?: string }
   | { m: "browse"; path: string; highlight?: string }
   | { m: "cliTerm"; uid?: string; account?: string; cwd?: string; title?: string };
-/** Removes a suggestion locally at once and persists the removal in core. */
-export function dismissSuggestion(id?: string) {
+/** Takes a suggestion off the list here at once, and in the core with what became of it: that one does not come again. */
+export function dismissSuggestion(id?: string, how: "started" | "saved" | "dismissed" = "started") {
   if (!id) return;
   const s = suggestState.value,
     cont = s.continue.filter((x) => x.id !== id),
@@ -1035,7 +1098,19 @@ export function dismissSuggestion(id?: string) {
         ? { state: "idle", scope: s.scope, continue: [], fresh: [] }
         : { ...s, continue: cont, fresh };
   }
-  rpc("suggestDismiss", { id }).catch(() => {});
+  const told = rpc("suggestDismiss", { id, how });
+  if (how !== "dismissed") return void told.catch(() => {});
+  told
+    .then(() =>
+      toast("It will not be suggested again", "info", {
+        label: "Undo",
+        run: () =>
+          rpc("suggestBack", { id })
+            .then((r) => (suggestState.value = r))
+            .catch((e: any) => toast(e.message, "error")),
+      }),
+    )
+    .catch((e: any) => toast(e.message, "error"));
 }
 export const modal = signal<Modal | null>(null),
   palette = signal(false),
@@ -1157,6 +1232,13 @@ export const commands: Record<string, (a?: any) => void> = {
   machine: (id: string) => go({ v: "machine", id }),
   connections: () => go({ v: "connections" }),
   ideas: () => go({ v: "ideas" }),
+  todo: () => go({ v: "todo" }),
+  /** One click: the page, and what is new on it. */
+  overview: () => {
+    go({ v: "overview" });
+    // Not when a private session has asked first whether it may be left.
+    if (mayAct.value && view.value.v === "overview") askOverview();
+  },
   connection: (id: string) => go({ v: "connection", id }),
   settings: (at?: string) => {
     if (typeof at === "string") settingsAt.value = at;

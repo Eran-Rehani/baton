@@ -6,6 +6,8 @@ import type { Account, Prefs } from "./types.ts";
 import { DATA, HOME, expand, readJson, which, writeJson } from "./util.ts";
 
 const WB = "~/workspace";
+/** Where a session begins unless something leads it elsewhere. Whoever has no such folder begins in the home folder. */
+export const ROOT = existsSync(expand(WB)) ? expand(WB) : HOME;
 /** An example of a rule for a company seat: where it may work while it is kept apart (Settings › Safety), where it never
  * may, and what to ask elsewhere. */
 const WORK_FOLDERS = ["research", "simulations", "report", "studies", "analysis", "data", "cluster-ops", "automation"].map(
@@ -27,7 +29,7 @@ export const ONLY: { name: string; model: RegExp; alias: RegExp; versions: RegEx
   },
 ];
 
-function defaults(): Account[] {
+function all(): Account[] {
   const claude = (
     id: string,
     label: string,
@@ -125,6 +127,21 @@ function defaults(): Account[] {
     },
   ];
 }
+/** The profiles of Claude Code besides the usual one. */
+const others = () => all().filter((a) => a.provider === "claude" && a.configDir);
+/**
+ * Is this the computer that the list above was written for? Then there is at least one of its other profiles. Everybody else has one Claude, called
+ * so, and is spared what only makes sense with several: accounts that will never be there, a model that only one of them includes, and a part of
+ * another subscription that is kept back.
+ */
+export const several = () => others().some((a) => existsSync(expand(a.configDir!)));
+function defaults(): Account[] {
+  if (several()) return all();
+  const more = new Set(others().map((a) => a.id));
+  return all()
+    .filter((a) => !more.has(a.id))
+    .map((a) => (a.id === "claude-1" ? { ...a, label: "Claude", badge: "CL" } : a));
+}
 const ACCOUNTS = join(DATA, "accounts.json"),
   PREFS = join(DATA, "prefs.json");
 export let accounts: Account[] = [];
@@ -191,10 +208,10 @@ const PREF_DEFAULTS: Prefs = {
   shrink: true,
   compactAt: 0,
   leaseGuard: true,
-  team: { on: true, most: 4 },
+  team: { on: true, most: 4, mid: false },
   ideas: {},
   ideaWeb: { on: false, sites: SITES },
-  history: { auto: true, quietMin: 60, sweepModel: "haiku", suggestModel: "sonnet" },
+  history: { auto: true, quietMin: 60, sweepModel: "sonnet", suggestModel: "sonnet", names: true },
   pictures: PIC_DEFAULTS,
   allowMetered: false,
   // An example: a part of this subscription stays for the chat app.
@@ -213,6 +230,7 @@ export function loadPrefs() {
   const { floorPct, ...s } = readJson<Partial<Prefs> & { floorPct?: number }>(PREFS) || {}; // floorPct: one floor for all, until 1.0
   prefs = {
     ...structuredClone(PREF_DEFAULTS),
+    ...(several() ? {} : { reserve: {} }),
     ...s,
     apart: { ...(s.apart || {}) },
     unasked: { ...(s.unasked || {}) },

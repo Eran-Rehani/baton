@@ -2,17 +2,18 @@
 import type { Subprocess } from "bun";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { accountEnv } from "./config.ts";
+import { accountEnv, profileDir } from "./config.ts";
 import type { Answer, Driver, DriverOpts, Rewound } from "./driver.ts";
 import { ClaudeTranscript, afterSummary, contextMax, lifeOf } from "./claude-index.ts";
 import { retryLabel } from "./claude-parse.ts";
 import { DIALOG, SWITCH, card, stopped, type Stop } from "./flagged.ts";
-import { CLOSED } from "./local/sandbox.ts";
+import { CLOSED, holdsReaders, reader, type Reader } from "./local/sandbox.ts";
 import * as away from "./machines/agents.ts";
+import { LINUX } from "./os.ts";
 import { lookups } from "./sites.ts";
 import { describeTool } from "./tools.ts";
 import type { Access, Account, AccountCaps, Choice, Img, Item, Job, Pending } from "./types.ts";
-import { DATA, HOME, agentEnv, clip, ensureDir, jsonLines, log, rid, shared, sleep, which } from "./util.ts";
+import { DATA, HOME, agentEnv, clip, ensureDir, expand, jsonLines, log, rid, shared, sleep, which } from "./util.ts";
 
 export const CLAUDE_MODE: Record<Access, string> = {
   plan: "plan",
@@ -126,6 +127,9 @@ const PRIVATE_NOTE =
 export class ClaudeDriver implements Driver {
   private p?: Subprocess<"pipe", "pipe", "pipe">;
   private waits = new Map<string, { ok: (v: any) => void; no: (e: Error) => void }>();
+  /** The walls around one that only reads, on Linux, and its commands that have not ended yet. */
+  private reader: Reader | null = null;
+  private commands = new Set<string>();
   private asks = new Map<string, { req: any; pending: Pending; suggestions: any[][] }>();
   private err = "";
   private closing = false;
@@ -179,26 +183,33 @@ export class ClaudeDriver implements Driver {
     if (!priv && this.o.newId && (!this.o.resume || this.o.fork)) args.push("--session-id", this.o.newId);
     if (this.o.model && this.o.model !== "default") args.push("--model", this.o.model);
     if (this.o.effort) args.push("--effort", this.o.effort);
-    args.push("--permission-mode", CLAUDE_MODE[priv ? "ask" : this.o.access || "ask"]);
+    // A single question is not asked in plan mode: there Claude Code answers "haiku" with Sonnet, without a word. It has no tools to be kept from,
+    // and whatever asks for a permission ends it (oneshot.ts).
+    args.push("--permission-mode", CLAUDE_MODE[priv || this.o.once != null ? "ask" : this.o.access || "ask"]);
     if (!priv && this.o.access === "full") args.push("--allow-dangerously-skip-permissions");
     if (!priv) for (const d of this.o.addDirs || []) args.push("--add-dir", d);
-    // Read-only is enforced by macOS: commands run in Claude Code's sandbox and cannot write to the project or the home folder.
-    const look = this.o.lookup;
+    // Read-only is enforced by the system: commands run in Claude Code's sandbox and cannot write to the project or the home folder. On Linux they
+    // run in Baton's own fence (local/sandbox.ts), which allows the same.
+    const look = this.o.lookup,
+      fence = !!this.o.readOnly && !priv && !place && holdsReaders();
     const settings: Record<string, unknown> = this.o.asks ? { switchModelsOnFlag: false } : {};
     if (this.o.readOnly && !priv) {
       args.push("--strict-mcp-config", "--disallowedTools", "Edit,Write,NotebookEdit");
-      settings.sandbox = {
-        enabled: true,
-        autoAllowBashIfSandboxed: true,
-        allowUnsandboxedCommands: false,
-        // What may be looked up is for reading pages only. Without "deniedDomains" a site that is allowed for that, by the owner's
-        // settings or by a click on a card, is open to commands as well, and a command can send files there.
-        ...(look && { network: { deniedDomains: ["*"] } }),
-        filesystem: {
-          denyWrite: [this.o.cwd, HOME],
-          ...(look && { denyRead: CLOSED, allowRead: [this.o.cwd, ...(this.o.addDirs || [])] }),
-        },
-      };
+      if (fence) args.push("--allowedTools", "Bash");
+      else
+        settings.sandbox = {
+          enabled: true,
+          ...(LINUX && !place && { failIfUnavailable: true }),
+          autoAllowBashIfSandboxed: true,
+          allowUnsandboxedCommands: false,
+          // What may be looked up is for reading pages only. Without "deniedDomains" a site that is allowed for that, by the owner's
+          // settings or by a click on a card, is open to commands as well, and a command can send files there.
+          ...(look && { network: { deniedDomains: ["*"] } }),
+          filesystem: {
+            denyWrite: [this.o.cwd, HOME],
+            ...(look && { denyRead: CLOSED, allowRead: [this.o.cwd, ...(this.o.addDirs || [])] }),
+          },
+        };
       // By the command line and not by the settings, whose rules for sites hold for commands too.
       if (look?.on) args.push("--allowedTools", lookups(look.sites).join(","));
     }
@@ -250,16 +261,34 @@ export class ClaudeDriver implements Driver {
       writeFileSync(door, JSON.stringify({ mcpServers: { baton: server } }), { mode: 0o600 });
       args.push("--mcp-config", door, "--allowedTools", "mcp__baton");
     }
-    this.p = Bun.spawn(
-      place ? away.claude(place, a, this.o.cwd, this.o.newId || this.o.resume || "", args, this.o.compactAt) : [bin, ...args],
-      {
-        cwd: place ? HOME : this.o.cwd,
-        env: agentEnv(place ? {} : env),
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
+    const held = fence
+      ? reader({
+          profile: profileDir(a),
+          account: expand(a.accountFile || "~/.claude.json"),
+          cwd: this.o.cwd,
+          dirs: this.o.addDirs || [],
+          files: door ? [door] : [],
+        })
+      : null;
+    this.reader = held;
+    Object.assign(env, held?.env);
+    try {
+      this.p = Bun.spawn(
+        place
+          ? away.claude(place, a, this.o.cwd, this.o.newId || this.o.resume || "", args, this.o.compactAt)
+          : [...(held?.around || []), bin, ...args],
+        {
+          cwd: place ? HOME : this.o.cwd,
+          env: agentEnv(place ? {} : env),
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+    } catch (e) {
+      held?.end();
+      throw e;
+    }
     const p = this.p;
     jsonLines(p.stdout, (m) => this.on(m)).catch((e) => log("claude stdout", e));
     (async () => {
@@ -267,6 +296,7 @@ export class ClaudeDriver implements Driver {
       for await (const c of p.stderr as any) this.err = (this.err + d.decode(c)).slice(-4000);
     })().catch(() => {});
     p.exited.then((code) => {
+      held?.end();
       const why = this.closing ? null : this.err.trim() || (code ? `Claude Code exited (${code})` : null);
       for (const w of this.waits.values()) w.no(new Error(why || "Claude Code closed"));
       this.waits.clear();
@@ -378,6 +408,18 @@ export class ClaudeDriver implements Driver {
   }
 
   // ------------------------------------------------------------ incoming
+  /**
+   * The commands of a Claude that only reads have to go through Baton's fence. That depends on a setting of Claude Code. The first one that did
+   * something without it is the last, and until then the outer wall has kept it from the project.
+   */
+  private keepsToFence(m: any) {
+    for (const c of Array.isArray(m.message?.content) ? m.message.content : []) {
+      if (c.type === "tool_use" && c.name === "Bash") this.commands.add(c.id);
+      if (c.type !== "tool_result" || !this.commands.delete(c.tool_use_id) || c.is_error || this.reader!.kept()) continue;
+      this.err = "This version of Claude Code does not keep to the fence around a reviewer's commands, so it was stopped";
+      this.p?.kill();
+    }
+  }
   private on(m: any) {
     const { sink } = this.o;
     switch (m.type) {
@@ -402,6 +444,7 @@ export class ClaudeDriver implements Driver {
         return this.stream(m);
       case "assistant":
       case "user": {
+        if (this.reader) this.keepsToFence(m);
         if (!m.parent_tool_use_id) this.follow(m);
         if (m.type === "assistant" && !m.parent_tool_use_id) {
           if (m.message?.model !== "<synthetic>" && !m.isApiErrorMessage) {

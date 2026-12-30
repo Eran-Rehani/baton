@@ -1,9 +1,22 @@
 import { homedir, userInfo } from "node:os";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
+import { askPath, dataFolder, programs, shell } from "./os.ts";
 
 export const HOME = homedir();
-export const DATA = process.env.BATON_DATA || join(HOME, "Library/Application Support/Baton");
+export const DATA = process.env.BATON_DATA || dataFolder(HOME);
 /** Where conversations about ideas have their folders, the empty folder of single questions, and ephemeral private sessions. */
 export const IDEAS = join(DATA, "ideas"),
   QUIET = join(DATA, "quiet"),
@@ -117,18 +130,9 @@ export async function run(
 let loginPath = process.env.PATH || "/usr/bin:/bin";
 /** Apps opened from Finder get a bare PATH. Ask the login shell once, as editors do. */
 export async function loadLoginPath() {
-  const base = [
-    "/opt/homebrew/bin",
-    "/opt/homebrew/sbin",
-    "/usr/local/bin",
-    join(HOME, ".local/bin"),
-    "/usr/bin",
-    "/bin",
-    "/usr/sbin",
-    "/sbin",
-  ];
-  const r = await run(["/bin/zsh", "-ilc", "print -r -- __BATON__$PATH"], {
-    env: { HOME, USER: process.env.USER || "", SHELL: "/bin/zsh", TERM: "dumb", PATH: base.join(":") },
+  const base = [...new Set(programs(HOME).filter(Boolean))];
+  const r = await run(askPath(), {
+    env: { HOME, USER: process.env.USER || "", SHELL: shell(), TERM: "dumb", PATH: base.join(":") },
     timeout: 6000,
   });
   const m = r.out.match(/__BATON__(.+)/);
@@ -170,6 +174,17 @@ export function openMode(path: string, s: { isDirectory(): boolean; mode: number
     )
     ? "reveal"
     : "open";
+}
+/** Whether a file can be read in a text editor, judged by how it begins. */
+export function isText(path: string): boolean {
+  if (!statSync(path).isFile()) return false;
+  const fd = openSync(path, "r");
+  try {
+    const b = Buffer.alloc(4096);
+    return !b.subarray(0, readSync(fd, b, 0, b.length, 0)).includes(0);
+  } finally {
+    closeSync(fd);
+  }
 }
 /** Share one running call between callers. The slot is cleared when it settles, also when it settles at once. */
 export function shared<T>() {

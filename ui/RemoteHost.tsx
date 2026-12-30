@@ -11,6 +11,7 @@ import {
   go,
   home,
   hostInfo,
+  isMacApp,
   isNative,
   isPhone,
   isRemote,
@@ -76,7 +77,7 @@ export function HostPill() {
       items={() => [
         there && { label: `Files on ${name}…`, icon: "folder", run: () => (modal.value = { m: "browse", path: home.value || "~" }) },
         there
-          ? isNative && { label: "Work on this Mac", icon: "laptop", sub: "Your sessions there go on", run: () => change("local") }
+          ? isMacApp && { label: "Work on this Mac", icon: "laptop", sub: "Your sessions there go on", run: () => change("local") }
           : !rs?.revoked && {
               label: `Connect to ${name}`,
               icon: "systems",
@@ -95,7 +96,7 @@ export function HostPill() {
 export function HostStatusBar() {
   const rs = remoteShell.value,
     [away, setAway] = useState(false),
-    back = ready.value && !isPhone && isNative && !isRemote.value && !!rs?.configured && !rs.revoked && rs.hostOnline,
+    back = ready.value && !isPhone && isMacApp && !isRemote.value && !!rs?.configured && !rs.revoked && rs.hostOnline,
     free = back && !rs.preferLocal && !begun && !drafts.size && !modal.value && !palette.value;
   useEffect(() => {
     if (!back) setAway(false);
@@ -110,7 +111,7 @@ export function HostStatusBar() {
       <div class="lostbar">
         <span class="spin" />
         <span>Reconnecting{isRemote.value ? ` to ${hostInfo.value?.name}` : ""}</span>
-        {isRemote.value && isNative && (
+        {isRemote.value && isMacApp && (
           <Btn sm onClick={() => change("local")}>
             Work on this Mac
           </Btn>
@@ -256,7 +257,7 @@ export function RemoteHostSettings() {
           back.
         </Info>
       </h2>
-      {isNative && rs?.configured && (
+      {isMacApp && rs?.configured && (
         <>
           <div class="dev">
             <Icon n="systems" s={18} />
@@ -306,7 +307,7 @@ export function RemoteHostSettings() {
           )}
         </>
       )}
-      {isNative && !isRemote.value && (!rs?.configured || rs.revoked) && <Connect />}
+      {isMacApp && !isRemote.value && (!rs?.configured || rs.revoked) && <Connect />}
       {d && !hi?.fallback && (
         <>
           {d.on && !d.ready && <p class="quiet">{d.why || "Starting"}</p>}

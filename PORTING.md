@@ -1,21 +1,22 @@
 # Bringing Baton to another system or another person
 
-For the agent that does it, and the person it works for. Baton was built for one Mac and its owner's habits. Nobody has ported it. This page
-says what was found out, so that you do not have to.
+For the agent that does it, and the person it works for. Baton was built for one Mac and its owner's habits. Since December 2026 it runs on **Ubuntu** as
+well, from the same source: [docs/LINUX.md](docs/LINUX.md) says how to install it and what is different there. If that is all your person needs, install it
+and read on at *Another person*.
 
-Read this, then `docs/ARCHITECTURE.md`. `AGENTS.md` holds the rules of the original; where they speak of "the owner", that is now your person.
+Read this, then `docs/ARCHITECTURE.md` (decision 57 is about Linux). `AGENTS.md` holds the rules of the original; where they speak of "the owner", that is
+now your person.
 
 ## Ask first
 
 Do not guess these. They decide most of the work.
 
-1. Which distribution, desktop (X11 or Wayland), processor and graphics card?
-2. Is a browser tab enough, or should Baton have a window of its own?
-3. Which agents are installed and signed in? Which of them bill per token?
-4. Which model may do Baton's small jobs (summaries, history, sorting ideas), and what may that cost in a day?
-5. A phone? iPhone or Android? Is Tailscale in use?
-6. Other machines, a Slurm cluster, local models, Overleaf, Google?
-7. Is one of the accounts a company's or an institution's? Then ask whether to keep it apart. Since 4.1.0 that is a switch, and it is off.
+1. Which system, which desktop, which processor and graphics card?
+2. Which agents are installed and signed in? Which of them bill per token?
+3. Which model may do Baton's small jobs (summaries, history, sorting ideas), and what may that cost in a day?
+4. A phone? iPhone or Android? Is Tailscale in use?
+5. Other machines, a Slurm cluster, local models, Overleaf, Google?
+6. Is one of the accounts a company's or an institution's? Then ask whether to keep it apart. That is a switch, and it is off.
 
 Leave out what nobody needs. Most parts do nothing until they are set up.
 
@@ -24,76 +25,44 @@ Leave out what nobody needs. Most parts do nothing until they are set up.
 The original changes almost daily, as new commits on `main`. So:
 
 - Keep it as a remote (`upstream`) and merge from it now and then. Do not copy files out of it.
-- **Put your system's version beside the Mac's and keep edits in existing files small:** one new file, for example `core/os/linux.ts`, and one
-  line where the Mac's program is called. Do not rename, reformat or tidy up; every such line can be a conflict next week.
+- Put what is yours beside what is there, and keep edits in existing files small. Do not rename, reformat or tidy up; every such line can be a
+  conflict next week.
 - Accounts and machines need no code. `accounts.json` and `machines.json` in the data folder change or add them (user guide, *Adding
   another agent*; fields in `core/types.ts` and `core/machines/types.ts`). `"enabled": false` turns an account off.
-- After each merge: `bun x tsc -p .` and `scripts/test.sh`. Then look for new Mac programs:
-  `git diff ORIG_HEAD HEAD -- core scripts | grep -E '^\+.*(/usr/bin/|/usr/sbin/|osascript|/bin/zsh|Library/)'`
+- After each merge: `bun x tsc -p .` and `scripts/test.sh`.
 
-## Coming from 3.3.0
+## You have a port already
 
-What a port that exists has to know before it merges 4.2.0:
+Then begin anew from here and carry over only what this one lacks, for example a driver for another agent (`core/driver.ts` says what one has to do).
+What you have changed so that Baton runs on Linux at all is no longer needed, and a core written anew has to follow every change by hand. The
+interface was made anew in 4.0: `ui/styles.css` is gone, the sheets are in `ui/styles/`.
 
-- **The interface was made anew.** `ui/styles.css` is gone; the sheets are in `ui/styles/`, and `scripts/build-ui.sh` joins them in a fixed
-  order. Changes of your own to the old sheet have to be made again. `docs/DESIGN.md` says what to use.
-- **The interface does not load** until the name of the computer is sorted out: the first row of the table below.
-- **Three parts of the Swift shell are new** (menu bar panel, quick entry, *Keep in view*), and so is a second Mac that holds the sessions.
-  All of it may be left out.
-- **A company's account is no longer kept apart by itself.** Look at *Settings › Safety* after the merge.
-- New, without anything of the Mac in it: the line of time (`core/day.ts`, `stretches.ts`, `lanes.ts`), saved web sites that ideas may look
-  things up on (`core/sites.ts`), and the data behind the menu bar (`core/glance.ts`).
-- Baton's own updates (`core/updates.ts`) ask `/bin/ps` and `/usr/sbin/lsof`, and look for an app bundle. Without the Mac's app they may be left out.
+## Another person
 
-## What already works on Linux
+Whoever has none of the original's other Claude profiles gets one Claude, called so, their home folder as the usual place, and none of the rules for
+several accounts (`several()` in `core/config.ts`). What is left of the original is listed under *Only the owner's taste*.
 
-Tried with **3.3.0** on 26 December 2026 on Ubuntu 22.04 (x86_64), with the source unchanged and scripted agents: the core compiles
-(`bun build --compile --target=bun-linux-x64 core/main.ts`), starts and serves the interface. **The Swift window is not needed.** The
-interface notices that it is missing (`isNative` in `ui/store.ts`).
+## Another system
 
-Of the tests that could run there, about 22 of 735 failed because of the system. Another 82 were skipped, because they drive the interface
-through the Mac's window (`tests/webkit.ts`).
+| What | Where |
+|---|---|
+| Paths, the shell, where disks are | `core/os.ts` |
+| Opening files and pages, terminals, notices, whether somebody is there, staying awake, power, memory | `core/desktop.ts` |
+| Logins of connected accounts | `core/connections/secrets.ts`, one small `Store` for each system |
+| The fence for commands of local models, and for a Claude that only reads | `core/local/sandbox.ts`, `core/local/fence.py` |
+| What another machine is asked, this computer included | `core/machines/probe.ts` |
+| The window | `shell/main.swift`, `shell/linux/baton.py`. The page works in a browser too; `isNative` in `ui/store.ts` says that there is no window |
+| Words and keys | `scripts/linux/words.ts`, `ui/keys.ts` |
+| Package | `scripts/linux/build.ts` |
 
-**4.2.0 has not been run on Linux.** Its core still cross-compiles. By reading 4.1.0, and by running it on a Mac with the program's path pointed
-at nothing, one new fault is known: without `/usr/sbin/scutil` the first request of the interface fails. Set `BATON_HOST_NAME`, or catch the
-error in `macName()` (`core/standby.ts`).
+**Another Linux than Ubuntu or Debian.** `bun scripts/linux/build.ts` also lays all files into `dist/linux/root/`; `usr/lib/baton/baton` in there runs from
+any place. It needs Python 3.10, GTK 3 and WebKitGTK 4.1 with their bindings for Python, and `secret-tool`. Under a tiling window manager it has no
+bar. Not tried: Fedora, Arch, KDE.
 
-**Not tried:** a real browser on Linux, real agents, the phone, a desktop session, ARM.
+**Git 2.38 or newer is required** for separate copies and Overleaf.
 
-To see it: take the icon step out of `scripts/build-ui.sh` (the lines with `swiftc` and `dist/icon`; the phone needs its icons as finished PNGs),
-then `BATON_HOST_NAME=$(hostname) scripts/dev.sh`. It prints an address for the browser and uses a data folder of its own.
-`scripts/demo.sh` shows a synthetic world without any account.
-
-**Git 2.38 or newer is required** for separate copies and Overleaf. Ubuntu 22.04 has 2.34, and then about 40 more tests fail.
-
-## Tied to the Mac
-
-In the order in which it gets in the way:
-
-| What | Where | On Linux as it is | Direction |
-|---|---|---|---|
-| Name of the computer | `macName()` in `core/standby.ts` | The call throws, and the interface does not load | `BATON_HOST_NAME` works; `hostname()` is better |
-| Icons | `scripts/build-ui.sh` | Stops the build | Finished PNGs |
-| Finding the agents | `loadLoginPath()` in `core/util.ts` | Asks `/bin/zsh`. Without it, only a fixed list of folders: agents from npm, nvm or bun count as not installed | `$SHELL` |
-| Data folder | `DATA` in `core/util.ts`, `scripts/busy.ts` | `~/Library/Application Support/Baton` | `BATON_DATA` works; XDG is better |
-| Terminals | `core/pty.ts`, `terminal()` in `core/api.ts` | `/bin/zsh`, Terminal.app | `$SHELL`, the person's terminal |
-| Opening files and pages | `core/api.ts`, `connections/connect.ts`, `machines/index.ts` | `/usr/bin/open`. `safePath()` refuses `/tmp`, `/mnt` and `/media` | `xdg-open` |
-| Notices | `core/server.ts`, `notify-cli.ts` | `osascript`, so none | `notify-send` |
-| Own computer | `KNOWN` in `core/machines/index.ts`; `mac()` in `core/systems.ts` | "Failed", and false alarms for memory and disk | The kind `linux` exists in `machines/probe.ts` |
-| Shortcuts | `ui/main.tsx`, `Ideas.tsx`, `Pending.tsx`, `Sidebar.tsx` | ⌘ only, the Super key | Ctrl |
-| Logins of connected accounts | `core/connections/secrets.ts` | macOS Keychain, so none can be kept | libsecret |
-| Sandbox of local agents | `core/local/exec.ts`, `sandbox.ts` | `sandbox-exec` and `libSystem`. Commands at *Auto* fail | bubblewrap; `/proc` |
-| Phone | `core/tailnet.ts` | Does not look for Tailscale in `/usr/bin`; lists only iPhones and iPads | A path, Android |
-| Is somebody there? | `atMac()` in `core/away.ts` | Always yes | logind |
-| Staying awake, sleep | `caffeinate` in `core/hub.ts`, `core/sleep.ts` | Nothing happens; a line in the log every 20 s while agents work | `systemd-inhibit`, logind |
-| Output of background commands | `/private/tmp` in `core/hub.ts`, `private.ts` | Not found | `/tmp` |
-| Small pictures | `sips` in `core/pictures/index.ts` | Not made | ImageMagick or the like |
-| Window, start at login, install | `shell/`, `scripts/build.sh`, `sign.sh`, `install.sh`, `locked()` in `core/updates.ts` | Missing; the lock uses `O_EXLOCK` | `flock`; a `.desktop` file and a systemd user service. Without a client the core ends by itself; `BATON_KEEP=1` keeps it |
-| Menu bar, quick entry, *Keep in view* | `shell/panel.swift`, `shell/inview.swift`; data from `core/glance.ts` | Missing | A tray icon, if wanted |
-| Load of this computer | `self()` in `core/machines/use.ts` | Asks `vm_stat`, so no figure for memory | `/proc/meminfo` |
-| A second machine that holds the sessions | `scripts/host-daemon.sh`, `move.sh`, `core/host-cli.ts`, `--host` in `shell/main.swift`, `docs/MAC_MINI_SETUP.md` | Written for two Macs, with `launchd` | Leave it out, or a systemd user service |
-
-Some tests fail only because of the Mac's `sed -i ''`, its file names without case, or the order of variables. Say which ones you leave.
+**Tests** run on both systems, the interface included: `scripts/test.sh`. `tests/webkit.ts` needs a program that shows a page, runs a script in it and takes
+a picture; `shell/linux/snapshot.py` is one in 80 lines.
 
 ## Without Claude
 
@@ -125,8 +94,8 @@ All figures of Antigravity come from a script that is not part of this repositor
 
 ## Only the owner's taste
 
-Change freely: the accounts and their colours, the reserve of 20 % on Codex, `ONLY` (a model that only one account includes), the rule for a
-company's account (`seat` in `core/config.ts`), going on by itself after a
+Change freely: the accounts and their colours, the reserve of 20 % on Codex and `ONLY`, a model that only one account includes (both only count with
+several Claude accounts), the rule for a company's account (`seat` in `core/config.ts`), going on by itself after a
 limit, the monitors in `core/systems.ts`, the research lease in `core/lease.ts` (does nothing without its folder), the closed folder names, the
 models and workflows in `core/pictures/` and `core/local/servers.ts`, and that ideas prefer Claude.
 
@@ -135,12 +104,12 @@ models and workflows in `core/pictures/` and `core/local/servers.ts`, and that i
 They look like obstacles in a port, and are the reason why one can leave Baton alone:
 
 - **No logins in plain files.** `BATON_SECRETS` writes one, and is for tests. Without a keyring, leave connections off.
-- **No commands of local agents without a sandbox.** Until there is one, *Auto* has to ask.
+- **No commands of local agents without a sandbox.** Where there is none, *Auto* has to ask.
 - **Nothing is approved without the person,** and phones get only what `core/remote.ts` lists.
 - **The core listens on 127.0.0.1 only.** The way in from outside is Tailscale and a paired device.
 - **Never write into the agents' own files,** except the two cases that `AGENTS.md` names.
 
 ## A good order
 
-1. The questions above. 2. Core and interface in a browser, with `scripts/demo.sh`. 3. Finding the agents, terminals, notices, opening files.
-4. One real session with each agent. 5. Accounts, costs and small jobs. 6. Only then the rest, and only what is wanted.
+1. The questions above. 2. Install it and open it as it is. 3. One real session with each agent. 4. Accounts, costs and small jobs. 5. Only then the
+rest, and only what is wanted.

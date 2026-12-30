@@ -247,8 +247,9 @@ Bun.spawnSync([process.execPath, "-e", `(await import(${JSON.stringify(join(root
         "Two-temperature fit of the spectrum",
         "I want to fit the spectrum with two temperatures instead of one. The residuals above 2 keV look like a second component, and it might also explain the odd line ratios.",
         {
+          agreed: begun,
           step: "Fit one observation with both models and compare the residuals",
-          setup: "A mid-tier model can be used, since the fit is ordinary work, on high effort, since the errors need care.",
+          setup: "SOTA · high · whether it is enough better is easy to get wrong",
           open: ["Is the improvement larger than two more parameters would give by chance?", "Which lines are free of blends?"],
           notes: [
             {
@@ -293,6 +294,7 @@ Bun.spawnSync([process.execPath, "-e", `(await import(${JSON.stringify(join(root
         "open",
         "Weekly summary of all agents",
         "Every Sunday one page: what was finished, what stands still and why, and what it has used.",
+        { agreed: begun, decided: ["One page, on Sundays"], step: "Write one by hand and see what is missing" },
       ],
       [
         9,

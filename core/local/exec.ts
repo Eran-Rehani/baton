@@ -16,8 +16,9 @@ import {
 import { dlopen, ptr } from "bun:ffi";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { LINUX } from "../os.ts";
 import { agentEnv, sleep } from "../util.ts";
-import { profile, type Box } from "./sandbox.ts";
+import { behindFence, fenceFile, profile, type Box } from "./sandbox.ts";
 
 export interface Ran {
   code: number;
@@ -74,10 +75,11 @@ exec /usr/bin/mktemp $o "\${TMPDIR%/}/$p.XXXXXXXXXX"
 `;
 
 export class Here implements Exec {
-  readonly system = "macOS, commands run in bash";
+  readonly system = `${LINUX ? "Linux" : "macOS"}, commands run in bash`;
   /** Commands that may have left something running, by the number of their first process, which is that of their session too. */
   private groups = new Set<number>();
   private tmp_ = "";
+  /** What its fenced commands may do, on Linux. */ private allows = "";
   /** A folder of its own for each session, gone when it ends. */
   private get tmp() {
     if (!this.tmp_ || !existsSync(this.tmp_)) {
@@ -91,7 +93,15 @@ export class Here implements Exec {
     const tmp = this.tmp,
       cache = join(tmp, "cache"),
       sh = ["/bin/bash", "-c", `exec 2>&1\n${command}`],
-      p = Bun.spawn(o.box ? ["/usr/bin/sandbox-exec", "-p", profile(o.box, tmp), ...sh] : sh, {
+      fence = !o.box
+        ? []
+        : LINUX
+          ? behindFence((this.allows ||= fenceFile()), { open: o.box.open, write: [tmp] })
+          : ["/usr/bin/sandbox-exec", "-p", profile(o.box, tmp)];
+    // Never without the fence when there should be one. The words are those of a fence that was in the way, so the owner is asked.
+    if (!fence)
+      return { code: 126, out: "Operation not permitted: this Linux has no fence for commands\n", cut: 0, timedOut: false, left: false };
+    const p = Bun.spawn([...fence, ...sh], {
         cwd: o.cwd,
         env: o.box ? fenced(tmp) : agentEnv({ TMPDIR: tmp + "/" }),
         stdin: "ignore",
@@ -189,7 +199,8 @@ export class Here implements Exec {
   async close() {
     await this.tidy();
     if (this.tmp_) rmSync(this.tmp_, { recursive: true, force: true });
-    this.tmp_ = "";
+    if (this.allows) rmSync(this.allows, { force: true });
+    this.tmp_ = this.allows = "";
   }
 }
 /** Programs keep caches in the home folder, which the fence closes. Those that can be told get another place. */
@@ -205,8 +216,9 @@ const fenced = (tmp: string) => {
     });
   return { ...e, PATH: `${join(tmp, "bin")}:${e.PATH}` };
 };
-/** The system's own list of processes, and to which session each belongs. No program on a Mac tells this. */
+/** The system's own list of processes, and to which session each belongs. No program on a Mac tells this; Linux has it as files. */
 const sys = (() => {
+  if (LINUX) return null;
   try {
     return dlopen("libSystem.B.dylib", {
       getsid: { args: ["i32"], returns: "i32" },
@@ -218,6 +230,19 @@ const sys = (() => {
 })();
 /** Everybody in a session, also those that a shell has given a group of their own ("set -m"). */
 function members(session: number): number[] {
+  if (LINUX)
+    return readdirSync("/proc")
+      .filter((p) => /^\d+$/.test(p) && +p !== process.pid)
+      .map(Number)
+      .filter((p) => {
+        try {
+          // "7 (name) S parent group session …", and the name may hold anything, brackets too.
+          const s = readFileSync(`/proc/${p}/stat`, "utf8");
+          return +s.slice(s.lastIndexOf(")") + 2).split(" ")[3] === session;
+        } catch {
+          return false; // it has ended meanwhile
+        }
+      });
   if (!sys) return [];
   const b = new Int32Array(16_384),
     n = sys.proc_listallpids(ptr(b), b.byteLength);

@@ -41,7 +41,9 @@ export function Updates() {
       {u && is && u.running.commit && !same(u.running, is) && (
         <p>Still running: {text(u.running)}. The installed one comes with the next start.</p>
       )}
-      {u && (
+      {u && hostInfo.value?.os === "linux" ? (
+        <p>A newer version comes as a package. It may be installed while agents work.</p>
+      ) : u ? (
         <p>
           {u.ready ? (
             <span title={u.ready.app}>
@@ -52,7 +54,7 @@ export function Updates() {
           )}
           {!w && !u.strangers.length && (u.ready ? ". No installer waits" : ", and no installer waits")}
         </p>
-      )}
+      ) : null}
       {u && w && (
         <div class="upd-w">
           <p>

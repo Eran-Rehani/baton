@@ -1,11 +1,13 @@
 // Suggestions & unified Session History sheet + Settings section.
-// Suggestions runs catch-up + a 2-turn verified pass over History.md and returns both Continue (up to 3) and Something new (up to 3).
+// Suggestions runs catch-up + a 2-turn verified pass over History.md and adds up to 3 to continue and up to 3 new ones.
+// The list grows from the top until the owner starts or deletes what is on it.
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { ContinueSuggestion, FreshSuggestion, HistoryEntry, SuggestScope } from "../core/types.ts";
 import { Badge, Btn, Info, Seg, Toggle } from "./bits.tsx";
 import { Sheet } from "./Dialogs.tsx";
 import { ago, plural, project, tilde } from "./format.ts";
 import { Icon } from "./icons.tsx";
+import { TakesLine } from "./Takes.tsx";
 import {
   act,
   dismissSuggestion,
@@ -75,6 +77,48 @@ const ACTION_LABEL: Record<ContinueSuggestion["action"], string> = {
   idea: "Start open idea",
 };
 
+/** Begins what was suggested, here or later from the to-do list. Only what is sent right away is done at once; the rest opens its sheet. */
+export async function startSuggestion(item: ContinueSuggestion | FreshSuggestion, prompt = item.prompt) {
+  const more = { takes: item.takes, suggestionId: item.id };
+  if (!("action" in item)) return void (modal.value = { m: "new", prompt, cwd: item.cwd, ...more });
+  const [uid] = item.uids;
+  if (item.action === "idea" && item.ideaId) return void (modal.value = { m: "push", ids: [item.ideaId], ...more });
+  if (item.action === "merge" && item.uids.length >= 2)
+    return void (modal.value = { m: "join", uids: item.uids, instruction: prompt, ...more });
+  if (item.action === "handoff" && uid) return void (modal.value = { m: "handoff", uid, instruction: prompt, ...more });
+  if (item.action !== "send" || !uid) return;
+  try {
+    if ((await guarded((confirm) => rpc("send", { uid, text: prompt, confirm }))) === undefined) return;
+    dismissSuggestion(item.id);
+    modal.value = null;
+    go({ v: "session", uid });
+  } catch (e: any) {
+    toast(e.message || "Could not send prompt", "error");
+  }
+}
+/** Moves a suggestion to the to-do list. */
+const Later = ({ id }: { id: string }) =>
+  mayAct.value && !isPhone ? (
+    <Btn
+      sm
+      kind="quiet"
+      icon="todo"
+      title="Put on the to-do list"
+      onClick={() => act(rpc("todoPush", { suggestion: id }), "On the to-do list")}
+    >
+      To do
+    </Btn>
+  ) : null;
+
+/** Of the last run, when there are others from before. */
+const New = ({ at }: { at?: number }) => {
+  const s = suggestState.value,
+    all = [...s.continue, ...s.fresh].map((c) => c.at || 0),
+    last = Math.max(...all);
+  return at && at === last && all.some((t) => t < last) ? <span class="sg-tag sg-new">New</span> : null;
+};
+const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
 function ContinueCard({ item }: { item: ContinueSuggestion }) {
   const [prompt, setPrompt] = useState(item.prompt),
     [edit, setEdit] = useState(false),
@@ -82,32 +126,9 @@ function ContinueCard({ item }: { item: ContinueSuggestion }) {
 
   const run = async () => {
     if (busy) return;
-    if (item.action === "idea" && item.ideaId) {
-      modal.value = { m: "push", ids: [item.ideaId], suggestionId: item.id };
-      return;
-    }
-    if (item.action === "merge" && item.uids.length >= 2) {
-      modal.value = { m: "join", uids: item.uids, instruction: prompt, suggestionId: item.id };
-      return;
-    }
-    if (item.action === "handoff" && item.uids[0]) {
-      modal.value = { m: "handoff", uid: item.uids[0], instruction: prompt, suggestionId: item.id };
-      return;
-    }
-    if (item.action === "send" && item.uids[0]) {
-      setBusy(true);
-      try {
-        const ok = await guarded((confirm) => rpc("send", { uid: item.uids[0], text: prompt, confirm }));
-        if (ok !== undefined) {
-          dismissSuggestion(item.id);
-          modal.value = null;
-          go({ v: "session", uid: item.uids[0] });
-        }
-      } catch (e: any) {
-        toast(e.message || "Could not send prompt", "error");
-      }
-      setBusy(false);
-    }
+    setBusy(true);
+    await startSuggestion(item, prompt);
+    setBusy(false);
   };
 
   return (
@@ -115,16 +136,35 @@ function ContinueCard({ item }: { item: ContinueSuggestion }) {
       <div class="sg-head">
         <b dir="auto">{item.title}</b>
         <div class="row">
+          <New at={item.at} />
           <span class={`sg-tag sg-a-${item.action}`}>{ACTION_LABEL[item.action]}</span>
-          {mayAct.value && <Btn sm kind="quiet" icon="x" title="Dismiss suggestion" onClick={() => dismissSuggestion(item.id)} />}
+          {mayAct.value && (
+            <Btn
+              sm
+              kind="quiet"
+              icon="x"
+              title="Delete, and do not suggest it again"
+              onClick={() => dismissSuggestion(item.id, "dismissed")}
+            />
+          )}
         </div>
       </div>
       <p class="sg-why" dir="auto">
         {item.why}
       </p>
+      {item.takes && (
+        <p class="sg-takes">
+          <TakesLine v={item.takes} />
+        </p>
+      )}
       {item.verified && (
         <small class="sg-ver">
           <Icon n="check" s={12} /> {item.verified}
+        </small>
+      )}
+      {item.moved && (
+        <small class="sg-moved">
+          <Icon n="clock" s={12} /> This session has gone on since. Look there before you start.
         </small>
       )}
       <SourceChips uids={item.uids} />
@@ -149,6 +189,7 @@ function ContinueCard({ item }: { item: ContinueSuggestion }) {
                   : "Start idea"}
           </Btn>
         )}
+        <Later id={item.id} />
         <Btn sm kind="quiet" icon="edit" onClick={() => setEdit(!edit)}>
           {edit ? "Hide prompt" : "Prompt"}
         </Btn>
@@ -162,14 +203,12 @@ function FreshCard({ item }: { item: FreshSuggestion }) {
     [edit, setEdit] = useState(false),
     [saved, setSaved] = useState(false);
 
-  const start = () => {
-    modal.value = { m: "new", prompt, cwd: item.cwd, suggestionId: item.id };
-  };
+  const start = () => startSuggestion(item, prompt);
   const saveIdea = async () => {
     const r = await act(rpc("ideaPour", { text: `${item.title}\n\n${item.why}\n\n${prompt}` }), "Saved to Ideas");
     if (r !== undefined) {
       setSaved(true);
-      dismissSuggestion(item.id);
+      dismissSuggestion(item.id, "saved");
     }
   };
 
@@ -178,13 +217,34 @@ function FreshCard({ item }: { item: FreshSuggestion }) {
       <div class="sg-head">
         <b dir="auto">{item.title}</b>
         <div class="row">
-          <span class="sg-tag">{item.kind}</span>
-          {mayAct.value && <Btn sm kind="quiet" icon="x" title="Dismiss suggestion" onClick={() => dismissSuggestion(item.id)} />}
+          <New at={item.at} />
+          <span class="sg-tag">{item.area || item.kind}</span>
+          {mayAct.value && (
+            <Btn
+              sm
+              kind="quiet"
+              icon="x"
+              title="Delete, and do not suggest it again"
+              onClick={() => dismissSuggestion(item.id, "dismissed")}
+            />
+          )}
         </div>
       </div>
       <p class="sg-why" dir="auto">
         {item.why}
       </p>
+      {item.takes && (
+        <p class="sg-takes">
+          <TakesLine v={item.takes} />
+        </p>
+      )}
+      {item.backed && (
+        <small class="sg-back" dir="auto">
+          {item.backed.quote
+            ? `You wrote${item.backed.quoteAt ? ` on ${day(item.backed.quoteAt)}` : ""}: “${item.backed.quote}”`
+            : `Came up in ${item.backed.times} separate pieces of work, last on ${day(item.backed.last)}`}
+        </small>
+      )}
       <SourceChips uids={item.basedOn} />
       {edit && (
         <textarea
@@ -206,6 +266,7 @@ function FreshCard({ item }: { item: FreshSuggestion }) {
             {saved ? "Saved" : "Save idea"}
           </Btn>
         )}
+        <Later id={item.id} />
         <Btn sm kind="quiet" icon="edit" onClick={() => setEdit(!edit)}>
           {edit ? "Hide prompt" : "Prompt"}
         </Btn>
@@ -256,7 +317,8 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
       if (stFilter === "done" && e.status !== "done" && e.status !== "superseded") return false;
       if (stFilter === "ideas" && !e.idea && e.status !== "idea-started" && e.status !== "idea-unstarted") return false;
       if (!words.length) return true;
-      const hay = `${e.title} ${e.project} ${e.done} ${e.open} ${(e.commits || []).join(" ")}`.toLowerCase();
+      const hay =
+        `${e.title} ${sessions.value.get(e.uid)?.title || ""} ${e.project} ${e.done} ${e.open} ${(e.commits || []).join(" ")}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   }, [entries, q, stFilter]);
@@ -315,7 +377,7 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
             ))}
           {tab === "suggest" && mayAct.value && (
             <Btn sm kind="solid" icon="spark" busy={sgBusy} disabled={hs.running} onClick={runSuggest}>
-              {sg.state === "ok" ? "Refresh" : "Suggest"}
+              {sg.continue.length + sg.fresh.length || sg.state === "ok" ? "Refresh" : "Suggest"}
             </Btn>
           )}
         </div>
@@ -344,11 +406,20 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
               <span>{sg.error}</span>
             </div>
           )}
+          {sg.state === "ok" && sg.added === 0 && (
+            <div class="sg-none">
+              Nothing new this time. Baton leaves out what you have seen, areas that your list already covers, and ideas without anything in
+              your sessions to back them.
+            </div>
+          )}
           {sg.state === "idle" && !sg.continue.length && !sg.fresh.length && (
             <div class="sg-empty">
               <Icon n="spark" s={22} />
               <b>What comes next?</b>
-              <p>An agent reads what is open in your sessions. It proposes three to go on with, and three new ideas.</p>
+              <p>
+                An agent reads what is open in your sessions. It proposes up to three to go on with, and up to three new ideas. Each refresh
+                adds others.
+              </p>
               {hs.count === 0 && hs.stale > 0 && (
                 <p class="quiet">
                   {plural(hs.stale, "session")} {hs.stale === 1 ? "is" : "are"} not in the history yet. <b>Suggest</b> reads the newest, and{" "}
@@ -485,7 +556,7 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
 /** Settings section for History auto-updates and consistent Claude model choices. */
 export function HistorySettings() {
   const p = prefs.value!,
-    hp = p.history || { auto: true, quietMin: 60, sweepModel: "haiku", suggestModel: "sonnet" },
+    hp = p.history || { auto: true, quietMin: 60, sweepModel: "sonnet", suggestModel: "sonnet", names: true },
     hs = historyState.value,
     set = (x: Partial<typeof hp>) => act(rpc("prefs", { history: { ...hp, ...x } }));
 
@@ -504,6 +575,12 @@ export function HistorySettings() {
         sub="Rewrites a session's entry after 1 hour without activity (or shortly before cache expiry for ≥ 200k sessions, then compacts them while warm)"
         on={hp.auto}
         set={(v) => set({ auto: v })}
+      />
+      <Toggle
+        label="Name sessions by what they are about"
+        sub="A short name from the first message, and a better one with the History when it is needed. Names that you type yourself stay"
+        on={hp.names !== false}
+        set={(v) => set({ names: v })}
       />
       <div class="toggle">
         <span>

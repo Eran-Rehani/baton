@@ -660,7 +660,7 @@ async function rewrite(id: unknown) {
     const at = now(),
       r = await once(
         { account: a, model: m!.id, effort: lightly(m!), system: REWRITE, text: rewriteQuestion(i, tail(l, 60_000), at) },
-        readRewrite,
+        (answer, last) => readRewrite(answer, last, i.open),
       );
     if (ideas.get(i.id) === i) i.rewrite = { ...r, setup: r.setup || i.setup, at, by: m!.name };
   } catch (e) {
@@ -711,11 +711,12 @@ function settle(id: unknown, use: boolean) {
     r = i.rewrite;
   if (!r) throw fault("There is no proposal anymore");
   if (use) {
-    const { note: n, at, by, ...x } = r;
+    const { note: n, at, by, answered, ...x } = r;
     Object.assign(i, x);
     sameName(i);
     if (n) i.notes.push({ id: rid(), at, by, text: n });
     i.settled = at;
+    i.agreed = now();
   }
   i.rewrite = undefined;
   save(i, use);
@@ -808,7 +809,8 @@ async function push(ids: unknown, o: StartSpec & { make?: boolean }): Promise<st
     hub.adopt(uid, { from: l[0].id, ideas: all, title });
     for (const i of l) {
       i.session = uid;
-      i.stage = "started";
+      // Sent is done, by the owner's wish (28 Dec 2026). Of several the agent says when each of them is finished, so that one sees what is left.
+      i.stage = all ? "started" : "done";
       if (ideas.get(i.id) === i) save(i); // it may have been deleted meanwhile
     }
     return uid;
@@ -914,6 +916,7 @@ export const calls = {
 export function beginIdeas(): () => Promise<unknown> {
   for (const r of db.query("SELECT data FROM ideas").all() as any[]) {
     const i = blank(0, JSON.parse(r.data));
+    i.agreed ??= i.settled; // accepted before there was a mark for it
     ideas.set(i.id, i);
   }
   for (const r of db.query("SELECT id,at,text,source from_,state,data FROM pours WHERE state='waiting'").all()) {

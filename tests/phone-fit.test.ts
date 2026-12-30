@@ -93,7 +93,7 @@ const back = async () => { history.back(); await till(() => $(".tabs")); };
 `;
 const WALK = `
 for (const t of ["Now", "Sessions", "Ideas", "Control"]) { await tab(t); await look(t); }
-for (const t of ["Capacity", "Machines", "Insights", "Relay", "This phone"]) { await tile(t); await look(t); }
+for (const t of ["To do", "Capacity", "Machines", "Insights", "Relay", "This phone"]) { await tile(t); await look(t); }
 await tab("Sessions");
 $('[title="New session"]').click();
 await till(() => $(".sheet .ag"));

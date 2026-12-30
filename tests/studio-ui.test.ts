@@ -55,7 +55,7 @@ it("the list can be put away and stays away; the page has its room", async () =>
     R.more = $(".view").getBoundingClientRect().width - R.page;`);
   expect(before).toMatchObject({
     list: true,
-    places: ["Now", "Relay", "Capacity", "Insights", "Machines", "Connections", "Ideas"],
+    places: ["Now", "Relay", "Capacity", "Insights", "Machines", "Connections", "Ideas", "To do"],
     on: "Now",
     caps: 3,
     gone: true,
@@ -182,7 +182,8 @@ it("a row on which the pointer rests says what the session was about, until some
     over(one);
     await W(200);
     R.early = !!$(".peek");
-    const c = await U(() => $(".peek"));
+    // What listens to the pointer is there a moment after the rows, and a real pointer moves more than once.
+    const c = await U(() => $(".peek") || (over(one), null));
     R.says = [txt(".peek > b"), txt(".peek > p")];
     const b = c.getBoundingClientRect();
     R.place = b.left >= $(".side").getBoundingClientRect().right && b.bottom <= innerHeight && b.top >= 0;

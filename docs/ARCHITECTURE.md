@@ -19,11 +19,17 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
    index      provider files → SQLite (sessions, usage, full-text search); read-only on provider data
    relay      hand-offs, cross-checks, comparisons, schedules · repeat.ts: what comes again, sessions that start by themselves ·
               calendar.ts: when · merge.ts: several sessions become one · digest.ts: what a conversation holds, without a model ·
-              recap.ts: fast Haiku summary since the last user prompt, outside the session's context (over live Transcript + oneshot.ts) ·
+              recap.ts: short summary (Sonnet, low) since the last user prompt, outside the session's context (over live Transcript + oneshot.ts) ·
+              findings.ts: what the agents of that session have found so far, for this summary: from their own conversations, because the lead hears of it
+              only at the end. `batch()` says which of them (while one works, all whose work overlapped), `told()` what of each in the room there is
+              (words first, then failures, thoughts, and what the last steps gave, since helpers inside Claude Code mostly say nothing before their
+              report), and `unreadable()` in recap.ts is asked for each of them before its text goes to an account ·
+              overview.ts: one picture of all recent sessions, brought up to date with a click ·
               history.ts + suggest.ts + duplicate.ts: unified HISTORY.md log (quiet auto-updates + manual sweep, MCP `history` tool), 2-turn verified Continue + Something new suggestions, and local zero-LLM duplicate-task warning on New Session ·
               sleep.ts: prepare agents for lid-close/shutdown (wrap up, parallel compact), countdown mode, wake/network detection and auto-resume; sleep-words.ts: what they hear
    bin        deleting sessions, each agent's own way, and putting them back · folders.ts: the owner's folders in the list
    team       agents that work for another agent: starting, waiting, answers
+   todo       what waits for the owner, over all sessions, without asking a model · asks.ts: its words, deadlines, and questions at the end of an answer
    lease      who leads the research programme; keeps the others from submitting jobs (commands.ts: what a shell line really runs)
    prompts    requests to use again, one list for all windows and phones · prompt.ts: the gaps in them
    copies     separate copies (Git worktrees): what changed, bring in, throw away
@@ -114,8 +120,10 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
     The model gets it with the titles of the entries that are there, and nothing else. Its answer is checked field by field (`sorting.ts`):
     his words have to be found in his text, sentences in no entry are shown, and a refused answer goes back with the reason once. After that
     the text waits, for another account or for the owner. A model never replaces what stands in an entry; it proposes (`Idea.rewrite`).
-    The exception is `Idea.setup`, which the owner asks for anew himself: what the work takes, in classes of models and never with names.
+    The exception is `Idea.setup`, which the owner asks for anew himself: what the work takes, in classes of models and never with names (decision 50).
     With names, Sonnet chose a Claude model in 34 of 36 tries, and in 16 of 36 when the names were hidden.
+    An accepted proposal sets `agreed`, and from then on the list says *Ready* or how many questions are open. So a proposal must not lose
+    one: `readRewrite()` compares, asks for what is missing, and puts it back when the model leaves it out again.
 20. **A single question leaves no trace** (`oneshot.ts`): the drivers of the sessions with `once`, that is without tools, without the owner's
     setup, in an empty folder, and without a record (`--no-session-persistence`, an ephemeral thread; what an ACP agent keeps is deleted
     where it can be, and `upsertForeign` leaves out that folder). Whatever would need the owner ends the question.
@@ -143,7 +151,8 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
 26. **An agent of an agent is an ordinary session** with `lead` and a short name (`team.ts`). The lead has five more tools at the door
     (`agents`, `start_agent`, `wait_for_agents`, `message_agent`, `stop_agent`). What it may start goes through the same checks as a start
     of the owner, but nobody is asked: what needs a yes is refused, and the lead is told why. Orders of one lead run one after the other,
-    because each has to know the number of those before. Answers are handed over once (`told`), either to a waiting call or in one message
+    because each has to know the number of those before. It works at the level of its lead (`levelFor()`), or below. `readOnly` is a limit of its
+    own and not a level: the drivers keep it at every level, so that a reader of a lead at `auto` need not ask the owner. Answers are handed over once (`told`), either to a waiting call or in one message
     when all are done.
 27. **On another machine the same driver works** (`machines/agents.ts`): `ssh <machine>` starts `claude` there, and the control protocol
     runs over its standard input and output. The transcript stays there; its copy in `remote/` is brought up to date after each turn and
@@ -211,11 +220,15 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
     `prefs.shrink`, sleep hold, usage limits, and live timers), and subsequent compact-only updates advance the watermark with zero LLM calls.
     **Update History** sweeps all stale sessions on demand. Pressing **Suggest** catches up recent/active
     sessions, prepends a zero-token live snapshot (active sessions, autonomous timer-armed sessions marked do-not-interrupt, cold ≥ 200k
-    hints, open ideas, recent git HEADs), and runs a 2-turn cached pass (`onceSteps` in `oneshot.ts`) where the model may request up to 6
-    sandboxed read-only core checks (`fts`, `session_tail`, `git_log`, `path_exists` blocking `sealed-runs`/`embargo` and Baton secrets) before
-    returning 3 *Continue* and 3 *Something new* cards. Both sweeps and suggestions always use the owner's consistent Claude model (default
-    Haiku for History, Sonnet for Suggestions) by soonest expiry, on `claude-work` only with the owner's switch (decision 43). Agents browse past
+    hints, open ideas, recent git HEADs), and runs a cached pass (`onceSteps` in `oneshot.ts`) where the model may request up to 10
+    sandboxed read-only core checks (`said`, `fts`, `session_tail`, `git_log`, `path_exists` blocking `sealed-runs`/`embargo` and Baton secrets) before
+    returning up to 3 *Continue* and 3 *Something new* cards, which decision 52 checks and adds to the list. Both sweeps and suggestions always use the owner's consistent Claude model (default
+    Sonnet for both) by soonest expiry, on `claude-work` only with the owner's switch (decision 43). Agents browse past
     sessions through the read-only `history` MCP tool (`connections/door.ts`), which hides those of others from an account that is kept apart.
+    *Names* (`names.ts`, what is asked and read in `naming.ts`): the same sweep says whether the name still fits, so it costs no question of its
+    own; past sessions whose entry is up to date are asked about twenty at a time, from their entries alone. `Conf.named` says who has given a
+    name; `sortOut()` has worked that out once for the names from before. `HISTORY.md`, links and hand-overs go by the id of a session, so
+    another name breaks nothing.
 38. **Local duplicate-task warning (`duplicate.ts`).** While composing a non-private New Session (Mac and phone), `duplicateCheck` compares
     the opening prompt and folder locally (IDF-weighted multi-view matching over live `hub.all()`, History summaries/canonical projects, and
     open Suggest `continue` cards — zero model calls, zero persistence) and shows a non-blocking inline notice with **Open session**,
@@ -285,8 +298,98 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
     and after that Baton is asked once more whether it is free. An installer that is started inside Baton goes on in a session of its own, since it
     would end with Baton, and Baton would wait for it. Installers of checkouts from before this are found in the list of processes and named, not ended.
 
+50. **What a piece of work takes is one line** (`takes.ts`): class of model, effort, why. Ideas and Suggestions ask for it in the same words, the core
+    checks it against the lists of classes and efforts, and everything shows it through `ui/Takes.tsx`. The model that suggests is a middle one on
+    low effort and judges badly by itself, so `guide/GUIDE.md` stands at the end of the question: rules in their order, a table of kinds of work,
+    signs, examples. It was written on 28 Dec 2026 by Fable 5.2 on xhigh from published measurements and checked by GPT-6.3-Astra. `chooseFor()` turns
+    the line into a model and an effort of an account by `guide/models.json`; where that table knows none, by the names that providers give to
+    their small, middle and strong models. A sheet begins with that choice (`wanted()`), and what the owner chooses there comes before it.
+    To renew it: a strong model gets `docs/MODEL_GUIDE.md`, looks for newer measurements, and writes the three files again;
+    `tests/takes-unit.test.ts` looks whether they still fit together.
+
+51. **What waits for the owner is worked out, not collected** (`todo.ts`; asked for on 28 Dec 2026). `lines()` makes the list anew from the sessions'
+    requests, the History entries, the report after a pause and the table `todo`, so a line is gone as soon as its reason is. The table holds only
+    what is known nowhere else: questions at the end of an answer, what the owner has put there, what they have settled, and their dates.
+    - *No question of its own:* the actions (`HistoryEntry.asks`) are one more field in the answer that the sweep asks for anyway. `closing()` finds
+      a question at the end of an answer without a model; as soon as an entry has seen that answer, the entry counts and not the question.
+    - *Acted on* means that the owner has written there by hand (`Conf.wroteAt`, set by `written`), later than what the line comes from. In a
+      terminal, and in sessions from before, the messages in the index say it. What Baton or a schedule sends does not count.
+    - *Settled* is remembered by the id of a line and, for the same action in other words, by `same()`, until the owner writes there again. The sweep
+      is told what was settled. `same()` is careful: a line that comes back is a nuisance, one that is hidden for the sake of another is lost.
+    - *A deadline* is believed only with words that stand in what the model was given and that can name a day (`readAsks()`).
+    - *A suggestion* on the list may be days old, so `safeAction()` decides each time whether its conversation can still be written to.
+52. **A refresh adds to the suggestions, and each one has to be another one** (`suggest-past.ts`, `refuse()` in `suggest.ts`; asked for on
+    29 Dec 2026, because new ideas were generic and came again). The list grows from the top until the owner starts or deletes what is on it.
+    - *What was suggested before* is kept in `kv` `suggestPast` with what became of it (not wanted, started, kept as an idea, on the to-do list;
+      400 at most, what is on the list is never dropped). The model reads it, and the core checks the answer against it, because a model that is
+      told "not again" still words an old idea anew. What is refused is asked for once more, with the reason; then the run ends, also with nothing.
+    - *A new idea* is refused when it is like one from before or like an open idea (`alike()`), and when its area is covered: an idea of the
+      same area is on the list, or left it less than a week ago. The model names the area; a word in common that means something makes two the same.
+    - *A session to continue* comes again only when it has gone on since. Then the new card takes the place of the old one.
+    - *Proof.* A new idea needs two separate pieces of work (`separate()`: what was handed over, merged or branched is one) or a quote of the
+      owner, which `saidByOwner()` looks up word for word. Hand-overs, briefs, pasted text, sessions of helpers and scripts, and prompts that Baton
+      has suggested itself do not count: otherwise it would take its own words for a wish. That the two sessions show the *same* need is what the
+      model says; the core only knows that they are there and separate. The card names them, so that it can be seen.
+    - `state()` looks at the cards anew each time: what was deleted goes, a session that has cooled down gets a hand-off, and one that has gone on
+      since says so.
+53. **Middle models for agents of agents are advice** (`thrift()` in `team.ts`, `prefs.team.mid`; asked for on 29 Dec 2026, off by default). It stands in what a
+    lead reads at its start (`intro()` in `connections/door.ts`), in place of the sentence about strong models, and again in the answer of `agents`, where the
+    model to take is marked on each account. `MID` names families and not versions: Sonnet, Sol and Neon are the owner's choice, and not the class
+    "mid-tier" of `guide/models.json`, where Neon counts as SOTA. A start on something stronger goes through, and its answer reminds the lead to say why.
+54. **A path is a link only if it leads somewhere** (asked for on 30 Dec 2026). `markdown.ts` marks what could be a path, as code or in plain text, with an
+    `<a data-path>` without an address: a full path, one with a slash, or a name with an ending. The last two are looked up in the folder of the
+    session and nowhere else, so a name never leads to a file that was only guessed; the full path is shown under the pointer. When the message is complete, `Md` in `Transcript.tsx` asks the core which of them exist (`pathsThere`, many
+    at a time) and gives those an address. So `/compact` and a path with a mistake stay text, and nothing jumps, because only the line under it
+    is new. That one is missing is not remembered, since an agent often names a file before it writes it. The question only reads properties; what a
+    click does is decided by `openPath`: `openMode()` for documents, the text editor (`open -t`, which runs nothing) for everything else that is
+    text, and Finder for the rest. From another Mac scripts are shown in the list of files instead. Phones get no links and may not ask.
+
+55. **A single question is not asked in plan mode, and Sonnet does what the owner relies on** (30 Dec 2026). In plan mode Claude Code answers the
+    alias `haiku` with Sonnet and says so only in the usage of the answer, so until then the History set to Haiku, the summaries and the names were
+    all written by Sonnet at low effort. `once` now runs in `manual`; `oneshot.ts` writes to the log when another model than the one asked for
+    has answered, and `tests/real-claude.ts` looks at what reaches the API. Then both were compared on the owner's own sessions, blind, with
+    GPT-6.2 Sol as the judge. History entries: Sonnet better in 25 of 30, Haiku in 4. Summaries (both low): 22 of 24 against 2. First names: no
+    difference (10 against 8, 6 equal). So the summary and the default for the History are Sonnet, and the first name of a session is Haiku.
+56. **The picture of all recent sessions stands, and a click only adds what is new** (`overview.ts`; asked for on 30 Dec 2026). It has to be fast and
+    cheap enough to be clicked without thinking.
+    - *What is read:* with the first click of a day the History entries of seven days, with each later one the last picture and the sessions whose
+      `updated` has moved (`seen`). Without news no model is asked. In a trial on the owner's entries one, three and seven days all took 11 to 15 seconds:
+      the length of the answer decides, not that of the question. So the model answers with the *numbers* of findings that stay, word for word.
+    - *Sessions ahead of their entry* (6 of 154 when it was counted) are read from the conversation with `formatTrace()`, 15 at most for a click. The
+      others are not taken for read and come with the next one, like what could not be reached and what a failed click has left.
+    - *What waits* is the list of `todo.ts`. For the sessions ahead of their entry the same answer names the actions (`asks`), and `lines()` takes
+      them as if the History had written them, until it has. So there is one list and not two.
+    - *Who reads:* only an account that Baton may choose by itself (`pickAccount(null, …)`), and of each session only what `unreadable()` allows. A
+      finding from a session that it may not read is not sent and stays as it is. Phones get nothing of it.
+
+57. **Linux is a second system and not a second Baton** (asked for on 30 Dec 2026, for somebody who works with Ubuntu). The Mac version stays the main
+    one, as decided by the owner: what is made for Linux changes nothing there, and in doubt the Mac comes first. A friend had written the core
+    anew in Rust, from version 1.0. All that has come since would have to be written twice. So there is one core and one interface, and what differs has
+    its place: `os.ts` holds paths and habits, `desktop.ts` what programs of the system do for the owner, each with both systems side by side. No other
+    file names a program of macOS that Linux would need too. The idea of such a layer, the calls to logind and to the file manager, and what is known
+    about WebKitGTK with NVIDIA come from that port (by Eran Rehani, github.com/Eran-Rehani, MIT).
+    - *The window* (`shell/linux/baton.py`) is a program in Python with the GTK 3 and WebKitGTK that Ubuntu brings. It says and hears the same words as
+      `main.swift`. Python, because it needs no compiler: `scripts/linux/build.ts` makes the package for both processors with nothing but Bun, on a
+      Mac as well. What stands above other apps, and leading another computer, are missing; `isMacApp` in `ui/store.ts` hides them.
+    - *Words and keys.* Nobody writes a text twice. The build for Linux changes "Mac", "Finder" and "⌘K" in the texts of the program
+      (`scripts/linux/words.ts`), read as a program and not as a text, so that names, patterns and what people have written stay. Orders are heard
+      by `cmd()` and `letter()` in `ui/keys.ts`, also while Hebrew is switched on.
+    - *The fence* (`local/fence.py`) is the kernel's: Landlock for files, seccomp for the network and every socket. bubblewrap would have been closer to
+      macOS's sandbox, but Ubuntu keeps it from ordinary programs. Landlock can only be told what is open and not what is excepted, so a folder with a
+      closed place in it is taken apart (`readable()`), and commands cannot be let into the project without its `.git/hooks`: one that writes there
+      asks. A Claude that only reads is held by it too, because Claude Code's own sandbox is made of bubblewrap: each of its commands runs in the strict
+      fence (`CLAUDE_CODE_SHELL_PREFIX`), and around Claude Code stands a wider one that leaves it its profile. One wall would not do. A command that
+      may write into the profile can leave a hook there for another session, and a setting may be forgotten by a later version; the first command
+      that did something outside of the fence stops the session (`keepsToFence()`).
+    - *Updates* belong to apt and wait for nobody. A program that runs keeps its old file on Linux, and the core keeps the interface that it was started
+      with in memory. The next window looks whether the core is the one of its own build (`built` in `core.json`) and replaces it when nothing would
+      be lost. That two never work with the same files is seen to by the kernel (`lock()` in `os.ts`, on `core.lock`).
+    - *Somebody else.* `several()` in `config.ts` asks whether one of the owner's other Claude profiles is there. If not, there is one Claude, called so,
+      and what only makes sense with several accounts is left out. This holds on a Mac too.
+    - *Tests* are the same on both. `tests/webkit.ts` takes `shell/linux/snapshot.py` for `Baton --snapshot`; `tests/native-linux.ts` leads the real window.
+
 ## Data
-`~/Library/Application Support/Baton/` (0700): `baton.db`, `core.json` (port and token of this start), `installer.json` (who waits to install a new Baton) and `builds.json` (where finished builds lie), `client.json` (the Mac that leads, if it is another one), `accounts.json`, `prefs.json`,
+On Linux `~/.local/share/baton/`, on a Mac `~/Library/Application Support/Baton/` (0700): `baton.db`, `core.json` (port and token of this start), `core.lock` (Linux: held by the core that works), `installer.json` (who waits to install a new Baton) and `builds.json` (where finished builds lie), `client.json` (the Mac that leads, if it is another one), `accounts.json`, `prefs.json`,
 `machines.json` (added machines), `push-key.json` (signs notifications), `worktrees/` (separate copies), `copies.json` (which project each
 copy came from and what became of it, also after it is gone), `handoffs/` (full records of conversations that were handed over or merged),
 `deleted/` (sessions that can still be put back, for 30 days), `attachments/`, `downloads/` (files from connected accounts, for
@@ -295,7 +398,7 @@ of the conversations that other machines store), `files/` (what the owner has at
 `ideas/` (folders of the conversations about ideas), `pictures/` (those of each session, with their list), `private/` (ephemeral folders,
 uploads and pictures of open private sessions, wiped on close and on startup), `quiet/` (the empty folder of single
 questions), `backups/`, `signing/` (the key that signs the app), `logs/`. SSH connections are shared through sockets in `/tmp/baton-<uid>/`
-(0700). Logins of connected accounts are Keychain items named "Baton connection". Overleaf projects are folders in `~/Overleaf`.
+(0700). Logins of connected accounts are Keychain items named "Baton connection", on Linux entries of that name in the keyring. Overleaf projects are folders in `~/Overleaf`.
 
 The index is derived: a new `SCHEMA` in `db.ts` rebuilds it from the provider files, and Baton's own tables stay. The one thing in it that
 cannot be made again is what deleted sessions have used; `openDb()` takes those rows along.

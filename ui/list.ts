@@ -3,7 +3,7 @@
 import { computed, signal } from "@preact/signals";
 import type { Session } from "../core/types.ts";
 import { project } from "./format.ts";
-import { folders, isBusy, list, prefs, rpc, sessions, slow, team } from "./store.ts";
+import { folders, isBusy, leadUid, list, prefs, rpc, sessions, slow, team } from "./store.ts";
 
 export const filter = signal<string>(""),
   group = signal<"time" | "project">("time"),
@@ -51,10 +51,13 @@ export function sections(): Section[] {
   let rest = l;
   if (!away.value) {
     const plain = l.filter((s) => !s.private),
+      // Who leads the research stands first, as if it were pinned, for as long as it leads. Nothing is stored for that.
+      leads = (s: Session) => s.uid === leadUid.value,
+      up = (a: Session, b: Session) => Number(leads(b)) - Number(leads(a)),
       live = plain
         .filter((s) => isBusy(s) || team(s.uid).some(isBusy))
-        .sort((a, b) => Number(b.status === "waiting") - Number(a.status === "waiting") || b.created - a.created),
-      pins = plain.filter((s) => s.pinned && !live.includes(s));
+        .sort((a, b) => up(a, b) || Number(b.status === "waiting") - Number(a.status === "waiting") || b.created - a.created),
+      pins = plain.filter((s) => (s.pinned || leads(s)) && !live.includes(s)).sort(up);
     if (live.length) add("active", "Active", live);
     if (pins.length) add("pinned", "Pinned", pins);
     // A folder always shows everything that lies in it. What works or is pinned stands above as well.
@@ -62,7 +65,7 @@ export function sections(): Section[] {
       const inside = plain.filter((s) => s.folder === f.id);
       if (inside.length || !filter.value) add(`f:${f.id}`, f.name, inside, shown.value, f.id);
     }
-    rest = plain.filter((s) => !s.pinned && !live.includes(s) && !known.has(s.folder || ""));
+    rest = plain.filter((s) => !pins.includes(s) && !live.includes(s) && !known.has(s.folder || ""));
   }
   const today = new Date(slow.value).setHours(0, 0, 0, 0),
     m = new Map<string, { list: Session[]; n: number }>();

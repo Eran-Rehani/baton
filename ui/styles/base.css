@@ -55,7 +55,7 @@ button { background: none; border: 0; padding: 0; text-align: inherit; cursor: d
 button:disabled { opacity: 0.4; }
 ::selection { background: var(--sel); }
 ::placeholder { color: var(--ink3); opacity: 0.85; }
-a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--mark); text-underline-offset: 2.5px; }
+a:where([href]) { color: var(--ink); text-decoration: underline; text-decoration-color: var(--mark); text-underline-offset: 2.5px; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--mark); outline-offset: 1.5px; border-radius: 7px; }
 kbd { font: 500 10.5px/1 -apple-system, system-ui; opacity: 0.5; letter-spacing: 0.04em; margin-left: 5px; }
@@ -171,6 +171,7 @@ button.chip:hover { background: var(--hover); color: var(--ink); }
 .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: var(--mark); animation: sp 0.75s linear infinite; flex: none; display: inline-block; }
 @keyframes sp { to { transform: rotate(1turn); } }
 .tag { font-size: 0.86em; font-weight: 550; padding: 0 7px; border-radius: 6px; background: var(--hover); color: var(--ink2); flex: none; line-height: 1.65; }
+.tag.rdy { background: var(--glow); color: var(--accent); }
 .tag.bad { background: var(--need-b); color: var(--need); }
 .mk { display: inline-flex; align-items: center; gap: 2px; color: var(--ink2); font-size: 0.88em; font-weight: 550; font-variant-numeric: tabular-nums; flex: none; }
 .pm { display: inline-flex; gap: 5px; font: 500 11px/1.4 var(--mono); flex: none; }

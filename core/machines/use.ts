@@ -1,6 +1,8 @@
 // What was in use on each machine in the last hour, for the lines on its page. The others are asked only while somebody looks, so theirs have
 // gaps. This Mac looks at itself once a minute, without a shell and without asking anybody. In memory only: it begins anew with Baton.
 import { cpus, totalmem } from "node:os";
+import { memory } from "../desktop.ts";
+import { LINUX } from "../os.ts";
 import { now, run } from "../util.ts";
 import { type Machine, type Use, inPercent } from "./types.ts";
 
@@ -36,8 +38,7 @@ export function inUse(vmstat: string): number {
 /** Called every minute. Nothing is done when somebody has looked just now anyway. */
 export async function self(id: string) {
   if (now() - (past(id).at(-1)?.[0] ?? 0) < 50_000) return;
-  const { out } = await run(["/usr/bin/vm_stat"]),
-    used = inUse(out),
+  const used = LINUX ? memory()?.used : inUse((await run(["/usr/bin/vm_stat"])).out),
     busy = load();
   keep(id, {
     at: now(),

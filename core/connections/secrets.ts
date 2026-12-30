@@ -1,6 +1,7 @@
-// Logins of the connected accounts. They are in the macOS Keychain and in this process, and nowhere else: not in Baton's files, not in
+// Logins of the connected accounts. They are in the macOS Keychain (on Linux in the keyring of the desktop) and in this process, and nowhere else: not in Baton's files, not in
 // the log, not on a command line, not in anything an agent or a client receives.
 import { existsSync, readFileSync } from "node:fs";
+import { LINUX } from "../os.ts";
 import { log, run, sleep, writeJson } from "../util.ts";
 
 const SERVICE = "Baton connection",
@@ -25,6 +26,38 @@ const keychain: Store = {
     await run(["/usr/bin/security", "delete-generic-password", "-s", SERVICE, "-a", id]);
   },
 };
+/** The keyring of GNOME, KDE and others, through the tool of libsecret. If it is locked, the desktop asks the owner, and that may take a while. */
+const keyring: Store = (() => {
+  /** Is it locked? The tool does not say so: it finds nothing then, as if there were no login. */
+  const locked = async () => {
+    const r = await run(
+      [
+        ...["/usr/bin/gdbus", "call", "--session", "--timeout", "5", "--dest", "org.freedesktop.secrets"],
+        ...["--object-path", "/org/freedesktop/secrets/aliases/default", "--method", "org.freedesktop.DBus.Properties.Get"],
+        ...["org.freedesktop.Secret.Collection", "Locked"],
+      ],
+      { timeout: 8000 },
+    );
+    return /<true>/.test(r.out);
+  };
+  const ask = async (args: string[], stdin?: string) => {
+    const r = await run(["/usr/bin/secret-tool", ...args], { timeout: 120_000, stdin });
+    // It ends with 1 and says nothing when there is no such login, and also when it could not look.
+    if (!r.code || (r.code === 1 && !r.err.trim() && args[0] !== "store" && !(await locked()))) return r;
+    if (r.code === 127) throw new Error("The keyring cannot be used: install the package libsecret-tools");
+    log("keyring", veil(r.err.trim().split("\n")[0].slice(0, 200)) || `locked, or no answer (${r.code})`);
+    throw new Error("The keyring could not be opened. Is it locked?");
+  };
+  const at = (id: string) => ["service", SERVICE, "account", id];
+  return {
+    get: async (id) => {
+      const r = await ask(["lookup", ...at(id)]);
+      return r.code ? null : r.out.replace(/\n$/, "");
+    },
+    set: async (id, v) => void (await ask(["store", `--label=${SERVICE}`, ...at(id)], v)),
+    drop: async (id) => void (await ask(["clear", ...at(id)])),
+  };
+})();
 /** Tests use a file of their own; nothing of them reaches the real Keychain. */
 const file = (path: string): Store => {
   const all = (): Record<string, string> => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
@@ -37,7 +70,7 @@ const file = (path: string): Store => {
     },
   };
 };
-const store = process.env.BATON_SECRETS ? file(process.env.BATON_SECRETS) : keychain;
+const store = process.env.BATON_SECRETS ? file(process.env.BATON_SECRETS) : LINUX ? keyring : keychain;
 
 /** Names are Baton's own; anything else could mean something to the Keychain tool. */
 const clean = (id: string) => {

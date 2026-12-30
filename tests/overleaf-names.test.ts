@@ -1,8 +1,10 @@
-// Overleaf and the names of files: a Mac, Git and Overleaf do not agree on when two of them are the same.
+// Overleaf and the names of files: a Mac, Git and Overleaf do not agree on when two of them are the same. Linux agrees with Git and Overleaf,
+// so there two spellings are two files all along.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { down } from "./harness.ts";
 import { A, at, change, decide, here, o, open, push, root, write } from "./overleaf-kit.ts";
+const MAC = process.platform === "darwin";
 beforeAll(() => open(), 20000);
 afterAll(async () => {
   await down();
@@ -31,13 +33,20 @@ test("a name that changes only its case is the same file on a Mac, and stays", a
   write("Case1.tex", "one, mine\n");
   o.move(A, "Case1.tex", "case1.tex");
   await decide(change([{ path: "x1.tex", content: "z\n" }]), "ok");
-  expect(here("case1.tex")).toBe("one, mine\n");
-  write("Case1.tex", "one\n");
+  if (MAC) {
+    expect(here("case1.tex")).toBe("one, mine\n");
+    write("Case1.tex", "one\n");
+  } else {
+    // The changed file stays under its old name, and Overleaf's comes beside it.
+    expect([here("Case1.tex"), here("case1.tex")]).toEqual(["one, mine\n", "one\n"]);
+    rmSync(at("Case1.tex"));
+  }
 }, 60000); // many calls of Git, which are slow when the Mac has other work
 test("deleted, renamed and accented files, and links", async () => {
   o.edit(A, { "n.tex": "n\n" });
   await decide(change([{ path: "m0.tex", content: "0\n" }]), "ok");
-  write("fig/é.tex".normalize("NFD"), "accent\n");
+  // A Mac may write an accent as two characters, and Git there takes them for one. A program on Linux writes one, and Git takes what it finds.
+  write("fig/é.tex".normalize(MAC ? "NFD" : "NFC"), "accent\n");
   symlinkSync("/etc/hosts", at("hosts.tex"));
   renameSync(at("n.tex"), at("m.tex"));
   const { files, text } = await decide(push(), "ok");

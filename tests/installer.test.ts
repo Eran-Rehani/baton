@@ -40,7 +40,7 @@ mkdirSync(data, { recursive: true });
 mkdirSync(join(home, "Applications"));
 for (const f of ["install.sh", "env.sh", "guard.ts", "busy.ts", "host-daemon.sh"])
   cpSync(join(root, "scripts", f), join(repo, "scripts", f));
-for (const f of ["updates.ts", "util.ts", "version.ts", "types.ts"]) cpSync(join(root, "core", f), join(repo, "core", f));
+for (const f of ["updates.ts", "util.ts", "os.ts", "version.ts", "types.ts"]) cpSync(join(root, "core", f), join(repo, "core", f));
 writeFileSync(join(repo, ".gitignore"), "dist/\n");
 others();
 // It ends like Baton: with all that runs in it.

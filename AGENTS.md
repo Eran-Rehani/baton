@@ -2,7 +2,7 @@
 
 **Are you bringing Baton to another system or another person? Read [PORTING.md](PORTING.md) first.**
 
-Personal Mac app that watches, drives and coordinates the owner's AI coding agents. Read `docs/ARCHITECTURE.md` first, and `docs/DESIGN.md` before
+Personal Mac app that watches, drives and coordinates the owner's AI coding agents. It also runs on Ubuntu. Read `docs/ARCHITECTURE.md` first, and `docs/DESIGN.md` before
 you change the interface.
 
 ## Hard rules
@@ -41,27 +41,33 @@ you change the interface.
 - **On the PC end only what Baton has started** (`end()` in `pictures/pc.ts`: process number and start time), never with the owner's stop scripts,
   and delete only in folders named `baton`.
 - Commit locally when asked to work on Baton; never push or publish without a new, explicit request.
+  A package or an app for anybody else is built from that version too, never here: the owner's accounts, machines and folders are compiled into this one.
 - **Separate copies** end only through `copies.ts`: look first, refuse when anything of the owner's is in the way, never push, never write Git
   settings, remove only a folder in `worktrees/` that the project's Git knows, and only a branch that starts with `baton/`.
 - **Git for Overleaf** runs only through `raw()` in `overleaf.ts`: never in the folder's own Git, never with the Mac's Git settings.
+- **Two systems, one source, and the Mac version is the main one** (owner, 30 Dec 2026). Whatever asks a program of the system, or names a path of it,
+  goes into `core/desktop.ts` or `core/os.ts`, for both systems at once. Write texts and shortcuts as for a Mac; the build for Linux changes them (`scripts/linux/words.ts`). A change for Linux must not change the Mac.
+- **The fence on Linux** (`core/local/fence.py`) is what keeps readers from writing. After every change there or in `sandbox.ts` run `local-fence` and
+  `claude-fence` on a real Linux. Never add a way around it for convenience, and never tell anybody to switch off AppArmor.
 - **macOS permissions are the owner's.** Never edit the TCC database or click such a question away. `scripts/sign.sh` keeps the signature.
 - Tests never touch the real Keychain (`BATON_SECRETS`), browser (`BATON_OPEN`) or services (`BATON_SERVICES`, `BATON_OVERLEAF`).
 - When testing, never print or screenshot the owner's real sessions. Use `tests/home.ts` (synthetic home) and the scripted agents.
 
 ## Layout
-`core/`: `api` (all calls), `server` (Mac door), `gateway` + `remote` + `devices` + `push` + `away` + `tailnet` (door for phones and other Macs), `standby` (does another Mac lead?), `host-cli` (commands on that Mac), `hub` (live
+`core/`: `os` + `desktop` (what differs between macOS and Linux), `api` (all calls), `server` (Mac door), `gateway` + `remote` + `devices` + `push` + `away` + `tailnet` (door for phones and other Macs), `standby` (does another Mac lead?), `host-cli` (commands on that Mac), `hub` (live
 state), `private` (ephemeral sessions, self-cleaning workspace, crash sweep), `*-driver`/`codex`/`acp` (agents), `signin` (who is signed out), `claude-index`/`opencode-db` (history), `codex-usage` (tokens of
 Codex), `insights`, `stretches` + `day` + `lanes` (when each agent worked or waited for the owner, and the line of time), `activity` (running commands, timers), `files` (what the owner attaches), `folders` (of the list), `bin` (deleting),
 `relay`, `merge` + `digest` (several sessions become one; what a conversation holds), `team` (agents of agents), `lease` +
 `commands` (who leads the research, what a shell line really runs), `notices` + `notify-cli` + `wording` (messages, and how they read),
 `repeat` + `calendar` (schedules that come again), `prompts` + `prompt` (saved ones), `copies` + `copy-notes` (separate copies), `ideas` +
-`sorting` + `oneshot` (ideas, and single/multi-step questions to a model), `sites` (what conversations about ideas look up without asking), `recap` (fast session summary since the last prompt), `history` + `suggest` + `duplicate` (unified `HISTORY.md` log with quiet auto-updates, agent `history` MCP tool, verified 3+3 session suggestions, and local duplicate-task warning on New Session), `quota`, `advice` (which subscription first), `flagged` (what a safety check of a model stops), `cache` (what a long
+`sorting` + `oneshot` (ideas, and single/multi-step questions to a model), `takes` + `guide/` (which class of model and effort a piece of work takes), `sites` (what conversations about ideas look up without asking), `recap` + `findings` (fast session summary since the last prompt, and what its agents have found so far), `overview` (one picture of all recent sessions, kept up to date), `history` + `suggest` + `duplicate` (unified `HISTORY.md` log with quiet auto-updates, agent `history` MCP tool, verified 3+3 session suggestions, and local duplicate-task warning on New Session), `todo` + `asks` (what waits for the owner, over all sessions, without a model), `names` + `naming` (what sessions are called), `quota`, `advice` (which subscription first), `flagged` (what a safety check of a model stops), `cache` (what a long
 conversation costs), `spare` (summaries in time, helpers), `anew` (goes on in a new session), `updates` (which build is installed, ready, or waited for; the rules of `install.sh`), `sleep` + `sleep-words` (prepare for lid-close, countdown, wake and recovery, and what agents hear of it), `policy`, `systems`, `machines/` (`probe`
 looks, `use` keeps the last hour of load and memory, `ssh` leads there, `tunnels` keeps ports open, `agents` lets Claude work there), `local/` (Baton's own agent for local models: `servers`,
 `wire`, `driver`, `tools`, `exec` + `sandbox`, `context`, `store`), `pictures/` (`index` store and line, `comfy` + `recipes`, `card` + `pc` the
 graphics card, `clean`, `tool` for agents), `connections/` (other accounts: `catalog` services, `connect` sign-in, `index` rules and requests,
 `door` the tools agents get, `client` + `mcp` the protocol, `overleaf` over Git) · `ui/` Preact, the same bundle for Mac and phone
-(`isPhone`) · `shell/` Swift: `main` the window, `panel` the menu bar and the quick entry, `inview` what is kept above other apps, `icon` · `tests/` · `scripts/`
+(`isPhone`) · `shell/` Swift: `main` the window, `panel` the menu bar and the quick entry, `inview` what is kept above other apps, `icon` · `shell/linux/` Python: `baton` the window, `snapshot` for tests · `tests/` · `scripts/`, `scripts/linux/`:
+`build` (the package), `words`, `icon`, `install`
 
 ## Work on it
 `scripts/dev.sh` runs the core from source with its own data and prints a browser link. `scripts/test.sh` runs everything in about two
@@ -71,6 +77,14 @@ from it. `tests/native.sh` opens the real window for some seconds: run it when n
 screen) runs the real app against a pretend Mac mini behind TLS: after every change in `shell/`, of `gateway.ts` or `ui/RemoteHost.tsx`.
 `bun tests/native-quit.ts` (15 seconds, nothing on the screen): after a crash the app starts its core again, after a quit it does not.
 `bun tests/native-leak.ts` (half a minute, nothing on the screen): whether WebKit gives back what it draws. After every change of an area that scrolls.
+
+**On Linux** the same `scripts/test.sh` runs, the interface included (`apt install xvfb python3-gi-cairo` besides what the package needs), and
+`scripts/build-ui.sh` comes before it. `bun scripts/linux/build.ts` makes the package, also on the Mac. `xvfb-run bun tests/native-linux.ts` leads the
+real window for a quarter of a minute: after every change of `shell/linux/baton.py`. Without a Linux at hand: `limactl create --mount-none
+template:ubuntu-24.04` gives one on the Mac in two minutes, with nothing of the owner's in it. A real GNOME runs there without a screen, in
+`dbus-run-session`: `gnome-shell --headless --virtual-monitor 1500x940 --wayland --unsafe-mode`. Then `org.gnome.Shell.Eval` presses keys (a virtual
+device of Clutter) and closes windows, and `org.gnome.Shell.Screenshot` takes pictures. Other versions of Ubuntu: `podman run`, but not as root, or GTK on
+26.04 cannot draw its icons.
 
 `tests/real-claude.ts` (run it with Bun) puts the installed Claude Code into Baton, in a synthetic home and against a pretend API
 (`tests/fake-api.ts`): no login, no quota, a few seconds. Do that after an update of Claude Code and whenever its driver, the hook or the door
@@ -169,6 +183,16 @@ has changed. The scripted agents only do what somebody believed that Claude Code
   half a file for a moment, and a test that read one all the time failed once in forty runs, in a place that had nothing to do with it.
 - A test that looks for one event right after another one passes on a free Mac and fails on a busy one. Wait for what is checked. Before a
   release run everything once with `yes > /dev/null` in the background.
+- `autofocus` counts once in a page, by the standard. WebKitGTK 2.52 keeps to it: from the second sheet on, what was typed went nowhere, and every test on
+  the Mac passed. `ui/focus.ts` gives the focus to each field that appears; it has to stay the first import of `main.tsx`.
+- Ubuntu keeps user namespaces from ordinary programs (since 23.10). bubblewrap ends with "setting up uid map: Permission denied", and with it the
+  sandbox of Claude Code; it then only asks, and after a yes a reviewer could write. Try such things on a stock system.
+- Who may write into a profile of Claude Code can have another session run something (hooks, `shell-snapshots/`). So a reader's commands never may.
+- `xvfb-run` is a script of `sh`, and functions that bash has exported do not get through it. The scripts start `Xvfb -displayfd` themselves.
+- History leaves out what lies in `/tmp`. On Linux that is where temporary folders are, so homes of tests have to lie elsewhere (`TMPDIR` in `test.sh`).
+- Codex's sandbox is made of bubblewrap too. It says so once, at the start (`configWarning`), and then every command fails. `holds()` in `codex.ts` tries it.
+- A click by script on a button that is off does nothing and says nothing. Wait until it is on: `const b = B("Start"); return !b.disabled && b;`
+- GNU grep knows `\d` only with `-P`, GNU stty no `dsusp`, GNU sed no `-i ''`. A process that has ended and was not collected still answers `kill 0`.
 - WebKit on macOS 26 loses memory where something scrolls: when the content grows beyond 2048 points it gets another layer, and the first one is never
   freed. On 28 Dec 2026 that was 1 GB in Baton's window after 19 hours, as "owned unmapped (graphics)" of the page and held by the app itself, so that
   loading the page again does not help. An area that scrolls must draw nothing itself: no background, and `will-change: opacity` on what is in it.

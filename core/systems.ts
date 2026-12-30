@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { deliver } from "./away.ts";
 import { account, accounts, quotaBarApp } from "./config.ts";
 import { kv } from "./db.ts";
+import { free, memory, power, waiting } from "./desktop.ts";
 import { devices } from "./devices.ts";
 import { emit } from "./hub.ts";
 import { away, keep } from "./notices.ts";
+import { LINUX } from "./os.ts";
 import { quotas } from "./quota.ts";
 import { standby } from "./standby.ts";
 import type { Monitor } from "./types.ts";
@@ -33,7 +35,41 @@ const mt = (p: string) => {
 const mins = (t: number | null) => (t ? (now() - t) / 60_000 : Infinity);
 type M = () => Promise<Monitor | Monitor[] | null>;
 
+/** The same three things on Linux. The limits are for any computer; on the owner's Mac they are the owner's. */
+const linux: M = async () => {
+  const m = memory(),
+    left = m ? (m.total - m.used) / m.total : 1,
+    slow = waiting() ?? 0,
+    lv = left < 0.04 || slow > 25 ? 2 : left < 0.1 || slow > 5 ? 1 : 0,
+    room = Math.floor(free(HOME) / 1e9),
+    { battery, mains } = power();
+  return [
+    {
+      id: "mem",
+      group: "This Mac",
+      label: "Memory",
+      state: (["ok", "warn", "bad"] as const)[lv],
+      value: ["Normal", "Little left", "Almost none left"][lv],
+      detail: "Hibernated agents use no memory.",
+    },
+    {
+      id: "disk",
+      group: "This Mac",
+      label: "Free disk",
+      state: room < 5 ? "bad" : room < 15 ? "warn" : "ok",
+      value: `${room} GB`,
+    },
+    {
+      id: "power",
+      group: "This Mac",
+      label: "Power",
+      state: mains ? "ok" : "info",
+      value: mains ? (battery === null ? "Mains power" : "Adapter") : `Battery ${battery ?? "?"}%`,
+    },
+  ];
+};
 const mac: M = async () => {
+  if (LINUX) return linux();
   const [df, vm, bt] = await Promise.all([
     run(["/bin/df", "-g", "/System/Volumes/Data"]),
     run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"]),

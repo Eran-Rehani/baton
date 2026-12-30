@@ -221,67 +221,80 @@ describe("the project's instructions", () => {
 });
 
 describe("the fence", () => {
-  test("a command gets a terminal of its own, but none that was open before", async () => {
-    const p = place(),
-      c = dlopen("libSystem.B.dylib", {
-        openpty: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
-        close: { args: ["i32"], returns: "i32" },
-      }).symbols,
-      m = new Int32Array(1),
-      s = new Int32Array(1),
-      name = new Uint8Array(128); // a terminal that this test has opened itself
-    expect(c.openpty(ptr(m), ptr(s), ptr(name), null, null)).toBe(0);
-    const tty = Buffer.from(name).toString("utf8").split("\0")[0],
-      run = (x: string) => p.exec.run(x, { cwd: p.cwd, box: { write: [p.cwd], open: [] }, timeout: 4000, max: 4000 });
-    expect(tty).toMatch(/^\/dev\/ttys\d+$/);
-    for (const x of [`: > ${tty}`, `: < ${tty}`, `stty -f ${tty} size`]) {
-      const r = await run(x);
-      expect([x, r.code !== 0, r.out]).toEqual([x, true, expect.stringContaining("Operation not permitted")]);
-    }
-    expect((await run("/usr/bin/script -q /dev/null /bin/echo inside")).out).toContain("inside");
-    c.close(m[0]);
-    c.close(s[0]);
-    await p.exec.close();
-  }, 20000);
-  test("places of logins and of other programs, in every spelling that the Mac takes for them", async () => {
-    const H = homedir();
-    for (const x of [
-      ".\u017fsh/id",
-      ".\u212aube/config",
-      ".config/opencode/opencode.json",
-      ".config/rclone/rclone.conf",
-      ".cache/huggingface/token",
-      "Library/Application Support/Google/Chrome/Default/Login Data",
-      "Library/Application Support/Firefox/Profiles/x",
-      "Library/Safari/History.db",
-    ])
-      expect([x, secret(join(H, x))]).toEqual([x, true]);
-    expect(secret(join(H, ".cache/huggingface/hub/models--x"))).toBe(false);
-    for (const x of ["/.v\u017fcode/tasks.json", "/.hus\u212ay/x", "/.zpro\ufb01le"]) expect([x, trap(x)]).toEqual([x, true]);
-    const p = place(),
-      run = (c: string) => p.exec.run(c, { cwd: p.cwd, box: { write: [p.cwd], open: [] }, timeout: 4000, max: 4000 });
-    for (const c of [
-      "mkdir .v\u017fcode",
-      "mkdir .hus\u212ay",
-      "echo x > .zpro\ufb01le",
-      "echo x > HEAD",
-      "echo x > a; mv a head",
-      "ln -s x HEAD",
-    ])
-      expect([c, (await run(c)).code !== 0]).toEqual([c, true]);
-    expect((await run("mkdir Head && echo x > Head/index && cat Head/index")).out).toBe("x\n"); // a folder of that name is no repository
-    await p.exec.close();
-  }, 20000);
-  test("a quotation mark in the name of the folder neither breaks the fence nor opens it", async () => {
-    const p = place(),
-      cwd = join(p.cwd, 'a "quoted" (one)');
-    mkdirSync(join(cwd, ".git"), { recursive: true });
-    const run = (c: string) => p.exec.run(c, { cwd, box: { write: [cwd], open: [] }, timeout: 4000, max: 4000 });
-    expect(await run("echo x > a && cat a")).toMatchObject({ code: 0, out: "x\n" });
-    expect((await run("echo x > .git/config")).code).not.toBe(0);
-    expect((await run("echo x > ../b")).code).not.toBe(0);
-    await p.exec.close();
-  }, 20000);
+  const onMac = test.skipIf(process.platform === "linux"); // the fence of Linux has its own tests, in local-fence.test.ts
+  onMac(
+    "a command gets a terminal of its own, but none that was open before",
+    async () => {
+      const p = place(),
+        c = dlopen("libSystem.B.dylib", {
+          openpty: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
+          close: { args: ["i32"], returns: "i32" },
+        }).symbols,
+        m = new Int32Array(1),
+        s = new Int32Array(1),
+        name = new Uint8Array(128); // a terminal that this test has opened itself
+      expect(c.openpty(ptr(m), ptr(s), ptr(name), null, null)).toBe(0);
+      const tty = Buffer.from(name).toString("utf8").split("\0")[0],
+        run = (x: string) => p.exec.run(x, { cwd: p.cwd, box: { write: [p.cwd], open: [] }, timeout: 4000, max: 4000 });
+      expect(tty).toMatch(/^\/dev\/ttys\d+$/);
+      for (const x of [`: > ${tty}`, `: < ${tty}`, `stty -f ${tty} size`]) {
+        const r = await run(x);
+        expect([x, r.code !== 0, r.out]).toEqual([x, true, expect.stringContaining("Operation not permitted")]);
+      }
+      expect((await run("/usr/bin/script -q /dev/null /bin/echo inside")).out).toContain("inside");
+      c.close(m[0]);
+      c.close(s[0]);
+      await p.exec.close();
+    },
+    20000,
+  );
+  onMac(
+    "places of logins and of other programs, in every spelling that the Mac takes for them",
+    async () => {
+      const H = homedir();
+      for (const x of [
+        ".\u017fsh/id",
+        ".\u212aube/config",
+        ".config/opencode/opencode.json",
+        ".config/rclone/rclone.conf",
+        ".cache/huggingface/token",
+        "Library/Application Support/Google/Chrome/Default/Login Data",
+        "Library/Application Support/Firefox/Profiles/x",
+        "Library/Safari/History.db",
+      ])
+        expect([x, secret(join(H, x))]).toEqual([x, true]);
+      expect(secret(join(H, ".cache/huggingface/hub/models--x"))).toBe(false);
+      for (const x of ["/.v\u017fcode/tasks.json", "/.hus\u212ay/x", "/.zpro\ufb01le"]) expect([x, trap(x)]).toEqual([x, true]);
+      const p = place(),
+        run = (c: string) => p.exec.run(c, { cwd: p.cwd, box: { write: [p.cwd], open: [] }, timeout: 4000, max: 4000 });
+      for (const c of [
+        "mkdir .v\u017fcode",
+        "mkdir .hus\u212ay",
+        "echo x > .zpro\ufb01le",
+        "echo x > HEAD",
+        "echo x > a; mv a head",
+        "ln -s x HEAD",
+      ])
+        expect([c, (await run(c)).code !== 0]).toEqual([c, true]);
+      expect((await run("mkdir Head && echo x > Head/index && cat Head/index")).out).toBe("x\n"); // a folder of that name is no repository
+      await p.exec.close();
+    },
+    20000,
+  );
+  onMac(
+    "a quotation mark in the name of the folder neither breaks the fence nor opens it",
+    async () => {
+      const p = place(),
+        cwd = join(p.cwd, 'a "quoted" (one)');
+      mkdirSync(join(cwd, ".git"), { recursive: true });
+      const run = (c: string) => p.exec.run(c, { cwd, box: { write: [cwd], open: [] }, timeout: 4000, max: 4000 });
+      expect(await run("echo x > a && cat a")).toMatchObject({ code: 0, out: "x\n" });
+      expect((await run("echo x > .git/config")).code).not.toBe(0);
+      expect((await run("echo x > ../b")).code).not.toBe(0);
+      await p.exec.close();
+    },
+    20000,
+  );
   test("names inside of closed places are not listed, and a search that could not run says so", async () => {
     const p = place();
     mkdirSync(join(process.env.BATON_DATA!, "inner"), { recursive: true });

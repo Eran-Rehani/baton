@@ -1,6 +1,6 @@
 // The Mac window's own door: only this Mac, only with the token of this start.
-import { existsSync, rmSync, statSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
 import {
   RUN,
   VERSION,
@@ -20,20 +20,21 @@ import {
 import * as hub from "./hub.ts";
 import { deliver } from "./away.ts";
 import { door, openDoor } from "./connections/door.ts";
+import { say } from "./desktop.ts";
 import { watched } from "./machines/index.ts";
 import { keep } from "./notices.ts";
+import { LINUX, uiBeside } from "./os.ts";
 import { fileOf } from "./pictures/index.ts";
 import * as priv from "./private.ts";
 import * as relay from "./relay.ts";
 import { blobs, mayShow } from "./tools.ts";
-import { DATA, log, now, openMode, rid, run, within, writeJson } from "./util.ts";
+import { DATA, log, now, openMode, rid, within, writeJson } from "./util.ts";
+import { BUILD } from "./version.ts";
 import { forMac } from "./wording.ts";
 
 const TOKEN = process.env.BATON_TOKEN || rid(40);
 export const UI =
-  process.env.BATON_UI ||
-  [join(process.execPath, "../../Resources/ui"), join(import.meta.dir, "../dist/ui")].find((p) => existsSync(p)) ||
-  "";
+  process.env.BATON_UI || [uiBeside(process.execPath), join(import.meta.dir, "../dist/ui")].find((p) => existsSync(p)) || "";
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -172,9 +173,22 @@ export async function upload(req: Request, max: number): Promise<Response> {
   rmSync(f.path!, { force: true });
   return f.size ? big() : Response.json({ error: "This file is empty, or it is a folder" }, { status: 400 });
 }
+/**
+ * On Linux an update replaces the files of the interface while this core still works. A page that is loaded after it would come from the new version
+ * and talk to the old core. So the core keeps the interface that it was started with. (On a Mac nothing is installed before the core has ended.)
+ */
+const own = new Map<string, Uint8Array>();
+if (LINUX && UI && existsSync(join(dirname(process.execPath), "build.json")))
+  for (const f of readdirSync(UI, { recursive: true, withFileTypes: true }))
+    if (f.isFile()) own.set(join(f.parentPath, f.name).slice(UI.length), readFileSync(join(f.parentPath, f.name)));
 /** A file of the interface. */
 export function asset(path: string, headers: Record<string, string> = {}): Response {
-  const p = join(UI, path);
+  const p = join(UI, path),
+    kept = own.get(path);
+  if (kept)
+    return new Response(kept as BodyInit, {
+      headers: { ...SAFE, "content-type": TYPES[extname(p)] || "application/octet-stream", "content-security-policy": CSP, ...headers },
+    });
   if (!UI || !/^(\/[\w-][\w.-]*)+$/.test(path) || !statSync(p, { throwIfNoEntry: false })?.isFile())
     return new Response("Not found", { status: 404, headers: SAFE });
   return new Response(Bun.file(p), {
@@ -189,18 +203,7 @@ export function serve() {
   hub.onEvent((e) => {
     if (e.t === "notify" && !e.seen && ![...clients].some((c) => c.kind === "shell") && !process.env.BATON_KEEP) {
       const w = forMac(e);
-      run([
-        "/usr/bin/osascript",
-        "-e",
-        "on run a",
-        "-e",
-        "display notification (item 2 of a) with title (item 1 of a) subtitle (item 3 of a)",
-        "-e",
-        "end run",
-        w.title,
-        w.body || "Open Baton to see it",
-        w.line,
-      ]);
+      say(w.title, w.line, w.body || "Open Baton to see it");
     }
   });
   hub.onEvent((e) => {
@@ -278,7 +281,7 @@ export function serve() {
   });
   port = srv.port!;
   openDoor(port);
-  writeJson(join(DATA, "core.json"), { port, token: TOKEN, pid: process.pid, version: VERSION, at: now(), run: RUN });
+  writeJson(join(DATA, "core.json"), { port, token: TOKEN, pid: process.pid, version: VERSION, built: BUILD.built, at: now(), run: RUN });
   // Nothing of Baton keeps running without a reason: no window, no working agent, nothing scheduled, no phone access → exit.
   const grace = Number(process.env.BATON_GRACE) || 45_000;
   setInterval(

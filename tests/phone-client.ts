@@ -2,12 +2,12 @@
 import { expect } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { call, extra, home } from "./harness.ts";
+import { call, extra, gate, home } from "./harness.ts";
 import { fakeTailscale } from "./phone-proxy.ts";
 
 export const NAME = "mac.tail0.ts.net",
   OWNER = "owner@example.org",
-  PORT = 47000 + Math.floor(Math.random() * 500),
+  PORT = gate(47000, 500),
   net = join(home, "net.json"),
   tailscaleCalls = join(home, "tailscale.log"),
   pushed = join(home, "pushed.jsonl");

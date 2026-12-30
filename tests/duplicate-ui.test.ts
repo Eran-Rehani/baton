@@ -1,7 +1,7 @@
 // WebKit UI test for the non-blocking duplicate-task notice in New Session:
 // Open session, Hand off, Start anyway, Dismiss, Private-mode suppression, and unrelated quiet pass.
 import { afterAll, beforeAll, expect } from "bun:test";
-import { call, down, home, th, up } from "./harness.ts";
+import { call, down, h, home, th, up } from "./harness.ts";
 import { claudeSession } from "./home.ts";
 import { it, ui } from "./webkit.ts";
 
@@ -17,6 +17,7 @@ beforeAll(async () => {
   });
   existingUid = `claude-1:${id}`;
   await up();
+  await call("prefs", { policyOk: { [`trust:${h.wb}`]: true } }); // a new session begins there
   await call("prefs", { reserve: {} });
   for (const a of ["claude-1", "claude-2"]) await call("caps", { account: a, force: true });
 }, 20000);

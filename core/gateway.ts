@@ -11,12 +11,13 @@ import * as hub from "./hub.ts";
 import { pushHost, vapid, type Subscription } from "./push.ts";
 import { described, event, run as runFor } from "./remote.ts";
 import { forget } from "./relay.ts";
+import { GATE } from "./os.ts";
 import { leader, macName, standby } from "./standby.ts";
 import { CSP, PLAIN, UI, asset, keepWhile, openFile, picture, upload } from "./server.ts";
 import { expose, serving, tailnet, unexpose, type Tailnet } from "./tailnet.ts";
 import { log, now, rid, sleep } from "./util.ts";
 
-export const PORT = Number(process.env.BATON_GATE_PORT) || 47615;
+export const PORT = Number(process.env.BATON_GATE_PORT) || GATE;
 const TARGET = `http://127.0.0.1:${PORT}`;
 const COOKIE = "__Host-baton";
 interface Phone extends Client {

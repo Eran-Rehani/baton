@@ -12,8 +12,10 @@ that is always on can hold the sessions, if you like.
 
 *The screenshots show a synthetic world: scripted agents, accounts and machines. Only the card "This Mac" is real.*
 
-> **Linux, other agents, another person?** There is no port, but the core and the interface already run on Linux. Point your agent at
-> [PORTING.md](PORTING.md): it says what is tied to the Mac, what needs Claude, what is only my preference, and what to ask you first.
+> **Also on Ubuntu**, from the same source: [docs/LINUX.md](docs/LINUX.md). The Mac version is the main one; on Linux a few things are missing or different.
+>
+> **Other agents, another system, another person?** Point your agent at [PORTING.md](PORTING.md): it says what needs Claude, what is only my preference,
+> and what to ask you first.
 
 ## What it does
 
@@ -41,7 +43,7 @@ that is always on can hold the sessions, if you like.
 - **Core** in TypeScript on Bun: one process that knows the state of everything. Agents are reached only through their official
   interfaces (stream-json, app-server, Agent Client Protocol), so there is no scraping of terminals.
 - **Interface** in Preact. The Mac window, a browser and the phone load the same bundle.
-- **Shell** in Swift: window, menus, menu bar panel, global shortcuts, notifications.
+- **Shell** in Swift: window, menus, menu bar panel, global shortcuts, notifications. On Linux a smaller one in Python, with GTK and WebKitGTK.
 - **Tests** run against scripted agents, a scripted cluster, scripted web services and a synthetic home folder. No model, network or real
   account is needed.
 
@@ -56,10 +58,11 @@ that cost time.
 - **Nothing is approved without the person.** Nothing is sent, shared or deleted in a connected account without a yes, also not by an
   agent with full access.
 - **Logins stay where they belong.** Each agent keeps its own, and Baton never reads one. Logins of connected accounts are in the macOS
-  keychain; agents never see them.
+  keychain, on Linux in the keyring; agents never see them.
 - **No paid surprises.** API keys are removed from every agent's environment. A turn that starts to use paid overage is stopped.
-- **Reviewers cannot write.** Claude's commands run in a sandbox, Codex uses its read-only sandbox. Antigravity has no such mode and asks
-  before every change.
+- **Reviewers cannot write.** Claude's commands run in a sandbox, on Linux behind a fence of the kernel. Codex uses its read-only sandbox, and does not
+  review where that cannot start: Ubuntu 24.04 needs one setting for it first ([how](docs/LINUX.md)). Antigravity has no such mode and asks before
+  every change.
 - **A company's account can be kept apart.** One switch in *Settings › Safety* limits it to certain folders, and no raw personal
   conversation is copied into it then. **The switch is off until you use it:** until then the account works like your others.
 - **Closed folders stay closed.** Marked names (in the example setup `sealed-runs` and `embargo`) are refused on the remote machine
@@ -78,9 +81,23 @@ scripts/demo.sh       # the synthetic world of the screenshots, in a browser
 scripts/install.sh    # ~/Applications/Baton.app
 ```
 
-The accounts, folders and machines in `core/config.ts`, `core/machines/index.ts` and `core/systems.ts` are an example setup. Change them to
-your own. What is left of a subscription Baton asks Claude Code and Codex itself.
+With one Claude and no setup of your own nothing has to be changed. The other accounts, folders and machines in `core/config.ts`,
+`core/machines/index.ts` and `core/systems.ts` are an example setup. What is left of a subscription Baton asks Claude Code and Codex itself.
 [AI Quota Bar](https://github.com/MuzzyBear54/ai-quota-bar) is optional: it adds a longer history and says when a Claude login ends.
+
+### On Ubuntu
+
+22.04 or newer. The script builds a package for this computer, and apt installs it.
+
+```sh
+sudo apt install git curl unzip
+curl -fsSL https://bun.sh/install | bash
+git clone https://github.com/MuzzyBear54/baton
+baton/scripts/linux/install.sh
+```
+
+To update: `git pull` in that folder, then the last line again. What is different from the Mac, and what to do when something is wrong:
+[docs/LINUX.md](docs/LINUX.md).
 
 ## Limits
 
@@ -89,7 +106,9 @@ your own. What is left of a subscription Baton asks Claude Code and Codex itself
 - The Mac has to be awake for the phone to reach it. A second Mac that is always on can hold the sessions instead; this has been tried
   with a pretend one only.
 - A session in Terminal can be followed, branched or taken over, but not typed into.
-- On other machines only Claude can work. The other agents run on the Mac.
+- On other machines only Claude can work. The other agents run where Baton runs.
+- Linux is new (30 December 2026): tried on Ubuntu 24.04 with GNOME, and opened on 22.04 and 26.04, with scripted agents and with the real Claude Code
+  against a pretend API. Not on another desktop, and not yet for days by a person.
 - It changes often. New versions come as new commits on `main`.
 
 ## License

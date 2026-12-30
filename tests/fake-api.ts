@@ -66,7 +66,8 @@ function stream(model: string, piece: any, size: number): Response {
   return send(ev);
 }
 export function startApi(port = 0) {
-  const seen: Seen[] = [];
+  const seen: Seen[] = [],
+    /** The models of all requests, also of those without tools. */ models: string[] = [];
   const server = Bun.serve({
     port,
     hostname: "127.0.0.1",
@@ -75,6 +76,7 @@ export function startApi(port = 0) {
       const path = new URL(q.url).pathname;
       if (q.method !== "POST" || !path.startsWith("/v1/messages")) return Response.json({}, { status: 404 });
       const b: any = await q.json();
+      models.push(b.model);
       if (path.endsWith("count_tokens")) return Response.json({ input_tokens: 1000 });
       const say = (text: string) => stream(b.model, { type: "text", text }, JSON.stringify(b.messages).length >> 2);
       if (/Respond with TEXT ONLY/.test(textOf(b.messages.at(-1))))
@@ -120,5 +122,5 @@ export function startApi(port = 0) {
       );
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, seen, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, seen, models, stop: () => server.stop(true) };
 }

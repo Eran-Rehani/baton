@@ -77,7 +77,8 @@ export async function onceSteps<T>(
   let done = () => {},
     fail: (e: Error) => void = () => {},
     timer: Timer | undefined,
-    checking = false;
+    checking = false,
+    swapped = "";
   /** The end of the next step. Whatever goes wrong meanwhile ends it. */
   const step = () => {
     clearTimeout(timer);
@@ -117,7 +118,13 @@ export async function onceSteps<T>(
         })
         .catch(() => (checking = false));
     },
-    info() {},
+    // The owner chooses by the name of a model, and reads it under the answer. Another one in its place has to leave a trace.
+    info(i) {
+      const want = /^(haiku|sonnet|opus|fable)$/.exec(q.model || "")?.[1];
+      if (!want || !i.model || i.model.includes(want) || i.model === swapped) return;
+      swapped = i.model;
+      log("question", a.id, `asked ${want}, answered by ${i.model}`);
+    },
     caps() {},
   };
   const d = driver({

@@ -177,7 +177,9 @@ it("a photo of one's own is turned upright, cleaned, and changed; one from the c
   const jpg = join(home, "side.jpg"),
     p = join(home, "side.png");
   writeFileSync(p, png(300, 200));
-  Bun.spawnSync(["/usr/bin/sips", "-s", "format", "jpeg", p, "--out", jpg]);
+  // With what each system makes pictures with (core/pictures/index.ts).
+  if (process.platform === "linux") writeFileSync(jpg, await new Bun.Image(p).jpeg().bytes());
+  else Bun.spawnSync(["/usr/bin/sips", "-s", "format", "jpeg", p, "--out", jpg]);
   const raw = Buffer.from(await Bun.file(jpg).arrayBuffer()),
     exif = Buffer.from([
       ...[0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8],

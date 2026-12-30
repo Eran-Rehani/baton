@@ -52,6 +52,7 @@ Off until you switch it on in Settings. Then:
 | schedule messages, also repeating ones | schedules that start new sessions; the phone sees their name, when they run and how it went, not the whole request |
 | use saved prompts and save new ones | changing and deleting saved prompts: a changed one could later go to an agent with more rights than a phone can give |
 | write down, read, change and talk about ideas; make a project of one in a known folder | deleting or joining ideas, renaming categories, choosing the model that reads them, what they may look up without asking |
+| see what waits for you (*To do*), tick it off, dismiss it | setting its dates, putting suggestions and ideas there |
 | put sessions into folders of the list or into the archive, merge them | deleting sessions and putting them back, renaming and removing folders; reading and changing the text of a merge beforehand |
 | pass the research lead on or release it, also without a hand-over | starting a new session that is to lead |
 | look at pictures; make and change them, unless you have switched that off | saving pictures into folders or projects, deleting single ones, starting and ending the server on the PC |
@@ -121,7 +122,8 @@ An agent can let others work for it, on any of your accounts. That gives it no m
 
 | | |
 |---|---|
-| **Level** | what you have set for that account, but never more than the lead has, and never full access. A lead that only plans gets agents that only read |
+| **Level** | that of the lead, or a lower one if you have set that for the account, and never full access. A local model asks unless you have set something else. A lead that only plans gets agents that only read |
+| **Agents that only read** | Claude and Codex work in a sandbox that cannot write there, whatever their level is. Where that of Codex cannot start (Ubuntu 24.04 as it comes), Codex does not review. When the lead is at *Auto*, Codex's own reviewer decides about a request to leave the sandbox, as it does for every session at that level; it can allow a harmless one. Otherwise you are asked |
 | **Who may lead** | sessions that run in Baton on this Mac. None that works for another agent itself, no reviewer, no local model, and nobody when the switch in Settings is off. As many at a time as you have set, and 40 a day for each lead |
 | **Accounts** | only those that need no yes in this folder. The rules for an account that is kept apart and for Fable 5.2 hold here too. No model that bills per token, and nothing from your reserve |
 | **Folder** | the lead's own or one inside it; a link that leads out does not count |
@@ -144,7 +146,7 @@ Agents never get a login. They ask Baton, with a key that belongs to their sessi
 | **The phone** | may answer a card for this one time, also one about looking. It sees no list of connections and cannot change one |
 | **Record** | what was looked at and changed, by which session, for 90 days |
 
-**Logins** are in the macOS keychain ("Baton connection") and go only to the service they belong to, over HTTPS. Removing a connection
+**Logins** are in the macOS keychain ("Baton connection"), on Linux in the keyring of the desktop, and go only to the service they belong to, over HTTPS. Removing a connection
 deletes the login and ends it at the service where that is possible. A new login replaces the old one only when it works. If a service
 repeats a login in an error message, Baton blanks it out before anybody sees it. An address that contains a key is kept like a key. A
 program that runs as you can ask the keychain for them, as it can for the logins of your agents. That includes an agent whose commands you
@@ -196,7 +198,7 @@ A small model makes mistakes, also dangerous ones, so the fence does not depend 
 |---|---|
 | Plan, and every cross-check | no tool that changes something. Reviewers may run commands, in a sandbox that cannot write |
 | Ask, Edits | every command is shown first. At *Edits* files in the folder change freely |
-| Auto | commands run in a macOS sandbox: they write only in the folder and in a temporary one, and have no network. If one needs more, you are asked |
+| Auto | commands run in a macOS sandbox: they write only in the folder and in a temporary one, and have no network. If one needs more, you are asked. On Linux they write only in the temporary one |
 | Full | no questions and no sandbox |
 
 Changing something outside the folder, or in places that other programs run (`.git`, `.claude`, `.vscode`, shell settings, and a file named

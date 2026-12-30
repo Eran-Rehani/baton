@@ -263,6 +263,7 @@ test("nothing lifts an agent on the cluster above asking, also not the owner's c
     },
     there = await begin({ access: "auto" }),
     here = await start("claude-2", "hello", { access: "ask" });
+  await until(() => S.get(there)); // the list of sessions hears of it a moment later
   expect(S.get(there).access).toBe("ask"); // as it is stored, not only as it runs
   await has(there, "You said hello");
   await has(here, "You said hello");

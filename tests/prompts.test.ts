@@ -10,6 +10,7 @@ let p: Awaited<ReturnType<typeof phone>>, px: Proxied;
 beforeAll(async () => {
   network({ BATON_AWAY: "0" });
   await up();
+  await call("prefs", { policyOk: { [`trust:${h.wb}`]: true } }); // a new session begins there
   await call("phonesOn", { on: true });
   p = await phone(await pair("act"));
   px = proxy(PORT, NAME, OWNER, await pair("act")); // a phone of its own: calls are counted per phone

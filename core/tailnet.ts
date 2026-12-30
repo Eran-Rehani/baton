@@ -1,13 +1,16 @@
 // The private network of the owner's devices. Tailscale Serve gives the phone gateway a certificate and an address that only this network
 // can reach; Funnel, which would open it to the internet, is never used.
 import { existsSync } from "node:fs";
+import { LINUX } from "./os.ts";
 import { run } from "./util.ts";
 
 /** Tests name their own program; then the real one is never used, also not when theirs is missing. */
 const CLI = () =>
   (process.env.BATON_TAILSCALE
     ? [process.env.BATON_TAILSCALE]
-    : ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
+    : LINUX
+      ? ["/usr/bin/tailscale", "/usr/local/bin/tailscale", "/snap/bin/tailscale"]
+      : ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
   ).find((p) => existsSync(p));
 const ts = async (args: string[], timeout = 8000) => {
   const bin = CLI();
@@ -27,7 +30,7 @@ export interface Tailnet {
   /** This Mac's name in the network. */ name: string;
   /** The network account this Mac belongs to. Compared, never shown or logged. */ login: string;
   /** Certificates are allowed for this network. */ https: boolean;
-  /** iPhones and iPads that belong to the network. */ phones: { name: string; online: boolean }[];
+  /** Phones and tablets that belong to the network. */ phones: { name: string; online: boolean }[];
   /** Other Macs that belong to the network. */ macs: { name: string; online: boolean }[];
 }
 export async function tailnet(): Promise<Tailnet> {
@@ -44,8 +47,8 @@ export async function tailnet(): Promise<Tailnet> {
     login: String(j.User?.[j.Self.UserID]?.LoginName || ""),
     https: Array.isArray(j.CertDomains) && j.CertDomains.length > 0,
     phones: Object.values<any>(j.Peer || {})
-      .filter((p) => /^(ios|ipados)$/i.test(p.OS))
-      .map((p) => ({ name: String(p.HostName || "iPhone"), online: !!p.Online })),
+      .filter((p) => (LINUX ? /^(ios|ipados|android)$/i : /^(ios|ipados)$/i).test(p.OS))
+      .map((p) => ({ name: String(p.HostName || (/android/i.test(p.OS) ? "Android" : "iPhone")), online: !!p.Online })),
     macs: Object.values<any>(j.Peer || {})
       .filter((p) => /^macos$/i.test(p.OS))
       .map((p) => ({ name: String(p.HostName || "Mac"), online: !!p.Online })),
@@ -70,6 +73,12 @@ export async function expose(name: string, target: string): Promise<{ ok: boolea
     link = said.match(/https:\/\/login\.tailscale\.com\/\S+/)?.[0];
   if (r.code === 0 && (await serving(name, target)) === "ours") return { ok: true };
   if (link) return { ok: false, why: "Tailscale asks you to allow this once.", link };
+  // On Linux its service belongs to the system, and takes orders only from root or from the one it was told about.
+  if (LINUX && /access denied|permission denied|operator/i.test(said))
+    return {
+      ok: false,
+      why: "Tailscale does not take orders from you yet. Run this once in a terminal: sudo tailscale set --operator=$USER",
+    };
   return { ok: false, why: said.trim().split("\n")[0]?.slice(0, 200) || "Tailscale did not accept the setting." };
 }
 /** True when Baton's entry is certainly gone. */

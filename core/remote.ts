@@ -12,6 +12,8 @@ import { isMetered } from "./policy.ts";
 import { LONGEST as WORDS } from "./pictures/kinds.ts";
 import { MOST } from "./prompt.ts";
 import * as relay from "./relay.ts";
+import { endOf } from "./suggest.ts";
+import { textOf } from "./todo.ts";
 import type { Access, Account, AccountCaps, Choice, Item, Monitor, Pending, Prefs, Session, Trigger, Words } from "./types.ts";
 import { HOME, expand, now, tilde } from "./util.ts";
 
@@ -117,6 +119,8 @@ const someIdeas = (p: any) =>
   Array.isArray(p.ids)
     ? { ids: p.ids.length <= 24 ? p.ids.map((id: unknown) => idea({ id }).id) : no("These are too many entries") }
     : idea(p);
+/** Lines of what waits for the owner. */
+const lines = (p: any): string[] => (Array.isArray(p.ids) ? p.ids.slice(0, 100) : [p.id]).map((x: unknown) => text(x, 300, "line"));
 /** What a phone may change in an entry, and how long it may be. */
 const FIELDS = { title: 300, text: 40_000, step: 2000, setup: 2000, category: 200, kind: 20, stage: 20 };
 const fields = (s: any) => {
@@ -600,9 +604,14 @@ const RULES: Record<string, Rule> = {
   suggestDismiss: {
     act: true,
     max: 30,
-    clean: (p) => ({ id: text(p.id, 60, "suggestion") }),
+    clean: (p) => ({ id: text(p.id, 60, "suggestion"), how: endOf(p.how) }),
     shape: (r) => trimSuggest(r),
   },
+  suggestBack: { act: true, max: 30, clean: (p) => ({ id: text(p.id, 60, "suggestion") }), shape: (r) => trimSuggest(r) },
+  // What waits for the owner: seen and ticked off. Dates are set, and lines put there, on the Mac.
+  todo: { max: 30, clean: () => ({}) },
+  todoSettle: { act: true, max: 60, clean: (p) => ({ ids: lines(p), done: p.done === true }) },
+  todoBack: { act: true, max: 60, clean: (p) => ({ ids: lines(p) }) },
   duplicateCheck: {
     max: 60,
     clean: (p) =>
@@ -648,7 +657,7 @@ export async function run(c: Client, m: string, p: any, key: string | null = nul
     (typeof q.uid === "string" && hub.isPrivate(q.uid)) ||
     (Array.isArray(q.uids) && q.uids.some((x: unknown) => typeof x === "string" && hub.isPrivate(x)));
   if (r.act && !isPrivCall && !["read", "unread", "machineLoginSend", "machineLoginCancel", "machineConnected"].includes(m))
-    record(d.id, m, q.uid || q.uids?.[0] || q.account || q.id || "");
+    record(d.id, m, q.uid || q.uids?.[0] || q.account || q.id || q.ids?.[0] || "");
   try {
     const v = await rpc[m](q, c);
     return r.shape ? r.shape(v, c) : v;
@@ -676,8 +685,9 @@ const trimSuggest = (s: any) =>
     ? {
         ...s,
         error: s.error?.slice(0, 400),
-        continue: (s.continue || []).slice(0, 3),
-        fresh: (s.fresh || []).slice(0, 3),
+        // The list has no end on the Mac. The latest are first, and nobody goes through more than these on a phone.
+        continue: (s.continue || []).slice(0, 40),
+        fresh: (s.fresh || []).slice(0, 40),
       }
     : null;
 /** Very long tool output is shortened: phones are often on mobile data. Requests for a decision are never shortened. */
@@ -761,6 +771,7 @@ function boot(b: any, act = false) {
     lease: b.lease,
     history: trimHistoryState(b.history),
     suggest: trimSuggest(b.suggest),
+    todo: b.todo,
     indexing: b.indexing,
   };
 }
@@ -795,6 +806,7 @@ export function event(e: any, c: Client): unknown {
     case "toast":
     case "notices":
     case "ideas":
+    case "todo":
     case "lease":
       return e;
     case "notify":
@@ -817,4 +829,4 @@ export function event(e: any, c: Client): unknown {
 }
 /** For the activity list on the Mac. */
 export const described = (target: string) =>
-  hub.view(target)?.title || titleOf(target) || (target.startsWith("/") ? tilde(target) : target);
+  hub.view(target)?.title || titleOf(target) || textOf(target) || (target.startsWith("/") ? tilde(target) : target);

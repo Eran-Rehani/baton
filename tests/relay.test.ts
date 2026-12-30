@@ -19,7 +19,7 @@ describe("terminal sessions", () => {
     await call("takeover", { uid: s.uid });
     await p.exited;
     await say(s.uid, "continue");
-    expect(S.get(s.uid).owner).toBe("baton");
+    await until(() => S.get(s.uid).owner === "baton"); // the list of sessions hears it a moment later
   }, 15000);
 });
 describe("relay", () => {

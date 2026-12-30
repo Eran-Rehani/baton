@@ -64,10 +64,12 @@ test("ssh asks right away; wrong words lead nowhere, the right ones open the con
 
 it("in the window: one click, type, and it closes by itself", async () => {
   if (existsSync(open)) rmSync(open);
-  await call("machines", { force: true });
-  await Bun.sleep(3100); // the machine is not asked twice within three seconds
-  await call("machines", { force: true });
-  await until(() => machine()?.state === "locked", 9000);
+  // It is not asked twice within three seconds of its last answer, so it is asked until it has noticed.
+  for (let i = 0; machine()?.state !== "locked" && i < 40; i++) {
+    await call("machines", { force: true });
+    await Bun.sleep(300);
+  }
+  expect(machine()?.state).toBe("locked");
   const r = await ui(
     `
     const type = (s) => { for (const c of s) $(".sheet .xterm-helper-textarea").dispatchEvent(new InputEvent("input", { data: c, inputType: "insertText", bubbles: true })); };

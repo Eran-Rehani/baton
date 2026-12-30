@@ -3,10 +3,11 @@
 import { change, devices } from "./devices.ts";
 import * as hub from "./hub.ts";
 import { account, prefs } from "./config.ts";
+import { inUse } from "./desktop.ts";
 import type { Notice } from "./notices.ts";
 import { send, type PushMessage } from "./push.ts";
 import { whenSignedOut } from "./signin.ts";
-import { log, now, run } from "./util.ts";
+import { log, now } from "./util.ts";
 import { forPhone, type Telling } from "./wording.ts";
 
 const IDLE = 180; // seconds without mouse or keyboard after which the owner counts as away
@@ -27,12 +28,7 @@ export async function atMac(): Promise<boolean> {
     else if (v.atMac) return true;
   }
   if (process.env.BATON_AWAY) return process.env.BATON_AWAY === "0";
-  const [lock, idle] = await Promise.all([
-    run(["/usr/sbin/ioreg", "-n", "Root", "-d1"], { timeout: 3000 }),
-    run(["/usr/sbin/ioreg", "-c", "IOHIDSystem", "-r", "-k", "HIDIdleTime", "-d", "1"], { timeout: 3000 }),
-  ]);
-  const secs = Number(idle.out.match(/"HIDIdleTime" = (\d+)/)?.[1] ?? 0) / 1e9;
-  return !/"IOConsoleLocked" = Yes/.test(lock.out) && secs < IDLE;
+  return inUse(IDLE);
 }
 let watching: (device: string) => boolean = () => false;
 /** Told by the gateway: is Baton open in front of the owner on this phone? */

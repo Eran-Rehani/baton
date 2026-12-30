@@ -28,6 +28,8 @@ const LIB = `
   };
   // As the browser does it: the pointer goes up, and a click follows on what lies below.
   const drop = async () => { P(window, "pointerup", ...at); document.elementFromPoint(...at)?.click(); await W(120); };
+  // What is let go flies to its place, or back, for up to a third of a second. A copy of what hung on the pointer does that.
+  const landed = () => U(() => !$(".carried"), 2000);
 `;
 
 it("into a folder, where it is seen what would take it, and back with Undo", async () => {
@@ -42,6 +44,7 @@ it("into a folder, where it is seen what would take it, and back with Undo", asy
     await drop();
     await U(() => sec("Report").textContent.includes("Parse the new"));
     R.said = await U(() => txt(".toast span"));
+    await landed();
     R.over = [!!$(".carried"), document.documentElement.classList.contains("carrying"), !!$(".sec.take")];
     // Nothing was opened by letting it go.
     R.page = $(".nav.on").title;
@@ -70,7 +73,7 @@ it("a closed folder opens below it, its own folder takes nothing, and outside of
     await U(() => sec("Report").querySelector(".row-s"));
     R.opened = true;
     K(document.body, "Escape");
-    await W(60);
+    await landed();
     R.escaped = [!!$(".carried"), sec("Report").textContent.includes("Parse the new")];
     // Letting go after that is only that.
     P(window, "pointerup", ...at);

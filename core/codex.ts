@@ -1,5 +1,7 @@
 // Codex through its app-server (one process, many threads). Threads are the same ones the Codex CLI and app use.
+import { tmpdir } from "node:os";
 import type { Answer, Driver, DriverOpts, Sink } from "./driver.ts";
+import { LINUX } from "./os.ts";
 import { RpcProcess } from "./rpc-proc.ts";
 import { countDiff, cutOut, describeTool, fileUrl } from "./tools.ts";
 import { Transcript } from "./transcript.ts";
@@ -13,6 +15,10 @@ const POLICY: Record<Access, { approvalPolicy: string; sandbox: string; approval
   auto: { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "auto_review" },
   full: { approvalPolicy: "never", sandbox: "danger-full-access", approvalsReviewer: "user" },
 };
+/** Who only reads stays in the sandbox that writes nothing, whatever its level is. The level then only says who decides about a request to leave
+ * it: the owner, or at "auto" Codex's own reviewer, as for every other session at that level. */
+const policyOf = (access: Access, readOnly?: boolean) => ({ ...POLICY[access], ...(readOnly ? { sandbox: "read-only" } : {}) });
+const ONCE = "What to do, once, is in the guide under “On Linux: when something is wrong”.";
 /** For a single question: a thread without tools and without the files that describe projects. */
 const BARE = {
   ...Object.fromEntries(
@@ -113,6 +119,19 @@ export class CodexClient {
         return r;
       }
     });
+  }
+  private held = !LINUX;
+  /**
+   * Does its sandbox start here? It is made of bubblewrap, which Ubuntu keeps from programs it does not know, and then every command ends before it has
+   * begun. It is tried with one that does nothing, until it works once: the owner may have put it right meanwhile.
+   */
+  async holds(): Promise<boolean> {
+    if (this.held) return true;
+    const p = { command: ["true"], cwd: tmpdir(), sandboxPolicy: sandboxPolicy("read-only"), timeoutMs: 5000 },
+      r = await (await this.conn()).call("command/exec", p, 8000).catch(() => null); // an older Codex does not know this question
+    if (r?.exitCode) log("codex sandbox", oneLine(String(r.stderr || r.exitCode), 200));
+    else if (r) this.held = true;
+    return !r?.exitCode;
   }
   limits(s: any) {
     if (!s || (s.limitId && s.limitId !== "codex")) return; // other limits belong to single models
@@ -461,9 +480,12 @@ export class CodexDriver implements Driver {
   async start() {
     this.rpc = await this.c.conn();
     const priv = !!this.o.private,
-      pol = POLICY[priv ? "ask" : this.o.access || "ask"];
+      pol = policyOf(priv ? "ask" : this.o.access || "ask", !priv && this.o.readOnly);
     const common: any = { cwd: this.o.cwd, ...pol, ...(this.o.model ? { model: this.o.model } : {}) },
-      pass = priv ? undefined : this.o.pass;
+      pass = priv ? undefined : this.o.pass,
+      free = priv || this.o.once != null || pol.sandbox === "danger-full-access" || (await this.c.holds());
+    if (!free && this.o.readOnly)
+      throw new Error(`Codex's sandbox cannot start on this computer, so nothing would keep it from writing. ${ONCE}`);
     // Only for this thread. "approve": Codex does not ask, because Baton does, by the rules of the connection.
     if (pass)
       common.config = {
@@ -496,6 +518,11 @@ export class CodexDriver implements Driver {
       cwd: r.cwd,
       access: priv ? "ask" : this.o.access || "ask",
     });
+    if (!free)
+      this.push({
+        ...{ k: "note", id: "sandbox", ts: Date.now(), level: "warn", body: ONCE },
+        text: "Codex's sandbox cannot start on this computer. Its commands fail, or ask to run without it",
+      });
   }
   async send(t: string, images: Img[] | undefined, id: string) {
     const m = t.match(/^\/(compact|review)\b\s*(.*)$/s);
@@ -539,7 +566,7 @@ export class CodexDriver implements Driver {
     if (c.model) this.over.model = c.model;
     if (c.effort) this.over.effort = c.effort;
     if (c.access && !this.o.private) {
-      const p = POLICY[c.access];
+      const p = policyOf(c.access, this.o.readOnly);
       Object.assign(this.over, {
         approvalPolicy: p.approvalPolicy,
         approvalsReviewer: p.approvalsReviewer,

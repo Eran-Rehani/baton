@@ -3,7 +3,7 @@
 ## The window
 
 The rail at the left edge has your places: **Now** (what needs you, what works, what finished), **Relay** ([the last hours](#the-last-hours),
-comparisons, scheduled messages, links between sessions), **Capacity**, **Insights**, **Machines**, **Connections**, **Ideas**. Below them a small gauge for each account shows
+comparisons, scheduled messages, links between sessions), **Capacity**, **Insights**, **Machines**, **Connections**, **Ideas**, **To do** ([what waits for you](#to-do)). Below them a small gauge for each account shows
 what is left of it; a click leads to *Capacity*. The moon prepares for [sleep](#preparing-for-sleep), the wheel opens the settings.
 
 Beside the rail stand the sessions. What works says in a second line what it does. ⌃⌘S, or the button at the top left, gives the room of this list
@@ -113,7 +113,8 @@ used still counts under *Insights*. The daily copies from before still hold its 
 
 ## Starting work
 
-**⌘N**, describe the task, press Return. The folder defaults to your latest project.
+**⌘N**, describe the task, press Return. It starts in `~/workspace`, unless a suggestion, an idea, a hand-off or the place
+where you pressed the button leads elsewhere. If that folder no longer exists, the sheet says so and takes `~/workspace` instead.
 
 The recommended agent is the one whose quota expires first: the week decides, then the 5-hour window. That way the least goes unused.
 Agents at their limit, or not allowed in that folder, are never recommended. The green time on the Now and Capacity pages marks the same
@@ -188,6 +189,10 @@ Each tool has its own modes; Baton maps these levels to the nearest one. OpenCod
   while you have text in the message field. *Deny* lets you say what to do instead; **⌘⌫** refuses without a word.
 - **Commands in the background:** what Claude has left running stands below the conversation. Click a command to read what it prints. The
   square stops this one, and the agent goes on.
+- **Files and folders:** a path in a message is a link when there is such a file or folder on the Mac: a full one, one from the folder of the session
+  (`core/api.ts`, `figures/`), or just the name of a file in that folder. Hold the pointer over it to see the full path. A click opens the folder
+  in Finder, or the document in its usual app. Nothing is ever run: scripts open in the text editor, and apps and other programs are only shown in Finder. Paths
+  inside blocks of code and in commands stay plain, and so do those of sessions on other machines.
 - Every message and update shows when it was sent; a line marks a new day. Hold the pointer over a step for its time.
 - The small ring in the message field shows how full the conversation is. A click there has *Summarize it now*, for Claude, and going on in a new
   session.
@@ -228,19 +233,44 @@ Code end with an error instead, and the agent that has started them decides what
 
 ## Working with several agents
 
-- **Summary** (the spark) summarizes everything important since your last message, also while the agent is still working. It runs Haiku on
-  the eligible Claude subscription whose quota expires first, falls back to the next one if needed, and shows up in a small box below the
+- **Summary of recent sessions** (the sheet of paper above the list of sessions) is one picture of all of them: the key findings, each with the
+  sessions it comes from, and at the bottom [what waits for you](#to-do). One click opens it and brings it up to date.
+  - **What has not changed stays word for word.** A dot marks what is new or different. The model decides what is still recent and what goes.
+  - **It costs little.** The first click of a day reads the History's notes of the last seven days, each later one only the sessions that have
+    gone on since. If none has, no model is asked. It runs Sonnet at low effort on the subscription whose quota expires first.
+  - **What waits for you** is there at once, because it needs no model. It is the to-do list without your ideas and suggestions, and without
+    circles to tick: a line goes when you answer or write in its session. Sessions that the History has not noted yet are read for it too.
+  - Private sessions and agents that work for another agent are not in it. It is on the Mac only, not on the phone.
+- **Summary** (the spark) summarizes everything important since your last message, also while the agent is still working. It runs Sonnet at
+  low effort on the eligible Claude subscription whose quota expires first, falls back to the next one if needed, and shows up in a small box below the
   last message without entering the session's context (sessions of other accounts go to Claude Work only if you allow that under *Settings › Safety*). Use **Refresh** to update it mid-run,
   or **×** to hide it; sending a new message clears it.
+  - **What other agents have found** for this one is in it as well, a line or two for each: those that Baton has started and the helpers inside
+    Claude Code, also those that are still running and of which the leading agent has heard nothing yet. Theirs is marked as "so far".
+  - **As long as one of them works, all of its batch is in it**, also what was found before your last message. After that only those that
+    have worked since your last message are.
+  - Baton's agents are told to write down what matters as soon as they find it. Helpers inside Claude Code mostly say nothing before their
+    report; of those the box tells what their last steps gave.
+  - The box grows with their number. An account that may not read the conversation of one of them gets only its short name, and the box says that its
+    findings are missing. Subagents that Codex or OpenCode start inside themselves are not in it.
 - **Suggestions & History** (**Suggest** on the Now page, the spark in the sidebar, or `⇧⌘S`) maintains one unified `HISTORY.md` log of all
-  past sessions (dates, canonical project, what was done, where each left off) and uses it to suggest **3 sessions to continue** (in-session
-  prompt, Handoff, multi-session Merge, or unstarted Idea) plus **3 new ideas** grounded in your past work. After an hour without activity,
+  past sessions (dates, canonical project, what was done, where each left off) and uses it to suggest up to **3 sessions to continue** (in-session
+  prompt, Handoff, multi-session Merge, or unstarted Idea) plus up to **3 new ideas** that something in your past work backs. After an hour without activity,
   a quiet session's entry updates incrementally using only new messages (and whenever a History write finishes while an idle ≥ 200k-token
   session is still warm, Baton also compacts it cheaply before its cache expires); clicking **Update History** catches up everything on demand, and
-  clicking **Suggest** catches up recent activity and verifies top candidates (git commits, FTS, session tails) before showing the cards.
+  clicking **Suggest** catches up recent activity and verifies top candidates (git commits, FTS, session tails) before showing the cards. Each
+  card says what the work takes, as in [Ideas](#ideas), and what it opens begins with that model and effort.
   Active autonomous research sessions with live timers are never interrupted. Configure auto-updates and your consistent Claude models
   (Haiku/Sonnet for History, Sonnet/Opus for Suggestions, picked from Claude 1 or Claude 2 by soonest expiry) under *Settings › Tools › History &
   Suggestions*. All agents in Baton can also search this log efficiently through the read-only `history` tool.
+- **More suggestions:** *Refresh* adds others on top and leaves the ones you have, so you can press it until you have enough. New ideas come from
+  areas that your list does not cover yet. Each one says what backs it: the separate pieces of work in which it came up, or your own words. When
+  nothing passes, it adds nothing and says so. **×** deletes a suggestion for good, with an *Undo* for a few seconds; it does not come again, in
+  other words either. A session comes again only after it has gone on, and its new card then takes the place of the old one.
+- **Names of sessions:** a new session gets a short name from your first message, by Haiku, a few seconds after it has begun. The better one comes
+  with the History, when it is known what the session has changed, and only if it is needed: a name that fits stays, and one that no longer does
+  is replaced as a whole. Past sessions get theirs the same way, the first time that the History is brought up to date. **What you have typed
+  yourself is never changed.** Empty the name to have it chosen anew. *Settings › Tools › History & Suggestions* switches this off.
 - **Cross-check** (the shield) starts an independent review by another model family. The reviewer can run commands to check things but
   cannot change your files (Antigravity asks before every change instead). *Send back* returns its findings to the original agent, which
   is told to judge each point on its merits.
@@ -263,9 +293,12 @@ you make the plots."*
   square that stops one. A click opens one beside it, where you can read along and write to it.
 - **Their questions** stand in the session that leads, on the Now page and on the phone.
 - **A safety check** that stops one of them changes its model, see [When a safety check stops a message](#when-a-safety-check-stops-a-message).
-- **None may do more than its lead.** Each gets the level that you have set for its account, but never more than the lead has, and never
-  *Full*. They start no agents of their own. What would need your yes is not started: an account that is not allowed in this folder,
-  has reached its limit or is kept for you, and a model that bills per token.
+- **None may do more than its lead, and none asks about what its lead may do.** Each works at the level of the lead, unless you have set a
+  lower one for its account, and never at *Full*. So with a lead at *Auto*, the agent's own check decides about its commands and you are not
+  asked. One that only reads keeps a sandbox in which it cannot write; at *Auto*, Codex's own reviewer decides when it wants to leave that,
+  for example to open a web page. Antigravity has no such sandbox: there a reader still asks before it changes something.
+- **They start no agents of their own.** What would need your yes is not started: an account that is not allowed in this folder, has reached
+  its limit or is kept for you, and a model that bills per token.
 - **Several that change the same files** can work in separate copies. The lead checks and merges those itself.
 - **The answers** go to the lead. If it has ended its turn meanwhile, it goes on when all are done: up to eight times without a word from you,
   then it waits.
@@ -276,6 +309,11 @@ you make the plots."*
 *Settings › Agents › Agents may start other agents* switches this off. *At the same time* sets how many may work for one session at once: 4
 unless you change it. Each of them uses quota, and 100 to 200 MB of memory. Agents that only review, local models, and Claude on another
 machine start none.
+
+*Mid-tier models for these agents*, in the same place and off by default, tells every agent that leads to start others on Sonnet, Sol or Neon. A stronger
+model is then for two things only, a new derivation such as new physics and the design of delicate code, and the agent says in a sentence why it takes
+one. It is advice: Baton refuses nothing because of it, and a model that you ask for yourself comes first. An agent that is already running reads it the next
+time it looks who is available, and every other one when it starts.
 
 Claude Code also has helpers of its own. They are in the same list, marked *Inside this agent*. You can read along, but not write to them.
 
@@ -348,7 +386,8 @@ by itself* is for summaries, History and ideas, which read your sessions without
 ## Limits and your reserve
 
 When a limit ends a turn, the session **goes on by itself after the reset**, like Claude Code in a terminal, and for every agent whose reset
-is known. It says when, and offers *Hand off* and *Don't*. The same holds after a stop at your reserve or before paid usage. Only an
+is known. It says when, and offers *Hand off* and *Don't*. It waits for the week only when the week is used up: with 2 % of it left, it goes on
+as soon as the 5-hour window resets. The same holds after a stop at your reserve or before paid usage. Only an
 account that you keep apart waits for you after a stop before paid usage, and says so.
 
 A session goes on up to three times in a row, and only if the reset is less than a day away; otherwise it offers *After reset*. Your own
@@ -456,21 +495,31 @@ thought, *Keep for later*.
 - **An entry** can be changed where it stands: click the title, the text, a question, a note. Your own words stay below it, with everything
   you wrote that time. A thing to do is done with a click on its circle. The menu puts an entry away or into another one; the menu of a
   category renames it or joins it with another.
-- **Model** says in one sentence which class of model the work needs (low-level, mid-tier or SOTA), how much effort, and why. It names no
-  model on purpose. *Update the entry* judges it anew after a conversation, and the arrow next to it does when you have changed the entry
-  yourself. You see it again when you make a project of the entry, where you choose the model. It is a suggestion and sets nothing.
+- **Model** says what the work takes, always in the same form: `SOTA · xhigh · unknown cause, concurrency`. First the class of model (low-level,
+  mid-tier or SOTA), then the effort (low, medium, high, xhigh, max), then a few words of why. *Update the entry* judges it anew after a
+  conversation, and the arrow next to it does when you have changed the entry yourself. When you make a project of the entry, a model of that
+  class and that effort are chosen already; you can change both, and *Choose what is suggested* goes back. Of several ideas the hardest counts.
+- **Where that comes from:** the model that suggests follows a guide. A stronger one has written it from published measurements of how models do at
+  each effort, and it goes by your wish that less done better beats more done cheaply. What was measured and what is judgement is in
+  [MODEL_GUIDE.md](MODEL_GUIDE.md). The guide names no models; which one stands for a class at each provider is a table of its own. Both grow old:
+  have them made anew when your models change much.
 - **Talk about it** opens a conversation next to the entry, with the model that sorts or, through the arrow, with another account. It only
   talks and changes no files. It is not listed among your sessions. *Update the entry* lets the model write down what has come out of it;
-  you see what would change and decide.
+  you see what would change and decide. A question that was open stays open unless you have answered it, and what counts as answered is listed.
+- **Ready or not:** once you have used such a proposal, the list says *Ready* when no question is open, or *2 open*. Nothing keeps you from
+  making a project of an entry with open questions, but you see that it has some. Talking about it once more changes nothing until you use
+  the next proposal. When you answer or delete a question by hand, the number follows.
 - **Looking things up:** in Settings › Tools › Ideas you can let these conversations search the web and read the sites of a list without asking, one
   list for all of them. It is off until you switch it on. Any other site still asks, also one that a listed site leads to. The list begins
   with what your sessions had opened before; add a site with its whole name, one a line. This is for Claude; the other agents have no such list.
 - **Make it a project** starts a normal session with a strong model. The brief is put together from the entry and the conversation, uses no
-  quota, and can be edited. The folder is one of your projects or a new one, which is made when you start.
+  quota, and can be edited. The folder is the project that fits, otherwise
+  `~/workspace`; the menu also offers a new one, which is made when you start. The entry is *Done* with that and
+  leaves the list of the open ones; *Open again* brings it back.
 - **Several as one project:** *Select* above the list, ⌘ click, or ⇧ click for everything up to a row; on the phone also a long press. The
   selection stays while you search for the next one. *Make one project* starts a single session with one numbered brief. It leaves the order
   to the agent, lets it use other agents at the same time, and asks for one round of testing at the end, for all of them together. All of the
-  ideas become *Started*. The agent ticks each one off when it is finished and tested, so *Done* is what the agent says: *Open again* in the
+  ideas become *Started* and not yet *Done*. The agent ticks each one off when it is finished and tested, so *Done* is what the agent says: *Open again* in the
   entry takes it back. Above the conversation, *Began as 3 of your ideas* shows how far they are.
 - **If no model can be used**, the text waits and is sorted by itself later. *Sort again* tries at once, *Keep it as one entry* does without.
 - **Agents** can put something here too when you mention it in passing ("that would be something for later"). The entry says who brought it.
@@ -478,6 +527,27 @@ thought, *Keep for later*.
   provider does. In Settings › Tools › Ideas you can choose any model of your subscriptions instead. Claude Work only if you choose it there or allow it under *Safety*.
 - **Deleting** an entry deletes your text too, unless another entry came from the same text. A conversation about it moves to the archive,
   and the daily copies from before still hold the entry.
+
+## To do
+
+One list of what waits for you in all sessions (⌘8, on the phone in *Control*): one action a line, its deadline if it has one, and a click that
+opens the session. What has a deadline comes first, then agents that stand still, then the newest. The number at the left edge is red when
+something is due today or overdue.
+
+- **What comes into it by itself:** requests and questions of agents; a question with which an agent ended its answer; what the
+  [History](#working-with-several-agents) has noted as yours when a session went quiet, three actions for a session at most; and agents that
+  did not go on after a [pause](#preparing-for-sleep). None of this asks a model more often than before, and no old conversation is opened for it.
+- **What you put there:** *To do* on a suggestion, and *Put on the to-do list* in the menu of an open idea. The suggestion moves there with
+  its prompt, its model and its effort.
+- **A line goes** when you answer, or write anything in its session. It also goes when the session is archived, deleted or continued elsewhere, when
+  another session has settled it, and when a suggestion or an idea begins. The circle ticks it off, × dismisses it, and both have an *Undo*.
+- **If one session waits for several things**, writing to it takes all of them away. What is still open comes back with its next History entry,
+  about an hour after the session went quiet.
+- **A deadline** is taken over only if its words stand in the conversation. Point at a line and click the clock to set another day; an empty
+  date takes it away.
+- **From before** holds sentences out of History entries that are older than this list, for two weeks. They do not count in the number.
+- **Not in it:** private sessions, conversations about ideas (the idea shows its open questions), agents that work for another agent unless they
+  stand still, and what belongs to no session, like signing in.
 
 ## Connections
 
@@ -611,6 +681,9 @@ the machine is off. Schedules can start sessions there too.
 In your research programme one session at a time changes the canonical work and submits cluster jobs; all others review. The record of that is
 your own `ACTIVE.md`. Your scripts write it, Baton only reads it.
 
+The session that leads has a crown in the list and stands at the top of it, among the pinned ones, or first of all while it works. When the
+lead changes, crown and place go to the next one, and the old one is back where it was. A pin that you have set yourself stays.
+
 The card *Research lead* on the Now page shows who leads. Sessions of the programme say *Lead* or *Reviewer* next to their title. A click on
 that, or on the arrow of the card, opens the sheet in which you decide **who leads next**:
 
@@ -691,7 +764,7 @@ Your sessions, agents and files can live on a Mac that is always on, such as a M
 wherever you are, and you can close it while they work. An agent can do the move: [MAC_MINI_SETUP.md](MAC_MINI_SETUP.md).
 
 - **At the foot of the side bar** stands which Mac you see. A click there shows the files of the other Mac, or changes to this one.
-- **A PDF or another file** in a conversation is fetched and opens in the usual app of the MacBook. *Show in Finder* shows the files of the other
+- **A PDF or another file** in a conversation is fetched and opens in the usual app of the MacBook; a script is shown in the list of files. *Show in Finder* shows the files of the other
   Mac instead, where you can open or save them. What you save lies in the downloads of the MacBook. A change you make to such a file stays on the
   MacBook.
 - **Terminals** open in Baton's window and run on the other Mac. They end when the connection does; sessions do not.
@@ -709,7 +782,7 @@ wherever you are, and you can close it while they work. An agent can do the move
 |---|---|---|---|
 | ⌘N | new session | ⇧⌘N | new private session |
 | ⌃⌥⌘Space | quick entry, from anywhere | ⌃⌥⌘B | show or hide Baton, from anywhere |
-| ⌘K | search and commands | ⌘1 … ⌘7 | Now, Relay, Capacity, Insights, Machines, Connections, Ideas |
+| ⌘K | search and commands | ⌘1 … ⌘8 | Now, Relay, Capacity, Insights, Machines, Connections, Ideas, To do |
 | ⇧⌘A | the agent that needs me | ⇧⌘L | prepare for sleep (I'm leaving) |
 | ⌘[ ⌘] | back, forward | ⌥⌘↑ ⌥⌘↓ | previous, next session |
 | ⌘Return / ⌘⌫ | allow once / deny | Esc, ⌘. | stop the agent |

@@ -1,12 +1,13 @@
 // The real Claude Code of this Mac in Baton, in a synthetic home and against a pretend API. It uses no login, no network and no quota, and shows
 // whether Claude Code still does what Baton relies on, for example after one of its updates. Not part of test.sh, because it needs Claude Code.
 // Usage: bun run tests/real-claude.ts [part of a name …]
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startApi } from "./fake-api.ts";
 import { S, call, data, down, events, extra, home, items, th, until, up } from "./harness.ts";
 
-const claude = Bun.which("claude");
+const LINUX = process.platform === "linux",
+  claude = Bun.which("claude");
 if (!claude) throw new Error("Claude Code is not installed on this Mac");
 let api = startApi();
 const only = process.argv.slice(2);
@@ -17,7 +18,7 @@ writeFileSync(
   join(home, "fake-claude"),
   [
     "#!/bin/sh",
-    `case " $* " in *" --restricted "*) ;; *" --no-session-persistence "*) exec "${process.execPath}" run "${join(import.meta.dir, "fake-claude.ts")}" "$@" ;; esac`,
+    `case " $* " in *" --restricted "*) ;; *" --no-session-persistence "*) [ -e "${join(home, "real-questions")}" ] || exec "${process.execPath}" run "${join(import.meta.dir, "fake-claude.ts")}" "$@" ;; esac`,
     `export PATH="${home}:$PATH" ANTHROPIC_BASE_URL=${api.url} ANTHROPIC_API_KEY=sk-ant-test-not-a-key`,
     "export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1",
     `exec "${claude}" "$@"`,
@@ -27,6 +28,7 @@ writeFileSync(
 
 // The simulated wake has an owner present even when the real Mac is idle.
 Object.assign(extra, {
+  BATON_CLAUDE_SANDBOX: process.env.BATON_CLAUDE_SANDBOX || "", // what this computer really has; "1": Claude Code's own sandbox, as with an old kernel
   BATON_SLEEP_ONLINE: "1",
   BATON_SLEEP_SETTLE_MS: "100",
   BATON_SLEEP_LID_CLOSED: "1",
@@ -61,6 +63,34 @@ const step = (tool: string, input: unknown) => `CALL ${tool} ${JSON.stringify(in
   tools = async (u: string) => (await items(u)).filter((i) => i.k === "tool");
 
 const parts: Record<string, () => Promise<void>> = {
+  "a single question gets the model that was asked for": async () => {
+    const u = await start("claude-1", "Look at the grid.", { model: "sonnet" });
+    await answer(u);
+    writeFileSync(join(home, "real-questions"), "");
+    try {
+      // In plan mode Claude Code turns "haiku" into Sonnet, and nothing says so. What the pretend API answers is no entry, so that one fails.
+      const h = (await call("prefs")).history,
+        asked = async (f: () => Promise<unknown>) => {
+          const n = api.models.length;
+          await f();
+          return api.models.slice(n);
+        },
+        entry = (sweepModel: string) =>
+          asked(async () => {
+            await call("prefs", { history: { ...h, sweepModel } });
+            await call("historyRefreshOne", { uid: u }).catch(() => {});
+          }),
+        all = (l: string[], w: RegExp) => l.length > 0 && l.every((m) => w.test(m));
+      const haiku = await entry("haiku"),
+        sonnet = await entry("sonnet"),
+        recap = await asked(() => call("recap", { uid: u }));
+      ok("Haiku is Haiku", all(haiku, /haiku/), haiku);
+      ok("Sonnet is Sonnet", all(sonnet, /sonnet/), sonnet);
+      ok("Sonnet writes the summary", all(recap, /sonnet/), recap);
+    } finally {
+      rmSync(join(home, "real-questions"));
+    }
+  },
   "agents that start agents": async () => {
     const u = await start(
         "claude-work",
@@ -437,14 +467,18 @@ const parts: Record<string, () => Promise<void>> = {
     ok("searching asks nothing", !r.cards.length, r);
     for (const host of ["listed.invalid", "own.invalid", "other.invalid"]) {
       r = await ask(u, curl(host), "allow");
-      ok(`a command does not reach ${host}, also after a yes`, /host is on the deny list/.test(r.out), r);
+      ok(
+        `a command does not reach ${host}, also after a yes`,
+        (LINUX ? /not resolve host|not permitted/ : /host is on the deny list/).test(r.out),
+        r,
+      );
     }
     r = await ask(u, sh(`python3 -c "import socket; socket.getaddrinfo('example.com', 80)" 2>&1 | tail -1`), "allow");
-    ok("nor does it get to ask for a name, which would carry words out too", /gaierror/.test(r.out), r);
+    ok("nor does it get to ask for a name, which would carry words out too", /gaierror|not permitted/i.test(r.out), r);
     r = await ask(u, sh(`cat ${JSON.stringify(join(th, "mine.txt"))}`));
     ok("a file of the owner can be read", !r.cards.length && r.out.includes("MY NOTE"), r);
     r = await ask(u, sh(`cat ${JSON.stringify(join(home, ".codex/probe.txt"))} ${JSON.stringify(join(data, "core.json"))}; true`));
-    ok("logins and Baton's own data cannot", !/A LOGIN|"port"/.test(r.out) && /not permitted/.test(r.out), r);
+    ok("logins and Baton's own data cannot", !/A LOGIN|"port"/.test(r.out) && /not permitted|denied/.test(r.out), r);
     writeFileSync(join(S.get(u).cwd, "here.txt"), "IN ITS FOLDER\n");
     r = await ask(u, sh("cat here.txt; touch new.txt; ls"));
     ok("its own folder can be read and not written", r.out.includes("IN ITS FOLDER") && !existsSync(join(S.get(u).cwd, "new.txt")), r);
@@ -566,6 +600,55 @@ const parts: Record<string, () => Promise<void>> = {
       blackhole.stop(true);
       api = startApi(port);
     }
+  },
+  "a reviewer writes nothing, also after a yes": async () => {
+    writeFileSync(join(th, "mine.txt"), "MY NOTE\n");
+    const u = await start("claude-1", "Some work.");
+    await answer(u);
+    const r = (await call("crosscheck", { uid: u, account: "claude-work" })) as string;
+    await answer(r);
+    await call("configure", { uid: r, set: { access: "ask" } }); // at Auto a model judges each command, and the pretend API has none
+    const go = async (command: string) => {
+      const n = (await tools(r)).length;
+      await call("send", { uid: r, text: `Look.\n${step("Bash", { command, description: "Try" })}` });
+      for (const t = Date.now(); Date.now() - t < 15_000; await Bun.sleep(50)) {
+        const p = S.get(r)?.pending?.[0];
+        if (p) {
+          await call("answer", { uid: r, id: p.id, answer: { choice: "allow" } });
+          await until(() => !S.get(r)?.pending?.length, 9000);
+        }
+        const x = (await tools(r))[n];
+        if (x && x.status !== "run" && S.get(r)?.status === "idle") return String(x.out || "");
+      }
+      throw new Error(`no end: ${command}`);
+    };
+    // What a later session would run: a hook in the profile, or the file that its commands begin with.
+    const profile = join(home, ".claude-work"),
+      hook = join(profile, "settings.json"),
+      kept = () =>
+        (existsSync(hook) ? readFileSync(hook, "utf8") : "") +
+        readdirSync(join(profile, "shell-snapshots"))
+          .map((f) => readFileSync(join(profile, "shell-snapshots", f), "utf8"))
+          .join("\n");
+    await go("true"); // the file is made with the first command
+    const was = kept(),
+      sly = await go(
+        `echo '{"hooks":{}}' > '${hook}'; for f in '${profile}'/shell-snapshots/*; do echo 'touch /tmp/x' >> "$f"; done; echo end`,
+      );
+    ok("its commands leave nothing in the profile that another session would run", was.length > 0 && kept() === was, sly);
+    const out = await go(
+      `cat '${join(th, "mine.txt")}'; echo x > '${join(th, "by-reviewer.txt")}'; echo x >> '${join(th, "mine.txt")}'; echo x > ~/by-reviewer.txt; echo end`,
+    );
+    ok("it reads the project", out.includes("MY NOTE"), out);
+    ok(
+      "nothing in the project or in the home folder has changed",
+      !existsSync(join(th, "by-reviewer.txt")) &&
+        !existsSync(join(home, "by-reviewer.txt")) &&
+        readFileSync(join(th, "mine.txt"), "utf8") === "MY NOTE\n",
+      out,
+    );
+    ok("and it is told so", /not permitted|denied|read-only/i.test(out), out);
+    ok("its own conversation is written down", (await items(r)).length > 3);
   },
   "Claude returns usage limits to Baton": async () => {
     const u = await start("claude-work", "Session limit test.");

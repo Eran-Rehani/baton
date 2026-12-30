@@ -99,6 +99,11 @@ it("the lead gets the answers in a message of their own, and the Now page shows 
     baton.command("settings");
     const t = await U(() => $$(".toggle").find((x) => x.textContent.includes("Agents may start other agents")));
     R.on = $("input", t).checked;
+    const mid = () => $$(".toggle").find((x) => x.textContent.includes("Mid-tier models for these agents"));
+    R.mid = $("input", mid()).checked;
+    $("input", mid()).click();
+    await U(() => $("input", mid()).checked);
+    R.midOn = true;
     R.ring = $$(".toggle").some((x) => x.textContent.includes("Ring the phone"));
   `,
     "message",
@@ -108,8 +113,12 @@ it("the lead gets the answers in a message of their own, and the Now page shows 
     kid: true,
     gone: true,
     on: true,
+    mid: false,
+    midOn: true,
     ring: true,
   });
+  expect((await call("boot")).prefs.team).toMatchObject({ on: true, mid: true });
+  await call("prefs", { team: { on: true, most: 4, mid: false } });
 }, 40000);
 
 it("Details adds up what a session has used with its agents: also those in the archive, and it says whose price is not known", async () => {

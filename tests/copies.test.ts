@@ -7,6 +7,8 @@ import { S, call, data, down, h, has, home, idle, items, start, until, up } from
 
 beforeAll(up, 15000);
 afterAll(down);
+/** Does the disk take "a.txt" and "A.txt" for one file? A Mac does, Linux does not. */
+const folds = (writeFileSync(join(home, "spelled"), ""), existsSync(join(home, "SPELLED")));
 const copies = join(data, "worktrees"),
   bring = async (name: string) => call("copyIn", { name, state: (await look(name)).state }),
   away = async (name: string) => call("copyAway", { name, state: (await look(name)).state }),
@@ -154,9 +156,10 @@ describe("bring in", () => {
     const before = [state(p), state(c.path)],
       l = await look(c.name);
     expect(l.no.why).toBe("way");
+    // Where "case.txt" and "Case.txt" are one file, the owner's is in the way. Where they are two, both stay.
     expect(l.no.files).toEqual(
       [
-        "Case.txt",
+        ...(folds ? ["Case.txt"] : []),
         "a.txt",
         "b.txt",
         "folder/notes.txt",
@@ -175,7 +178,7 @@ describe("bring in", () => {
     expect(readdirSync(join(home, "elsewhere"))).toEqual([]);
     expect(get(p, "result.dat")).toBe("hours of computing");
     // Out of the way, it goes in.
-    for (const f of ["fresh.txt", "case.txt", "result.dat", "folder", "sub", "tracked/new.dat", "link"])
+    for (const f of ["fresh.txt", ...(folds ? ["case.txt"] : []), "result.dat", "folder", "sub", "tracked/new.dat", "link"])
       rmSync(join(p, f), { recursive: true });
     git(p, "checkout", "-q", "--", ".");
     await bring(c.name);
@@ -187,7 +190,26 @@ describe("bring in", () => {
       null,
     ]);
     expect(get(p, "far.txt")).toBe("owner, far away from all of it\n");
+    if (!folds) expect([get(p, "case.txt"), get(p, "Case.txt")]).toEqual(["owner\n", "agent\n"]);
   }, 20000);
+  // Only where case counts can the owner have both. Git overwrites an ignored file without a word, so it has to be seen here.
+  test.skipIf(folds)(
+    "an ignored file that differs only in case from one that goes is seen",
+    async () => {
+      const p = project();
+      put(p, "table.dat", "rows\n");
+      git(p, "add", "-f", "table.dat");
+      git(p, "commit", "-qm", "table");
+      const c = await copyOf(p, "Another spelling");
+      git(c.path, "mv", "table.dat", "Table.dat");
+      commit(c.path, "agent");
+      put(p, "Table.dat", "hours of computing");
+      expect((await look(c.name)).no).toMatchObject({ why: "way", files: ["Table.dat"] });
+      expect(await refusal(bring(c.name))).toContain("in the way");
+      expect([get(p, "table.dat"), get(p, "Table.dat")]).toEqual(["rows\n", "hours of computing"]);
+    },
+    20000,
+  );
   test("work that is prepared for a commit stops a merge, but not a simple step forward", async () => {
     const p = project(),
       c = await copyOf(p, "Staged");

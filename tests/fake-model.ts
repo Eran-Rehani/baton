@@ -31,7 +31,17 @@ interface Step {
 function sorted(said: string): string {
   const { text } = JSON.parse(said.slice(said.indexOf("{")));
   return JSON.stringify({
-    entries: [{ as: "new", title: text.slice(0, 40), text, words: text, kind: "idea", category: "Local", setup: "Any model." }],
+    entries: [
+      {
+        as: "new",
+        title: text.slice(0, 40),
+        text,
+        words: text,
+        kind: "idea",
+        category: "Local",
+        setup: { class: "low-level", effort: "low", why: "a test" },
+      },
+    ],
   });
 }
 export async function startModels(

@@ -1,3 +1,4 @@
+import "./focus.ts";
 import { render } from "preact";
 import { useRef } from "preact/hooks";
 import { effect, signal } from "@preact/signals";
@@ -23,8 +24,11 @@ import { shut } from "./list.ts";
 import { setAccent, useLeaving } from "./look.ts";
 import { Control, PhoneFrame, Sessions, ThisPhone, startPhone } from "./Phone.tsx";
 import { HostStatusBar } from "./RemoteHost.tsx";
+import { OverviewPage } from "./Overview.tsx";
+import { Todo } from "./Todo.tsx";
 import { step } from "./Transcript.tsx";
 import { NEWS_OF } from "./Welcome.tsx";
+import { cmd, elsewhere, letter, onMac } from "./keys.ts";
 import {
   active,
   commands,
@@ -46,6 +50,7 @@ import {
   view,
   panelW,
   termAt,
+  isMacApp,
 } from "./store.ts";
 const Body = () => {
   const v = view.value;
@@ -70,6 +75,10 @@ const Body = () => {
       return <ConnectionView key={v.id} id={v.id} />;
     case "ideas":
       return <Ideas />;
+    case "todo":
+      return <Todo />;
+    case "overview":
+      return <OverviewPage />;
     case "idea":
       return <IdeaView key={v.id} id={v.id} chat={v.chat} />;
     case "insights":
@@ -194,7 +203,8 @@ commands.find = () => {
   if (!active.value) return void (palette.value = true);
   finding.value = finding.value === active.value ? null : active.value;
 };
-document.documentElement.classList.toggle("native", isNative);
+document.documentElement.classList.toggle("native", isMacApp);
+document.documentElement.classList.toggle("gtk", isNative && !isMacApp);
 effect(() => {
   const p = prefs.value;
   if (!p) return;
@@ -214,17 +224,24 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     return commands.terminal();
   }
-  if (e.metaKey && e.ctrlKey && e.key.toLowerCase() === "s" && !isNative) {
+  const other = elsewhere(e);
+  if (other) {
+    e.preventDefault();
+    return commands[other]();
+  }
+  if (onMac && e.metaKey && e.ctrlKey && e.key.toLowerCase() === "s" && !isNative) {
     e.preventDefault();
     return commands.sidebar();
   }
-  if (!isNative && e.metaKey && e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+  if (onMac && !isNative && e.metaKey && e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
     e.preventDefault();
     return commands[e.key === "ArrowUp" ? "prevTurn" : "nextTurn"]();
   }
-  if (isNative || !e.metaKey) return;
-  const k = e.key.toLowerCase(),
+  // Ctrl with Alt writes characters on many keyboards (AltGr), so it gives no orders.
+  if (isMacApp || !cmd(e) || (!onMac && e.altKey)) return;
+  const k = letter(e),
     m: Record<string, string> = {
+      ...(isNative ? { n: "new" } : {}), // a browser keeps this one for itself
       k: "palette",
       i: "inspector",
       ",": "settings",
@@ -236,6 +253,7 @@ document.addEventListener("keydown", (e) => {
       5: "systems",
       6: "connections",
       7: "ideas",
+      8: "todo",
       "[": "back",
       "]": "forward",
       "\\": "split",

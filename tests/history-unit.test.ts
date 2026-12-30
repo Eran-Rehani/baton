@@ -91,6 +91,8 @@ describe("history unit", () => {
       open: "Cleanly completed.",
       commits: ["abc1234"],
       resolves: ["claude-1:old-1"],
+      asks: [],
+      name: "",
     });
     expect(() => parseEntryResponse('{"title":"x","status":"bogus","done":"a","open":"b"}', allowed)).toThrow(/Invalid 'status'/);
   });

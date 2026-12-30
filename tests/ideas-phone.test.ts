@@ -6,9 +6,9 @@ import { sorterOn } from "./fake-sorter.ts";
 import { S, call, data, down, extra, home, th, until, up } from "./harness.ts";
 import { NAME, OWNER, PORT, network, pair, phone, said } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
+import { app, shows } from "./webkit.ts";
 
-const app = join(import.meta.dir, "../dist/Baton.app/Contents/MacOS/Baton"),
-  it = existsSync(app) ? test : test.skip;
+const it = shows ? test : test.skip;
 let p: Awaited<ReturnType<typeof phone>>, look: Awaited<ReturnType<typeof phone>>, px: Proxied, eye: Proxied;
 const titled = async (t: string): Promise<any> => {
   for (const at = Date.now(); Date.now() - at < 8000; await Bun.sleep(25)) {
@@ -92,7 +92,7 @@ test("a project from the phone: only in a folder that is known, never a new one,
   const u = await go({});
   await until(() => S.get(u)?.status === "idle");
   expect(S.get(u)).toMatchObject({ from: id, cwd: th, title: "Follow the comet" });
-  expect((await titled("Follow the comet")).stage).toBe("started");
+  expect((await titled("Follow the comet")).stage).toBe("done");
 });
 test("several as one project from the phone: only entries that are there, and not without end", async () => {
   const l = [await titled("Follow the comet"), await titled("clean the lens")],

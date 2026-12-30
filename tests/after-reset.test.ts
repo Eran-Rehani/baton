@@ -51,6 +51,21 @@ test("it says when, and then goes on", async () => {
   expect(await asked(u)).toBe(1);
   expect(plan(u, "fired")).toBeTruthy();
 });
+test("a week that is nearly used up does not hold it back, one that is used up does", async () => {
+  const H = 3600_000;
+  try {
+    // Refused by the 5-hour window. 2 % of the week are left, so it goes on after two seconds and not after 20 hours.
+    const u = await start("claude-2", "limit in 2, week at 98");
+    expect((await planned(u)).dueAt - Date.now()).toBeLessThan(3500);
+    await has(u, "You said " + AGAIN, 9000); // and when the time comes, the week does not put it off either
+    expect(await asked(u)).toBe(1);
+    const v = await start("claude-2", "limit in 2, week at 100");
+    expect((await planned(v)).dueAt - Date.now()).toBeGreaterThan(19 * H);
+    await call("cancelTrigger", { id: plan(v).id });
+  } finally {
+    await idle(await start("claude-2", "enough again, week at 5"));
+  }
+}, 25000);
 test("the owner is first: a message, Stop, the archive, or a no end the plan", async () => {
   const wait = async () => {
     const u = await start("claude-2", "limit in 3600");
@@ -183,4 +198,26 @@ it("the session shows it, and takes a no", async () => {
   expect(r.rows).toBe(1);
   expect(r.set).toContain("three times");
   expect(plan(u)).toBeUndefined();
+}, 40000);
+it("switched off, it offers the reset of the window that has stopped it, also when the week is nearly used up", async () => {
+  await call("prefs", { goOn: false });
+  try {
+    const u = await start("claude-2", "limit in 7200, week at 98");
+    await until(() => S.get(u)?.statusText === "Usage limit reached");
+    const r = await ui(`
+      baton.command("open", ${JSON.stringify(u)});
+      const l = await U(() => $$(".limit").find((x) => x.textContent.includes("After reset")));
+      R.text = l.querySelector("span").textContent;
+      B("After reset", l).click();
+      await U(() => $(".sheet .opt.on"));
+      R.on = $$(".sheet .opt.on b").map((x) => x.textContent);
+      R.all = $$(".sheet .opt b").map((x) => x.textContent);
+    `);
+    expect(r.text).toMatch(/^Limit reached, resets /);
+    expect(r.on).toEqual(["5-hour"]);
+    expect(r.all).toContain("Weekly");
+  } finally {
+    await call("prefs", { goOn: true });
+    await idle(await start("claude-2", "enough again, week at 5"));
+  }
 }, 40000);

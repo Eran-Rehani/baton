@@ -4,6 +4,7 @@ import { Btn } from "./bits.tsx";
 import { LateNote } from "./Cost.tsx";
 import { Icon } from "./icons.tsx";
 import { highlight } from "./markdown.ts";
+import { cmd, onMac } from "./keys.ts";
 import { act, asks, giveBack, guarded, mayAct, modal, palette, rpc, toast } from "./store.ts";
 import { Diff, Md } from "./Transcript.tsx";
 import { ago } from "./format.ts";
@@ -97,7 +98,7 @@ export function PendingCard({ s, p, keys }: { s: Session; p: Pending; keys?: boo
   useLayoutEffect(() => {
     if (!keys) return;
     const k = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.repeat || busy || elsewhere() || performance.now() - born.current < 500) return;
+      if (!cmd(e) || (!onMac && e.altKey) || e.repeat || busy || elsewhere() || performance.now() - born.current < 500) return;
       if (e.key === "Enter") {
         if (p.type === "question" ? full : first) {
           e.preventDefault();

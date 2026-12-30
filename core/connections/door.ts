@@ -1,7 +1,7 @@
 // The door for agents: a small MCP server on this Mac. Every session gets a key of its own that opens nothing but the tools below: the owner's
 // connected accounts, as far as their rules go; other agents that work for this one (team.ts); and a message to the owner. Hundreds of tools
 // stand behind the accounts; described in full they would fill a good part of every conversation, so an agent looks up what it needs.
-import { account } from "../config.ts";
+import { account, prefs } from "../config.ts";
 import { deliver } from "../away.ts";
 import type { Pass } from "../driver.ts";
 import * as hub from "../hub.ts";
@@ -45,9 +45,12 @@ const intro = (p: Pass) =>
       ? [
           "OTHER AGENTS CAN WORK FOR YOU, at the same time as you: any of the user's accounts and models, the subscription you run on yourself as well as the others, another model family too, each at the effort you choose. " +
             "Decide this yourself, the user need not ask for it. Do it when a task has separate directions that do not depend on each other, when a long side job would hold you up, or when another model family should try or check something independently. " +
-            "Do not do it for what you finish faster yourself. A strong model with high effort for hard reasoning, a small one for simple work. Choose by what the part needs and by how much is left; that an account is not yours is no reason to prefer it. " +
+            "Do not do it for what you finish faster yourself. " +
+            (prefs.team.mid ? "" : "A strong model with high effort for hard reasoning, a small one for simple work. ") +
+            "Choose by what the part needs and by how much is left; that an account is not yours is no reason to prefer it. " +
             '"agents" shows who is available, "start_agent" starts one, "wait_for_agents" brings the answers. An agent knows nothing of your conversation, so its task has to be complete. ' +
             'Agents that change files in the same folder need different files, or "separate_copy". The user sees each of them and may write to it. You stay responsible: check what they report.',
+          ...team.thrift(),
           ...onlyWith(),
         ]
       : []),

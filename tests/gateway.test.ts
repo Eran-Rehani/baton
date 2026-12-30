@@ -3,11 +3,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeTailscale } from "./phone-proxy.ts";
-import { S, call, data, down, extra, h, has, home, idle, items, start, th, until, up } from "./harness.ts";
+import { S, call, data, down, extra, gate, h, has, home, idle, items, start, th, until, up } from "./harness.ts";
 
 const NAME = "mac.tail0.ts.net",
   OWNER = "owner@example.org",
-  PORT = 47700 + Math.floor(Math.random() * 200),
+  PORT = gate(47700, 200),
   URL_ = `http://127.0.0.1:${PORT}`,
   net = join(home, "net.json"),
   calls = join(home, "tailscale.log"),
@@ -137,7 +137,7 @@ test("what a phone sees: no settings secrets, no paths of programs, no process n
 });
 test("what a phone cannot do", async () => {
   const u = "claude-work:" + h.main;
-  for (const m of "terminal tty term termIn termSize termEnd prefs account ui quit quotabar reveal openPath exportMd check verdict status phones phonesOn pairStart phoneSet phoneRemove constructor __proto__ toString".split(
+  for (const m of "terminal tty term termIn termSize termEnd prefs account ui quit quotabar reveal openPath pathsThere exportMd check verdict status phones phonesOn pairStart phoneSet phoneRemove constructor __proto__ toString".split(
     " ",
   ))
     expect(await refused(p.ask(m, { uid: u, id: "compute", path: "/etc" }))).toBe("This works on the Mac only");

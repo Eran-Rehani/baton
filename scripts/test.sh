@@ -1,14 +1,41 @@
 #!/bin/bash
 # All tests, each file in its own process, several at a time. No model, no network, no real account. Usage: test.sh [name …], JOBS=8 test.sh
+# On Linux: apt install xvfb python3-gi-cairo, besides what the window needs. The pages are shown on a screen that nobody sees.
 cd "$(dirname "$0")/.." || exit 1
 . scripts/env.sh
 export BUN T
 T=$(mktemp -d)
 rc=0
+MAC=
+if [ "$(uname)" = Linux ]; then
+  # What installs, moves and updates the app of a Mac.
+  MAC="host installer move updates-ui"
+  # History leaves out what lies in /tmp, on purpose. So the homes of the tests lie elsewhere.
+  TMPDIR=$(mktemp -d /var/tmp/baton-tests-XXXXXX)
+  export TMPDIR
+  SCREEN=
+  trap '[ -z "$SCREEN" ] || kill "$SCREEN" 2>/dev/null; rm -rf "$TMPDIR"' EXIT
+  if command -v Xvfb >/dev/null; then
+    # Not with xvfb-run: a function that bash has exported does not get through it.
+    Xvfb -displayfd 8 -screen 0 1600x1200x24 8>"$T/screen" >/dev/null 2>&1 &
+    SCREEN=$!
+    for _ in $(seq 50); do
+      [ ! -s "$T/screen" ] || break
+      sleep 0.1
+    done
+    export DISPLAY=":$(cat "$T/screen")"
+    unset WAYLAND_DISPLAY
+  else
+    unset DISPLAY WAYLAND_DISPLAY
+    echo "Without Xvfb the tests of the interface are left out."
+  fi
+fi
 "$BUN" x tsc -p . >"$T/types" 2>&1 || { rc=1; cat "$T/types"; }
 # Without names all of them; the long ones begin first, so that none of them is left over at the end.
 if [ $# -gt 0 ]; then FILES=("${@/%/.test.ts}"); else FILES=($(ls -d tests/{copies,overleaf,going}*.test.ts tests/*-ui.test.ts tests/*.test.ts | awk '!had[$0]++')); fi
 FILES=("${FILES[@]##*/}")
+for m in $MAC; do FILES=("${FILES[@]/#$m.test.ts/}"); done
+FILES=($(printf '%s\n' "${FILES[@]}"))
 one() {
   "$BUN" test --timeout 20000 "tests/$1" >"$T/$1" 2>&1
   echo $? >"$T/$1.rc"

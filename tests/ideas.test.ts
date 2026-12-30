@@ -70,7 +70,7 @@ describe("sorting", () => {
     expect(readdirSync(q.cwd)).toEqual([]);
     expect(q.env).toBe("1");
     const arg = (n: string) => q.args[q.args.indexOf(n) + 1];
-    expect([arg("--model"), arg("--effort"), arg("--tools"), arg("--permission-mode")]).toEqual(["haiku", "low", "", "plan"]);
+    expect([arg("--model"), arg("--effort"), arg("--tools"), arg("--permission-mode")]).toEqual(["haiku", "low", "", "manual"]);
     for (const f of ["--no-session-persistence", "--safe-mode", "--strict-mcp-config"]) expect(q.args).toContain(f);
     expect(q.args).not.toContain("--mcp-config");
     expect((await call("ideaRaw", { id: a.words[0].pour })).text).toContain("todo call the bank #Money\nDoes");
@@ -122,15 +122,16 @@ describe("sorting", () => {
     const n = asked().length;
     await call("ideaPour", { text: "bare walls" });
     expect((await titled("bare walls")).setup).toBe(TAKES);
-    expect(asked().at(-1).text).toContain('"setup" has to be a text');
+    expect(asked().at(-1).text).toContain('"setup" has to be an object');
     await call("ideaPour", { text: "bare always" });
     const i = await titled("bare always");
     expect([i.setup, asked().length - n]).toEqual(["", 4]);
     await call("ideaSetup", { id: i.id });
-    expect((await titled("bare always")).setup).toBe("A low-level model can be used for bare always, on high effort.");
+    expect((await titled("bare always")).setup).toBe("low-level · high · for bare always");
     const q = asked().at(-1);
     expect(q.text).toStartWith("Say what this takes:");
     expect(q.args[q.args.indexOf("--system-prompt") + 1]).toContain('"low-level", "mid-tier" or "SOTA"');
+    expect(q.args[q.args.indexOf("--system-prompt") + 1]).toContain("# Class and effort for a task"); // the guide goes along
     // The owner's own words about it stand, also when the entry grows.
     await call("ideaSet", { id: i.id, set: { setup: " Any model " } });
     await call("ideaPour", { text: "bare always: and the ceiling" });
@@ -460,10 +461,24 @@ describe("from a thought to a project", () => {
       text: "New text Only for hot stars.",
       kind: "idea",
       step: "Write down three numbers",
-      setup: "A SOTA model is needed now, on highest effort.",
-      open: ["What does it cost?"],
+      setup: "SOTA · max · it is needed now",
+      open: ["a", "b", "What does it cost?"], // what was open and is not answered stays
     });
     expect(x.notes.at(-1)).toMatchObject({ by: "Haiku 5", text: "It has become smaller." });
+    // The mark of the list: from the first proposal that was used, and talking once more takes nothing back.
+    expect(x.agreed).toBeGreaterThan(0);
+    const { agreed } = x;
+    await call("ideaSet", { id: i.id, set: { open: ["What does it cost?", "For how long?"] } });
+    await call("send", { uid: u, text: "forget the rest" });
+    await has(u, "You said forget the rest");
+    expect(await titled(x.title)).toMatchObject({ agreed, open: ["What does it cost?", "For how long?"] });
+    await call("ideaRewrite", { id: i.id }); // it leaves one out, is asked, and leaves it out again
+    expect(asked().at(-1).text).toContain("For how long?");
+    expect((await titled(x.title)).rewrite.open).toEqual(["For how long?", "What does it cost?"]);
+    await call("ideaSettle", { id: i.id, use: true });
+    expect((await titled(`${x.title}, thought through`)).agreed).toBeGreaterThan(agreed);
+    const { title, text, decided } = x;
+    await call("ideaSet", { id: i.id, set: { title, text, decided, open: ["What does it cost?"] } }); // as it was, for what follows
   }, 20000);
   test("a project in a new folder, which is made only when it starts, and goes again when nothing starts", async () => {
     const i = await titled("Two temperatures, thought through"),
@@ -496,7 +511,7 @@ describe("from a thought to a project", () => {
     const u = await go({ make: true });
     await idle(u);
     expect(existsSync(b.fresh)).toBe(true);
-    expect(await titled(i.title)).toMatchObject({ stage: "started", session: u });
+    expect(await titled(i.title)).toMatchObject({ stage: "done", session: u }); // sent is done
     expect(S.get(u)).toMatchObject({ cwd: b.fresh, title: i.title, account: "claude-2" });
     expect(S.get(u).idea).toBeUndefined();
     expect(S.get(u).from).toBe(i.id);

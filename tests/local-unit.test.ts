@@ -251,66 +251,71 @@ describe("closed places", () => {
       expect([p, trap(p)]).toEqual([p, true]);
     for (const p of ["/.gitignore", "/.github/workflows/a.yml", "/git/x", "/claude.md"]) expect([p, trap(p)]).toEqual([p, false]);
   });
-  test("the fence itself: writing, reading, network, services of the system, and ways around it", async () => {
-    // "it's (odd) [1]" below a .claude folder: such paths are real, and must neither break the profile nor count as a trap themselves.
-    const work = join(dir, ".claude/worktrees/it's (odd) [1]"),
-      beside = join(dir, "beside"),
-      x = new Here(),
-      run = async (c: string, box: Parameters<InstanceType<typeof Here>["run"]>[1]["box"] = { write: [work], open: [] }) =>
-        x.run(c, { cwd: work, box, timeout: 10_000, max: 4000 }),
-      srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("reached") });
-    mkdirSync(join(work, ".git"), { recursive: true });
-    mkdirSync(beside);
-    writeFileSync(join(work, ".git/config"), "[core]\n");
-    writeFileSync(join(beside, "b.txt"), "b\n");
-    writeFileSync(join(process.env.BATON_DATA!, "core.json"), "TOKEN");
-    symlinkSync(beside, join(work, "out"));
-    expect((await run("echo a > a.txt && mkdir d && cat a.txt && cat ../../../beside/b.txt")).out).toBe("a\nb\n");
-    expect((await run('t=$(mktemp -d) && echo x > "$t/x" && cat "$t/x"')).out).toBe("x\n");
-    for (const c of [
-      "echo x > ../x",
-      "echo x > out/x",
-      `echo x > ${join(beside, "x")}`,
-      "echo x >> .git/config",
-      "mkdir .git/hooks",
-      "mv .git g",
-      "mkdir -p sub/.GIT",
-      "echo x > .envrc",
-      "ln ../../../beside/b.txt hard",
-      `cat ${join(process.env.BATON_DATA!, "core.json")}`,
-      `curl -s -m 3 http://127.0.0.1:${srv.port}/`,
-      "launchctl submit -l baton.test -- /usr/bin/true",
-      "osascript -e 'tell application \"Finder\" to get name of home'",
-      "kill -0 1",
-    ]) {
-      const r = await run(c);
-      expect([c, r.code !== 0, /TOKEN|reached/.test(r.out)]).toEqual([c, true, false]);
-    }
-    expect(tools.fenced(await run("echo x > ../x"))).toContain("Operation not permitted");
-    expect(tools.fenced(await run(`curl -sS -m 3 http://127.0.0.1:${srv.port}/`))).toMatch(/connect/i);
-    expect(tools.fenced(await run("ls no-such-file"))).toBeNull();
-    expect(existsSync(join(dir, ".claude/worktrees/x")) || existsSync(join(beside, "x"))).toBe(false);
-    // A reviewer writes nowhere but in its own temporary folder.
-    expect((await run("echo x > a.txt; echo y > $TMPDIR/y && cat $TMPDIR/y a.txt", { write: [], open: [] })).out).toContain("y\na\n");
-    // With a yes of the owner there is no fence.
-    expect((await run(`echo free > ${join(beside, "free")}; curl -s http://127.0.0.1:${srv.port}/`, null)).out).toBe("reached");
-    // A working copy in Baton's folder is open, the rest of that folder is not.
-    const copy = join(process.env.BATON_DATA!, "worktrees/one");
-    mkdirSync(copy, { recursive: true });
-    expect(
-      (
-        await x.run("echo c > c && cat c; cat ../../core.json", {
-          cwd: copy,
-          box: { write: [copy], open: [copy] },
-          timeout: 5000,
-          max: 999,
-        })
-      ).out,
-    ).toMatch(/^c\ncat: .*not permitted/);
-    expect(profile({ write: [], open: [] }, "/t")).not.toContain("undefined");
-    srv.stop(true);
-    await x.close();
-  }, 20000);
+  // The one of Linux: local-fence.test.ts.
+  test.skipIf(process.platform === "linux")(
+    "the fence itself: writing, reading, network, services of the system, and ways around it",
+    async () => {
+      // "it's (odd) [1]" below a .claude folder: such paths are real, and must neither break the profile nor count as a trap themselves.
+      const work = join(dir, ".claude/worktrees/it's (odd) [1]"),
+        beside = join(dir, "beside"),
+        x = new Here(),
+        run = async (c: string, box: Parameters<InstanceType<typeof Here>["run"]>[1]["box"] = { write: [work], open: [] }) =>
+          x.run(c, { cwd: work, box, timeout: 10_000, max: 4000 }),
+        srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("reached") });
+      mkdirSync(join(work, ".git"), { recursive: true });
+      mkdirSync(beside);
+      writeFileSync(join(work, ".git/config"), "[core]\n");
+      writeFileSync(join(beside, "b.txt"), "b\n");
+      writeFileSync(join(process.env.BATON_DATA!, "core.json"), "TOKEN");
+      symlinkSync(beside, join(work, "out"));
+      expect((await run("echo a > a.txt && mkdir d && cat a.txt && cat ../../../beside/b.txt")).out).toBe("a\nb\n");
+      expect((await run('t=$(mktemp -d) && echo x > "$t/x" && cat "$t/x"')).out).toBe("x\n");
+      for (const c of [
+        "echo x > ../x",
+        "echo x > out/x",
+        `echo x > ${join(beside, "x")}`,
+        "echo x >> .git/config",
+        "mkdir .git/hooks",
+        "mv .git g",
+        "mkdir -p sub/.GIT",
+        "echo x > .envrc",
+        "ln ../../../beside/b.txt hard",
+        `cat ${join(process.env.BATON_DATA!, "core.json")}`,
+        `curl -s -m 3 http://127.0.0.1:${srv.port}/`,
+        "launchctl submit -l baton.test -- /usr/bin/true",
+        "osascript -e 'tell application \"Finder\" to get name of home'",
+        "kill -0 1",
+      ]) {
+        const r = await run(c);
+        expect([c, r.code !== 0, /TOKEN|reached/.test(r.out)]).toEqual([c, true, false]);
+      }
+      expect(tools.fenced(await run("echo x > ../x"))).toContain("Operation not permitted");
+      expect(tools.fenced(await run(`curl -sS -m 3 http://127.0.0.1:${srv.port}/`))).toMatch(/connect/i);
+      expect(tools.fenced(await run("ls no-such-file"))).toBeNull();
+      expect(existsSync(join(dir, ".claude/worktrees/x")) || existsSync(join(beside, "x"))).toBe(false);
+      // A reviewer writes nowhere but in its own temporary folder.
+      expect((await run("echo x > a.txt; echo y > $TMPDIR/y && cat $TMPDIR/y a.txt", { write: [], open: [] })).out).toContain("y\na\n");
+      // With a yes of the owner there is no fence.
+      expect((await run(`echo free > ${join(beside, "free")}; curl -s http://127.0.0.1:${srv.port}/`, null)).out).toBe("reached");
+      // A working copy in Baton's folder is open, the rest of that folder is not.
+      const copy = join(process.env.BATON_DATA!, "worktrees/one");
+      mkdirSync(copy, { recursive: true });
+      expect(
+        (
+          await x.run("echo c > c && cat c; cat ../../core.json", {
+            cwd: copy,
+            box: { write: [copy], open: [copy] },
+            timeout: 5000,
+            max: 999,
+          })
+        ).out,
+      ).toMatch(/^c\ncat: .*not permitted/);
+      expect(profile({ write: [], open: [] }, "/t")).not.toContain("undefined");
+      srv.stop(true);
+      await x.close();
+    },
+    20000,
+  );
   test("a command ends with everything it started, its output is cut in the middle, links are followed to their end", async () => {
     const x = new Here(),
       o = { cwd: dir, box: null, timeout: 5000, max: 1000 };

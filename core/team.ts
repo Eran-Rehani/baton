@@ -3,14 +3,14 @@
 // more than its lead may, and what needs the owner's yes is not decided here: it is refused, and the lead is told what to ask for.
 import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { atReserve } from "./advice.ts";
+import { atReserve, isSmall } from "./advice.ts";
 import { account, accounts, prefs } from "./config.ts";
 import { moved, pass } from "./anew.ts";
 import * as hub from "./hub.ts";
 import { folderVerdict, isMetered, missing, onlyWith } from "./policy.ts";
 import { quotaOf, rank } from "./quota.ts";
 import * as relay from "./relay.ts";
-import type { Access, Account, Session } from "./types.ts";
+import type { Access, Account, ModelInfo, Session } from "./types.ts";
 import { clip, expand, log, now, oneLine, tilde, within } from "./util.ts";
 
 /** What the lead is told when something cannot be done. Not a fault. */
@@ -24,7 +24,7 @@ const LEVELS: Access[] = ["plan", "ask", "edits", "auto", "full"];
 const PER_DAY = 40, // agents of one lead
   WAKES = 8, // times in a row that results wake a lead without a word of the owner
   SHOWN = 24_000; // characters of one answer
-const busy = (s: Session) => s.status === "working" || s.status === "waiting" || s.status === "starting" || s.queue.length > 0;
+export const busy = (s: Session) => s.status === "working" || s.status === "waiting" || s.status === "starting" || s.queue.length > 0;
 /** The agents of a session, the oldest first. */
 export const team = (lead: string): Session[] =>
   hub
@@ -52,6 +52,23 @@ const leader = (uid: string): Session => {
   return s;
 };
 
+// ---------------------------------------------------------------- the owner's wish for middle models
+/** The families that the owner has named, so that a new version of one needs no change here. */
+const MID: Partial<Record<Account["provider"], RegExp>> = { claude: /\bsonnet\b/i, codex: /\bsol\b/i, acp: /\bneon\b/i };
+const isMid = (a: Account, m: { id: string; name?: string }) => !!MID[a.provider]?.test(`${m.id} ${m.name || ""}`);
+/** The one to take on this account: providers put their newest first. */
+const midOf = (a: Account) => hub.capsOf(a.id)?.models.find((m) => isMid(a, m) && !isMetered(a, m.id));
+/** What a lead is told while the switch is on. It is advice: begin() refuses nothing because of it. */
+export const thrift = (): string[] =>
+  prefs.team.mid
+    ? [
+        "THE USER WANTS MID-TIER MODELS FOR YOUR AGENTS: Sonnet, Sol or Neon. They do nearly as well as the strongest ones for about half the price. " +
+          'Always name the model when you start one: without it an agent gets the default of its account, which may be a stronger one. The same holds for helpers of your own, such as those of Claude Code\'s "Agent" tool. ' +
+          "Go higher only for a novel derivation, such as new physics, or for designing delicate code, and then tell the user in one sentence why. " +
+          "That a part is long, important or a review is no such reason: give the mid-tier model more effort instead. A smaller model is fine for simple parts. A model that the user asks for comes before all this.",
+      ]
+    : [];
+
 // ---------------------------------------------------------------- who is there
 const fits = (a: Account, q: string) => {
   const w = q.trim().toLowerCase();
@@ -78,6 +95,7 @@ const left = (a: Account) => {
 function describe(a: Account, cwd: string, own: boolean): string {
   const c = hub.capsOf(a.id),
     m = (c?.models || []).filter((x) => !isMetered(a, x.id)).slice(0, 14),
+    mid = prefs.team.mid ? midOf(a) : undefined,
     why = hindrance(a, cwd);
   const who = `- ${a.id} (${a.label})${own ? ", the subscription you run on yourself" : ""}`;
   if (why) return `${who}: not now, ${why}`;
@@ -85,7 +103,7 @@ function describe(a: Account, cwd: string, own: boolean): string {
     `${who}${left(a) ? `: ${left(a)}` : ""}`,
     ...m.map((x) => {
       const e = x.efforts?.length ? ` [effort: ${x.efforts.join(", ")}]` : "";
-      return `    ${x.id}${x.name && x.name !== x.id ? ` = ${x.name}` : ""}${e}${x.desc ? `: ${clip(oneLine(x.desc, 90), 90)}` : ""}`;
+      return `    ${x.id}${x.name && x.name !== x.id ? ` = ${x.name}` : ""}${x.id === mid?.id ? " (mid-tier, take this one)" : ""}${e}${x.desc ? `: ${clip(oneLine(x.desc, 90), 90)}` : ""}`;
     }),
   ].join("\n");
 }
@@ -115,9 +133,10 @@ export function overview(uid: string): string {
   return [
     `At most ${prefs.team.most} of your agents work at the same time; ${mine.filter(busy).length} do now.`,
     "",
-    "Who can take work in this folder, your own subscription like the others. What expires first stands first; use a small model or a low effort for simple parts:",
+    `Who can take work in this folder, your own subscription like the others. What expires first stands first${prefs.team.mid ? "" : "; use a small model or a low effort for simple parts"}:`,
     ...l.map((a) => describe(a, s.cwd, a.id === s.account)),
     ...onlyWith(),
+    ...thrift(),
     ...(mine.length ? ["", "Your agents:", ...mine.map((x) => `- ${named(x)}: ${state(x)}`)] : []),
   ].join("\n");
 }
@@ -134,9 +153,22 @@ export interface Order {
   folder?: unknown;
 }
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-/** The level of a new agent: what the owner chose for its account, but never above the lead, and never without any question. */
-export const levelFor = (lead: string, own?: Access): Access =>
-  LEVELS[Math.min(Math.max(0, LEVELS.indexOf((lead || "ask") as Access)), LEVELS.indexOf(own ?? "ask"), LEVELS.indexOf("auto"))];
+/**
+ * The level of a new agent: that of its lead, so that nobody is asked about what the lead may do without a question. The owner can set a lower one
+ * for its account, and no agent of an agent works without any check. A model on the owner's own machine is easily talked into things, so it asks
+ * unless the owner has chosen otherwise.
+ */
+export const levelFor = (lead: string, a: Pick<Account, "provider">, own?: Access): Access => {
+  const top = Math.max(0, LEVELS.indexOf((lead || "ask") as Access));
+  return LEVELS[Math.min(top, own ? LEVELS.indexOf(own) : a.provider === "local" ? LEVELS.indexOf("ask") : top, LEVELS.indexOf("auto"))];
+};
+/** The same for one that only reads. Codex can stay in its read-only sandbox at "auto" as well, and then does not ask the owner. */
+const readingLevel = (lead: string, a: Account, own?: Access): Access =>
+  a.provider === "codex" && levelFor(lead, a, own) === "auto"
+    ? "auto"
+    : a.provider === "acp" && lead === "plan"
+      ? "plan" // it cannot be kept from writing, it only asks: so it gets no more than the lead has
+      : relay.reads(a);
 const line = new Map<string, Promise<unknown>>();
 /** One after the other, also when an agent asks for several at the same moment: each has to know the names and the number of those before. */
 function inLine<T>(uid: string, f: () => Promise<T>): Promise<T> {
@@ -188,12 +220,8 @@ async function begin(uid: string, o: Order): Promise<string> {
         title,
         model: m?.id,
         effort,
-        // Claude and Codex can be kept from writing whatever their level is. The others only ask, so they get no more than the lead has.
-        access: !reads
-          ? levelFor(s.access, prefs.defaults[a.id]?.access)
-          : a.provider === "acp" && s.access === "plan"
-            ? "plan"
-            : relay.reads(a),
+        // Claude and Codex can be kept from writing whatever their level is.
+        access: (reads ? readingLevel : levelFor)(s.access, a, prefs.defaults[a.id]?.access),
         readOnly: reads || undefined,
         worktree: o.separate_copy === true && !reads,
         lead: uid,
@@ -208,6 +236,8 @@ async function begin(uid: string, o: Order): Promise<string> {
       );
     throw e;
   }
+  const runs = m || caps?.models.find((x) => x.id === model(a)) || { id: model(a) },
+    higher = prefs.team.mid && !!midOf(a) && !isMid(a, runs) && !isSmall(runs as ModelInfo);
   hub.rename(kid, title); // otherwise the list would show Baton's first line
   relay.link("team", uid, kid, { nick });
   const k = hub.view(kid)!;
@@ -215,6 +245,11 @@ async function begin(uid: string, o: Order): Promise<string> {
     `Started ${named(k)}${reads ? ", reading only" : ""}.`,
     ...(k.cwd !== cwd
       ? [`It works in its own copy: ${k.cwd} (branch ${k.branch || "baton/…"}). Merge that yourself after checking it.`]
+      : []),
+    ...(higher
+      ? [
+          "It does not run on one of the mid-tier models that the user wants for agents. If you have not said why, tell the user in one sentence.",
+        ]
       : []),
     'It works on its own now. Go on with your part; "wait_for_agents" brings its answer. If you end your turn, Baton brings you the answers when all are done.',
   ].join("\n");
@@ -225,6 +260,7 @@ const RULES = [
   "You work for another agent that is busy with a larger job of the user in this folder; the text above is your part of it.",
   "Others may work in the folder at the same time: change only what your part needs, and leave the rest as it is.",
   "The user can see this session and may write to you; what the user says comes first.",
+  "When you find something that matters, say it in a sentence right away, with its numbers: the user may ask how far you are before you are done.",
   "End with a report for that agent: what you found or did, how you checked it, and what is still open or uncertain.",
 ].join("\n");
 /** The folder under its real name: neither ".." nor a link leads out of the lead's own. */

@@ -5,19 +5,22 @@
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { byExpiry, outlook, type Outlook } from "./advice.ts";
+import { ASKS_FIELD, ASKS_RULES, readAsks, same } from "./asks.ts";
 import { LARGE, life, thousands } from "./cache.ts";
 import { account, accounts, prefs } from "./config.ts";
 import { db, kv } from "./db.ts";
 import { changed, framed } from "./digest.ts";
 import * as hub from "./hub.ts";
 import { ideaOf } from "./ideas.ts";
+import * as names from "./names.ts";
+import { KEEPING, NAMING, readName } from "./naming.ts";
 import { NoAnswer, once } from "./oneshot.ts";
 import { folderVerdict, isMetered, missing, unasked } from "./policy.ts";
 import { quotaOf, quotas, reserved } from "./quota.ts";
 import * as relay from "./relay.ts";
 import { holding as sleepHolding } from "./sleep.ts";
 import { isSpent } from "./spare.ts";
-import type { Account, HistoryEntry, HistoryState, HistoryStatus, Item, ModelInfo, Session } from "./types.ts";
+import type { Account, HistoryAsk, HistoryEntry, HistoryState, HistoryStatus, Item, ModelInfo, Session } from "./types.ts";
 import { DATA, HOME, QUIET, clip, ensureDir, log, now, oneLine, rid, tilde } from "./util.ts";
 import { bare } from "./wording.ts";
 
@@ -46,8 +49,10 @@ Return ONLY a single JSON object (no markdown fences, no commentary) with this s
   "status": "done | open-next-steps | waiting-on-user | paused-or-interrupted | superseded | idea-started | idea-unstarted | one-off",
   "done": "1-3 crisp sentences naming concrete findings, decisions, commits/versions, or key files/artifacts.",
   "open": "Exact stopping point: unresolved items, deferred follow-ups, pending user decisions, running timers/jobs, blockers, or 'Cleanly completed; no open threads.'",
+  ${ASKS_FIELD},
   "commits": ["optional short git hashes mentioned, e.g. 6f325a7"],
-  "resolves": ["optional UIDs from RELATED OPEN ENTRIES whose open thread this session clearly completed"]
+  "resolves": ["optional UIDs from RELATED OPEN ENTRIES whose open thread this session clearly completed"],
+  "name": "only if a CURRENT NAME is given: \"\" to keep it, otherwise a new one"
 }
 
 Status rules:
@@ -63,7 +68,13 @@ Status rules:
 Strict rules:
 - Write ONLY facts present in the digest. Never invent commits, paths, or open threads.
 - If an EXISTING HISTORY ENTRY is provided with NEW ACTIVITY, preserve earlier completed milestones while updating the entry and stopping point with the new activity.
-- In "resolves", include ONLY exact UIDs listed under RELATED OPEN ENTRIES that this session genuinely completed.`;
+- In "resolves", include ONLY exact UIDs listed under RELATED OPEN ENTRIES that this session genuinely completed.
+
+${ASKS_RULES}
+
+"name" is what the session is called in the person's list. It is not the title of the entry.
+${KEEPING}
+${NAMING}`;
 
 // ---------------------------------------------------------------- personal Claude model picker (shared with suggest.ts)
 const resting = new Map<string, number>();
@@ -222,7 +233,9 @@ export function allEntries(): HistoryEntry[] {
   return (db.query("SELECT * FROM history ORDER BY updated DESC").all() as any[]).map(parseRow);
 }
 
+/** Counts the changes, for those who keep something made of the entries. */ export let changes = 0;
 export function saveEntry(e: HistoryEntry) {
+  changes++;
   const { uid, updated, summarizedAt, itemsCount, status, project, title, ...rest } = e;
   db.query(
     "INSERT INTO history(uid,updated,summarizedAt,itemsCount,status,project,title,data) VALUES(?,?,?,?,?,?,?,?) " +
@@ -232,6 +245,7 @@ export function saveEntry(e: HistoryEntry) {
 }
 
 export function deleteEntry(uid: string) {
+  changes++;
   db.query("DELETE FROM history WHERE uid=?").run(uid);
 }
 
@@ -318,6 +332,12 @@ export function writeHistoryFile(entries = allEntries()) {
   renameSync(tmp, HISTORY_FILE);
 }
 
+/** What the owner has ticked off or put away of a session. todo.ts knows. */
+let settledOf: (uid: string) => { text: string; at: number; done: boolean }[] = () => [];
+export const setSettled = (f: typeof settledOf) => {
+  settledOf = f;
+};
+
 // ---------------------------------------------------------------- digest formatting (pure, never includes pictures)
 function linkLines(s: Session): string[] {
   const out: string[] = [];
@@ -392,6 +412,7 @@ export function buildSessionDigest(
     `HISTORY ENTRY REQUEST`,
     `SESSION UID: ${s.uid}`,
     `TITLE: ${s.title}`,
+    ...[names.current(s)].filter((x) => !!x).map(String),
     `ACCOUNT / MODEL: ${s.account} / ${s.model || "default"} (origin: ${s.origin || "external"})`,
     `CANONICAL PROJECT: ${tilde(project)} (session cwd: ${tilde(s.cwd)})`,
     `DATES: ${fmtDate(s.created)} → ${fmtDate(s.updated)}`,
@@ -412,6 +433,7 @@ export function buildSessionDigest(
     }
   }
 
+  const settled = settledOf(s.uid).slice(-8);
   if (isIncremental && prev) {
     head.push("\n--- EXISTING HISTORY ENTRY (preserve earlier milestones, update with new activity below) ---");
     head.push(`Title: ${prev.title}`);
@@ -419,7 +441,12 @@ export function buildSessionDigest(
     head.push(`What was done: ${prev.done}`);
     head.push(`Where it left off: ${prev.open}`);
     if (prev.commits?.length) head.push(`Commits: ${prev.commits.join(", ")}`);
+    const waits = (prev.asks || []).filter((a) => !settled.some((x) => same(x.text, a.do)));
+    if (waits.length)
+      head.push("WAITING ON THE USER SO FAR:", ...waits.map((a) => `- ${a.do}${a.due ? ` (due ${a.due.replace("T", " ")})` : ""}`));
   }
+  if (settled.length)
+    head.push("\n--- SETTLED BY THE USER ---", ...settled.map((x) => `- ${x.text} (${x.done ? "done" : "not wanted"}, ${fmtDate(x.at)})`));
 
   const body: string[] = [isIncremental ? "\n--- NEW USER PROMPTS ---" : "\n--- USER PROMPTS ---"];
   const pickUsers = users.length <= 6 ? users : [...users.slice(0, 2), ...users.slice(-4)];
@@ -459,7 +486,17 @@ function extractJson(raw: string): any {
 export function parseEntryResponse(
   raw: string,
   allowedResolves: Set<string>,
-): { title: string; status: HistoryStatus; done: string; open: string; commits: string[]; resolves: string[] } {
+  /** What the model was given: a deadline has to stand in it. */ source = "",
+): {
+  title: string;
+  status: HistoryStatus;
+  done: string;
+  open: string;
+  commits: string[];
+  resolves: string[];
+  asks: HistoryAsk[];
+  name: string;
+} {
   const o = extractJson(raw);
   if (!o || typeof o !== "object" || Array.isArray(o)) throw new Error("Response must be a JSON object");
   const title = oneLine(String(o.title || ""), 110);
@@ -479,7 +516,8 @@ export function parseEntryResponse(
   const resolves: string[] = Array.isArray(o.resolves)
     ? [...new Set<string>((o.resolves as unknown[]).map((x) => String(x).trim()).filter((x) => allowedResolves.has(x)))]
     : [];
-  return { title, status, done: clip(done, 900), open: clip(open, 700), commits, resolves };
+  const asks = status === "superseded" ? [] : readAsks(o.asks, source, now());
+  return { title, status, done: clip(done, 900), open: clip(open, 700), commits, resolves, asks, name: readName(o.name) };
 }
 
 // ---------------------------------------------------------------- summarizing one session
@@ -520,7 +558,7 @@ export async function summarizeSession(uid: string, force = false): Promise<Hist
   }
 
   const allowedResolves = new Set(relatedOpen.map((e) => e.uid));
-  const modelPref = prefs.history?.sweepModel || "haiku";
+  const modelPref = prefs.history?.sweepModel || "sonnet";
   const tried = new Set<string>();
   let lastErr = "No personal Claude subscription available for History";
 
@@ -539,7 +577,7 @@ export async function summarizeSession(uid: string, force = false): Promise<Hist
           system: HISTORY_SYSTEM,
           text: digest.text,
         },
-        (ans) => parseEntryResponse(ans, allowedResolves),
+        (ans) => parseEntryResponse(ans, allowedResolves, digest.text),
       );
 
       const mergedCommits = [...new Set([...(prev?.commits || []), ...parsed.commits])].slice(0, 12);
@@ -568,10 +606,12 @@ export async function summarizeSession(uid: string, force = false): Promise<Hist
         resolves: mergedResolves,
         done: parsed.done,
         open: parsed.open,
+        asks: parsed.asks,
         by: `${m.name} · ${a.label}`,
       };
       saveEntry(entry);
       writeHistoryFile();
+      names.take(s.uid, parsed.name); // the entry knows its session by the id, so another name changes nothing in it
       await maybeCompactWarm(s.uid);
       return entry;
     } catch (e) {
@@ -687,7 +727,7 @@ export async function updateHistory(
 ): Promise<HistoryState> {
   if (activeJob) return activeJob;
   const list = staleCandidates(opts);
-  if (!list.length) {
+  if (!list.length && !names.unnamed()) {
     lastErr = undefined;
     if (!existsSync(HISTORY_FILE) && allEntries().length) writeHistoryFile();
     emitState();
@@ -695,7 +735,7 @@ export async function updateHistory(
   }
 
   // Verify at least one personal Claude account is available before entering busy state.
-  const probe = pickPersonalClaude(prefs.history?.sweepModel || "haiku");
+  const probe = pickPersonalClaude(prefs.history?.sweepModel || "sonnet");
   if ("why" in probe) {
     lastErr = probe.why;
     emitState();
@@ -708,7 +748,7 @@ export async function updateHistory(
   runMode = opts.mode || "manual";
   progressDone = 0;
   progressTotal = list.length;
-  currentTitle = list[0].title;
+  currentTitle = list[0]?.title;
   lastErr = undefined;
   emitState();
 
@@ -733,6 +773,16 @@ export async function updateHistory(
         emitState();
       }
       if (allEntries().length) writeHistoryFile();
+      // Before suggestions the owner is waiting, so the names of past sessions come another time.
+      if (runMode !== "catchup" && !lastErr)
+        await names.catchUp((left) => {
+          if (stopWanted || (runMode === "auto" && sleepHolding())) return false;
+          currentTitle = `names of ${left} past session${left === 1 ? "" : "s"}`;
+          emitState();
+          return true;
+        });
+    } catch (e) {
+      log("history names", e as Error);
     } finally {
       running = false;
       stopWanted = false;
@@ -837,7 +887,8 @@ export function queryForAgent(
   if (opts.query) {
     const words = opts.query.toLowerCase().split(/\s+/).filter(Boolean);
     list = list.filter((e) => {
-      const hay = `${e.title} ${e.project} ${e.done} ${e.open} ${(e.commits || []).join(" ")}`.toLowerCase();
+      const hay =
+        `${e.title} ${hub.view(e.uid)?.title || ""} ${e.project} ${e.done} ${e.open} ${(e.commits || []).join(" ")}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   }

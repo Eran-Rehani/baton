@@ -209,7 +209,7 @@ test("agents of agents, and the lead of the research, move with the work", async
 test("a command left running in the old session does not wake the old agent; the new one hears of it", async () => {
   const u = await long("claude-2", MAIN);
   await say(u, "leaves 2500", "It runs");
-  const since = Date.now(),
+  const since = of(u).at(-1)!.at + 1, // what it asks after this message; that itself may be of the same millisecond as "now"
     n = await call("carryOn", { uid: u, text: "Go on" });
   await idle(n);
   expect((await users(n))[0]).toContain("The long run");

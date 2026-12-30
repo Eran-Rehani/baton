@@ -62,8 +62,12 @@ test("left paused is not forgotten: not by the report, not by a new start of Bat
   expect(st.phase).toBe("returned");
   expect(of(a).state).toBe("paused");
   expect(st.summary).toContain("1 still paused");
+  // The list of what waits for the owner says it too, for as long as the report is there.
+  const waits = async () => ((await call("todo")) as any[]).filter((x) => x.kind === "stuck").map((x) => [x.uid, x.text.slice(0, 32)]);
+  expect(await waits()).toEqual([[a, "Let it go on: it is still paused"]]);
   expect((await dismiss()).items.find((i: any) => i.uid === a)?.state).toBe("paused");
   expect(kept().owed.map((e: any) => e.uid)).toEqual([a]);
+  expect(await waits()).toEqual([]);
 
   await restart();
   expect((await call("sleepLook")).phase).toBe("awake");

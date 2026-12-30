@@ -4,6 +4,7 @@ import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync,
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { acpClient } from "./acp.ts";
 import { account, accountEnv } from "./config.ts";
+import { TMP } from "./os.ts";
 import { DATA, HOME, PRIVATE, agentEnv, alive, ensureDir, log, readJson, rid, run, which, within, writeJson } from "./util.ts";
 
 const SWEEP = join(PRIVATE, "sweep.json"),
@@ -127,7 +128,7 @@ async function scrubTrack(t: Track) {
   if (a?.provider === "claude" && within(t.cwd, PRIVATE)) {
     const slug = t.cwd.replace(/[^a-zA-Z0-9]/g, "-");
     if (process.getuid) {
-      const tmp = join(`/private/tmp/claude-${process.getuid()}`, slug);
+      const tmp = join(`${TMP}/claude-${process.getuid()}`, slug);
       try {
         rmSync(tmp, { recursive: true, force: true });
       } catch {}

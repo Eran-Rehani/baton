@@ -15,6 +15,7 @@ import {
   act,
   go,
   goBack,
+  hostInfo,
   isPhone,
   machines,
   mayAct,
@@ -702,7 +703,7 @@ export function MachineView({ id }: { id: string }) {
 export function AddMachine() {
   const [name, setName] = useState(""),
     [ssh, setSsh] = useState(""),
-    [kind, setKind] = useState<"mac" | "linux" | "windows">("mac"),
+    [kind, setKind] = useState<"mac" | "linux" | "windows">(hostInfo.value?.os === "linux" ? "linux" : "mac"),
     [busy, set] = useState(false),
     [e, err] = useState("");
   const add = async () => {

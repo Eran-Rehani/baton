@@ -1,8 +1,13 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import * as os from "node:os";
 import { join } from "node:path";
-process.env.BATON_DATA = mkdtempSync(join(tmpdir(), "baton-unit-"));
+// A home folder with the profiles that these tests speak of. Whoever runs them may have one Claude, or none, and then Baton's list is another.
+const home = realpathSync(mkdtempSync(join(os.tmpdir(), "baton-unit-")));
+for (const d of [".claude-secondary", ".claude-work", "workspace"]) mkdirSync(join(home, d));
+mock.module("node:os", () => ({ ...os, homedir: () => home }));
+process.env.BATON_DATA = join(home, "data");
+mkdirSync(process.env.BATON_DATA);
 process.env.ANTHROPIC_API_KEY = "x";
 process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
 process.env.OPENAI_API_KEY = "x";
@@ -18,7 +23,7 @@ const { ClaudeParser, cleanPrompt } = await import("../core/claude-parse.ts"),
   quota = await import("../core/quota.ts"),
   advice = await import("../core/advice.ts"),
   activity = await import("../core/activity.ts");
-afterAll(() => rmSync(process.env.BATON_DATA!, { recursive: true, force: true }));
+afterAll(() => rmSync(home, { recursive: true, force: true }));
 beforeAll(() => {
   dbm.openDb(":memory:");
   cfg.loadPrefs();
@@ -366,6 +371,26 @@ describe("capacity", () => {
     expect(advice.outlook(g, "fable-5").state).toBe("spent");
     expect(advice.telling(advice.limits(q("x", [60, 90], [10, 2])))!.span).toBe(300);
     expect(advice.telling(advice.limits(q("x", [60, 90], [50, 2])))!.span).toBe(10080);
+  });
+  test("a stopped session waits for the window that stops it, not for the one that ends last", () => {
+    const ends = (x: any, model = "") => {
+      const w = advice.awaited(x, model);
+      return w && Math.round((w.resetsAt! - t0) / H);
+    };
+    // [left, hours until the reset] of the week and of the 5-hour window
+    expect(ends(q("five", [2, 100], [0, 3]))).toBe(3); // the week still has something: going on works after the 5 hours
+    expect(ends(q("both", [0, 100], [0, 3]))).toBe(100);
+    expect(ends(q("week", [0, 100], [60, 3]))).toBe(100);
+    expect(ends(q("soon", [0, 1], [0, 3]))).toBe(3); // the week begins again first, and the 5 hours are still used up
+    expect(ends(q("old reading", [1, 100], [2, 3]))).toBe(3); // nothing is quite used up: what ends first may be enough
+    expect(ends(q("low", [4, 100], [5, 3]))).toBeUndefined();
+    expect(advice.usedUpUntil(q("five", [2, 100], [0, 3]))).toBe(t0 + 3 * H);
+    expect(advice.usedUpUntil(q("near", [2, 100], [1, 3]))).toBeNull();
+    // For a message that is to wait for a reset the owner gets a proposal in any case.
+    const offered = (x: any) => Math.round((advice.nextReset(x)!.resetsAt! - t0) / H);
+    expect(offered(q("low", [4, 100], [5, 3]))).toBe(3);
+    expect(offered(q("low week", [4, 100], [70, 3]))).toBe(100);
+    expect(offered(q("plenty", [40, 100], [90, 3]))).toBe(3);
   });
   test("ranking puts a refused account last", () => {
     const r = quota.rank(util.expand("~/workspace/personal-site"));

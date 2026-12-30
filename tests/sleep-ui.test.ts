@@ -130,6 +130,10 @@ it("lists what stands still in the closed Mac, leaves conversations alone for a 
   expect(r.spins).toBe(0); // nothing has begun yet
   expect(r.quits.some((n: string) => n.includes("needs Baton open"))).toBe(true);
 
+  // Its work lasts four seconds, and two pages take longer than that to come up on some computers. So it gets work that lasts until it is told.
+  await idle(sWork);
+  await call("send", { uid: sWork, text: "long, long" });
+  await until(() => S.get(sWork)?.status === "working");
   const safe = await ui(
     `
       baton.command("sleep");
@@ -157,7 +161,9 @@ it("lists what stands still in the closed Mac, leaves conversations alone for a 
       await U(() => $(".sheet h2")?.textContent?.includes("Back from sleep"));
       R.report = txt(".slp-ok b");
       R.amber = !!$(".slp-ok.slp-open");
-      R.on = $$(".slp-next [aria-checked=true], .slp-next input:checked, .slp-next .on").length;
+      const on = () => $$(".slp-next [aria-checked=true], .slp-next input:checked, .slp-next .on").length;
+      await U(() => $(".slp-next") && !on(), 3000).catch(() => {}); // it is put back a moment after the page has changed
+      R.on = on();
     `,
     "sleep-paused",
   );

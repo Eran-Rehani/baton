@@ -71,8 +71,8 @@ test("a project of several ideas: its agent ticks off these and no others, and o
   const other = await call("ideaPush", { id: ids[1], account: "claude-2", cwd: th, prompt: "Only this one", model: "opus" });
   await idle(other);
   expect(await ask(u, "idea_done", { number: 2 })).toContain("no longer part of this session");
-  expect(await stage("Second thing")).toBe("started");
-  // A project of one idea is closed by the owner, as before, and no other session has the tool.
+  expect(await stage("Second thing")).toBe("done"); // sent alone, an idea is done
+  // So a project of one idea has nothing to tick off, and no other session has the tool.
   expect(await ask(other, "idea_done", { number: 1 })).toContain("no ideas to tick off");
   expect(await ask(await session("claude-1"), "idea_done", { number: 1 })).toContain("no ideas to tick off");
 }, 40000);

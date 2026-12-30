@@ -22,7 +22,6 @@ import {
   connections,
   go,
   ideas,
-  isNative,
   isPhone,
   keepInView,
   look,
@@ -39,6 +38,7 @@ import {
   stays,
   sessions,
   view,
+  isMacApp,
 } from "./store.ts";
 import type { Session } from "../core/types.ts";
 interface Hit {
@@ -156,7 +156,7 @@ export function Palette() {
             : []),
           ["Terminal here", "term", "⌃`", () => commands.terminal(), "A shell in the folder of this session."],
           ["Details", "side", "⌘I", () => commands.inspector(), "Context, tasks, changed files, and what it has cost."],
-          ...(isNative
+          ...(isMacApp
             ? [
                 [
                   cur.inView ? "No longer keep in view" : "Keep in view",
@@ -196,6 +196,19 @@ export function Palette() {
       ? []
       : [["Connections", "connections", "⌘6", () => commands.connections(), "Mail, calendar, documents: what agents may use there."]]),
     ["Ideas", "ideas", "⌘7", () => commands.ideas(), "What you want to keep for later, sorted by itself."],
+    ["To do", "todo", "⌘8", () => commands.todo(), "What waits for you in all sessions.", "todo deadline waiting"],
+    ...(isPhone
+      ? []
+      : [
+          [
+            "Summary of recent sessions",
+            "read",
+            "",
+            () => commands.overview(),
+            "What still matters in all of them, and what waits for you.",
+            "overview findings",
+          ],
+        ]),
     ...connections.value.map((c) => [c.name, "connections", "", () => commands.connection(c.id)]),
     // Both are about the list, which on a phone is a page of its own.
     ...(mayAct.value

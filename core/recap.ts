@@ -1,9 +1,10 @@
-// Short summary of everything important since the owner's last prompt, on a fast Claude model (Haiku) outside the session's own context.
+// Short summary of everything important since the owner's last prompt, on Sonnet at low effort outside the session's own context.
 // Reads Baton's live unified transcript, so it works mid-run and across Claude, Codex, Antigravity, OpenCode and Local without touching the
 // running turn or its cache. The account of an institution reads sessions of others only if the owner has allowed that (policy.ts).
-import { byExpiry, outlook, smallOf, type Outlook } from "./advice.ts";
+import { byExpiry, outlook, thinkerOf, type Outlook } from "./advice.ts";
 import { account, accounts, prefs } from "./config.ts";
 import { framed } from "./digest.ts";
+import { findings, found } from "./findings.ts";
 import * as hub from "./hub.ts";
 import { NoAnswer, once } from "./oneshot.ts";
 import { check, crosses, folderVerdict, isMetered, missing, unasked } from "./policy.ts";
@@ -14,7 +15,9 @@ import { TAG, bare } from "./wording.ts";
 
 const OWN = /^(The usage limit has reset\. Continue where you stopped\.|\/compact\b)/;
 const MAX_CHARS = 36_000;
-const FALLBACK_MODEL: ModelInfo = { id: "haiku", name: "Haiku", efforts: ["low"] };
+/** Not the small model: on 24 real traces Haiku 5.5 got something wrong that matters in 10 and Sonnet 5.6 in 2, and the owner decides by this text
+ * whether to step in (30 Dec 2026, docs/ARCHITECTURE.md, decision 55). */
+const FALLBACK_MODEL: ModelInfo = { id: "sonnet", name: "Sonnet", efforts: ["low"] };
 
 export const SYSTEM = `You summarize an AI coding agent's activity since the user's last prompt so the user can check in quickly and decide whether to intervene.
 
@@ -27,6 +30,13 @@ Rules:
   - **What happened**: Concrete findings, decisions, changes, files, versions, commits, or anything done beyond the prompt.
   - **Watch-outs** (omit if none): Errors, retries, blocked commands, pre-existing bugs, unverified steps, long detours, or anything worth intervening on.
 - Count errors and blocked commands accurately from the trace. Do not invent anything not in the trace.`;
+/** Added when other agents work for this one. It hears of what they found only when all are done; the owner should not have to wait for that. */
+export const HELPED = `
+- Subagents work for this agent. What each of them did stands after its own trace, also of those that are still running and of which the agent has heard nothing yet. Some worked before the user's last prompt; they belong here all the same.
+  - Add **Subagents** after "What happened": one bullet for each, 1–2 lines: its name in bold, done or still running, and its major findings with the numbers and names that matter. For one that is still running say what it has found "so far", as preliminary; if there is nothing yet, say in a few words what it is doing.
+  - Findings only: no list of steps. A finding is what the subagent says or what a result in its record shows. Failures and detours of subagents that matter go into Watch-outs, with the name.
+  - Do not say the same again under "What happened". Subagents without anything of note share one bullet.
+  - The target of 100–180 words is for the rest; the subagents come on top of it, with about 20–40 words each.`;
 
 const isPrompt = (x: Item): x is Extract<Item, { k: "user" }> =>
   x.k === "user" && (!!x.text.trim() || !!x.images?.length) && !OWN.test(x.text.trim());
@@ -67,6 +77,7 @@ export interface TraceCtx {
   statusText?: string;
   pending?: Pending[];
   jobs?: Job[];
+  /** Others work or have worked for it, and so many still do: there is something to tell even if it has done nothing itself. */ helped?: number;
 }
 
 /** Compact chronological trace of everything since the last user prompt. Pure, never includes pictures. */
@@ -79,7 +90,7 @@ export function formatTrace(
   if (!cut) return null;
   const { user, prev, after } = cut;
   const meaningful = after.filter((x) => x.k === "text" || x.k === "think" || x.k === "tool" || x.k === "note");
-  if (!meaningful.length) return { userId: user.id, text: "", empty: true };
+  if (!meaningful.length && ctx.helped === undefined) return { userId: user.id, text: "", empty: true };
 
   const t0 = user.ts;
   const tEnd = after.at(-1)?.ts ?? t0;
@@ -116,7 +127,9 @@ export function formatTrace(
         ? `STILL RUNNING${ctx.statusText ? ` (${ctx.statusText})` : ""}`
         : ctx.status === "error"
           ? `ERROR${ctx.statusText ? ` (${ctx.statusText})` : ""}`
-          : "IDLE / TURN FINISHED";
+          : ctx.helped
+            ? `ITS OWN TURN IS OVER, ${ctx.helped} OF ITS SUBAGENTS STILL RUNNING`
+            : "IDLE / TURN FINISHED";
 
   const head: string[] = [
     `SESSION STATE: ${stateLine}`,
@@ -225,14 +238,8 @@ const outlookOf = (a: Account, model: string, q = quotaOf(a.id)): Outlook =>
     ? { state: a.signedOut ? "out" : "unknown", week: null, five: null }
     : outlook(q, model, reserved(a.id, model).length ? prefs.reserve[a.id] : undefined);
 
-/** Whether `to` is allowed to read this session's transcript and has capacity. */
-export function eligible(
-  s: Pick<Session, "account" | "cwd" | "place">,
-  to: Account,
-  m: ModelInfo,
-  o = outlookOf(to, m.id),
-): string | undefined {
-  if (to.provider !== "claude" || !to.enabled || !to.installed) return `${to.label} is not available`;
+/** Whether `to` is allowed to read this session's transcript, whatever it has left. Asked for each agent of a session as well. */
+export function unreadable(s: Pick<Session, "account" | "cwd" | "place">, to: Account): string | undefined {
   const from = account(s.account);
   const cwd = s.place ? `${s.place}:${s.cwd}` : s.cwd;
   // Raw personal transcripts never enter an account that is kept apart (AGENTS.md / policy.ts).
@@ -243,6 +250,20 @@ export function eligible(
   if (from?.id !== to.id && !unasked(to)) return `${to.label} is not chosen by itself (Settings › Safety)`;
   const v = check({ account: to.id, cwd });
   if (v.refuse || v.confirm) return v.refuse || `${to.label} needs confirmation for this folder`;
+}
+/** Until when an account that has hit a limit is left alone. */
+export const rest = (id: string, until?: number | null) =>
+  void resting.set(id, Math.min(until || now() + 15 * 60_000, now() + 6 * 3600_000));
+/** Whether `to` is allowed to read this session's transcript and has capacity. Without a session: whether Baton may choose it by itself. */
+export function eligible(
+  s: Pick<Session, "account" | "cwd" | "place"> | null,
+  to: Account,
+  m: ModelInfo,
+  o = outlookOf(to, m.id),
+): string | undefined {
+  if (to.provider !== "claude" || !to.enabled || !to.installed) return `${to.label} is not available`;
+  const why = s ? unreadable(s, to) : unasked(to) ? undefined : `${to.label} is not chosen by itself (Settings › Safety)`;
+  if (why) return why;
   if (missing(to, m.id)) return missing(to, m.id);
   if (m.metered || isMetered(to, m.id)) return `${m.name} bills per token`;
   if (o.state === "out") return `${to.label} is signed out`;
@@ -251,16 +272,20 @@ export function eligible(
   if ((resting.get(to.id) || 0) > now()) return `${to.label} is cooling down after a limit`;
 }
 
-/** Picks the best eligible Claude subscription (weekly reset first, then 5-hour reset via byExpiry) and its fast model (Haiku). */
+/** Picks the best eligible Claude subscription (weekly reset first, then 5-hour reset via byExpiry) and its middle model (Sonnet). */
 export function pickAccount(
-  s: Pick<Session, "account" | "cwd" | "place">,
+  s: Pick<Session, "account" | "cwd" | "place"> | null,
   tried = new Set<string>(),
+  /** Its agents, or all sessions that it is about: who may read more of them comes first. */ kids: Pick<
+    Session,
+    "account" | "cwd" | "place"
+  >[] = [],
 ): { account: Account; model: ModelInfo } | { why: string } {
   const known = quotas();
   const candidates = accounts
     .filter((a) => a.provider === "claude" && a.enabled && a.installed && !tried.has(a.id))
     .map((a) => {
-      const m = smallOf(hub.capsOf(a.id)?.models) ?? FALLBACK_MODEL;
+      const m = thinkerOf(hub.capsOf(a.id)?.models) ?? FALLBACK_MODEL;
       const o = outlookOf(
         a,
         m.id,
@@ -275,7 +300,8 @@ export function pickAccount(
     if (why) lastWhy = why;
     return !why;
   });
-  ok.sort(byExpiry);
+  const closed = new Map(ok.map((x) => [x.a.id, kids.filter((k) => unreadable(k, x.a)).length]));
+  ok.sort((x, y) => closed.get(x.a.id)! - closed.get(y.a.id)! || byExpiry(x, y));
   return ok[0] ? { account: ok[0].a, model: ok[0].m } : { why: lastWhy };
 }
 
@@ -298,14 +324,22 @@ export async function summarize(uid: string): Promise<Recap> {
   if (!s) throw fault("This session no longer exists");
   if (hub.isPrivate(uid)) throw fault("Not available in a private session");
   const tr = await hub.transcript(uid, true);
-  const trace = formatTrace(tr.items, { status: s.status, statusText: s.statusText, pending: s.pending, jobs: s.jobs });
+  const helped = await found(uid, afterLastPrompt(tr.items)?.user.ts ?? 0),
+    kids = helped.flatMap((f) => f.of ?? []);
+  const trace = formatTrace(tr.items, {
+    status: s.status,
+    statusText: s.statusText,
+    pending: s.pending,
+    jobs: s.jobs,
+    helped: helped.length ? helped.filter((f) => f.busy).length : undefined,
+  });
   if (!trace || trace.empty) throw fault("Nothing to summarize since your last message yet.");
 
-  const first = pickAccount(s);
+  const first = pickAccount(s, undefined, kids);
   if ("why" in first) throw fault(first.why);
 
   const myGen = bump(uid);
-  const isLive = s.status === "working" || s.status === "waiting" || s.status === "starting";
+  const isLive = s.status === "working" || s.status === "waiting" || s.status === "starting" || helped.some((f) => f.busy);
   const prev = map.get(uid);
   const keep = prev && prev.after === trace.userId ? prev : undefined;
   const busy: Recap = {
@@ -325,7 +359,7 @@ export async function summarize(uid: string): Promise<Recap> {
     const tried = new Set<string>();
     let lastErr = "Summary failed";
     for (;;) {
-      const picked = pickAccount(s, tried);
+      const picked = pickAccount(s, tried, kids);
       if ("why" in picked) break;
       const { account: a, model: m } = picked;
       tried.add(a.id);
@@ -335,8 +369,8 @@ export async function summarize(uid: string): Promise<Recap> {
             account: a,
             model: m.id,
             effort: m.efforts?.includes("low") ? "low" : undefined,
-            system: SYSTEM,
-            text: trace.text,
+            system: helped.length ? SYSTEM + HELPED : SYSTEM,
+            text: helped.length ? `${trace.text}\n\n${findings(helped, (k) => !unreadable(k, a))}` : trace.text,
           },
           (ans) => {
             const clean = ans.trim();
@@ -363,7 +397,7 @@ export async function summarize(uid: string): Promise<Recap> {
         if (e instanceof NoAnswer) {
           lastErr = `${a.label}: ${e.message}`;
           if (e.why === "closing" || e.why === "network") break;
-          if (e.why === "limit") resting.set(a.id, Math.min(e.until || now() + 15 * 60_000, now() + 6 * 3600_000));
+          if (e.why === "limit") rest(a.id, e.until);
           log("recap fallback", a.id, e.why, e.message);
           continue;
         }

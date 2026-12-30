@@ -23,7 +23,9 @@ import {
   commands,
   disk,
   hostInfo,
+  isMacApp,
   isNative,
+  nativeCall,
   isRemote,
   lease,
   look,
@@ -196,6 +198,14 @@ export function Settings() {
               />
             </div>
           )}
+          {p.team.on && (
+            <Toggle
+              label="Mid-tier models for these agents"
+              sub="Tells agents to start others on Sonnet, Sol or Neon. A stronger one only for new derivations, such as new physics, or for designing delicate code, and then they say why. It is advice, nothing is refused"
+              on={!!p.team.mid}
+              set={(v) => set({ team: { ...p.team, mid: v } })}
+            />
+          )}
           <Toggle
             label="Go on after a limit resets"
             sub="By itself, up to three times in a row, when the reset is less than a day away"
@@ -237,7 +247,7 @@ export function Settings() {
               on={(v) => set({ compactAt: +v })}
             />
           </div>
-          {(disk.value || hostInfo.value?.disk) && (
+          {(disk.value || hostInfo.value?.disk) && hostInfo.value?.os !== "linux" && (
             <div class="toggle">
               <span>
                 <b>
@@ -514,21 +524,50 @@ function Appearance() {
             on={l.bar}
             set={(v) => put({ bar: v })}
           />
-          <Toggle
-            label="Quick entry with ⌃⌥⌘Space"
-            sub="A field above every other app that starts a session or keeps an idea"
-            on={l.quick}
-            set={(v) => put({ quick: v })}
-          />
-          <Toggle
-            label="Working agents above other apps"
-            sub="A small panel, as long as Baton is not in front. Without this only sessions that you keep in view stand there"
-            on={l.float}
-            set={(v) => put({ float: v })}
-          />
+          {isMacApp ? (
+            <Toggle
+              label="Quick entry with ⌃⌥⌘Space"
+              sub="A field above every other app that starts a session or keeps an idea"
+              on={l.quick}
+              set={(v) => put({ quick: v })}
+            />
+          ) : (
+            <Shortcuts />
+          )}
+          {isMacApp && (
+            <Toggle
+              label="Working agents above other apps"
+              sub="A small panel, as long as Baton is not in front. Without this only sessions that you keep in view stand there"
+              on={l.float}
+              set={(v) => put({ float: v })}
+            />
+          )}
         </>
       )}
     </section>
+  );
+}
+/** On Linux the desktop keeps the shortcuts that work in every program. GNOME lets a program enter one; elsewhere the owner does it. */
+function Shortcuts() {
+  const [on, set] = useState<string | null>(null);
+  useEffect(() => void nativeCall<string>("shortcuts").then(set), []);
+  if (on === null) return null;
+  if (on === "none")
+    return (
+      <div class="toggle">
+        <span>
+          <b>Quick entry from every program</b>
+          <small>Enter two shortcuts in the settings of your desktop: baton --quick for the field, baton --toggle for the window</small>
+        </span>
+      </div>
+    );
+  return (
+    <Toggle
+      label="Shortcuts in every program"
+      sub="Ctrl+Alt+Space opens a field that starts a session or keeps an idea, Ctrl+Alt+B shows or hides Baton"
+      on={on === "on"}
+      set={(v) => nativeCall<string>("shortcuts", { set: v }).then(set)}
+    />
   );
 }
 const FLOORS: [string, string][] = [

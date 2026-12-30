@@ -25,6 +25,27 @@ export const usableAt = (q: Quota, model = ""): number | null =>
   limits(q, model)
     .filter((w) => w.used != null && 100 - w.used < SPENT)
     .reduce<number | null>((t, w) => (w.resetsAt == null ? t : Math.max(t ?? 0, w.resetsAt)), null);
+/** From here on a window refuses. Readings are mostly whole percents, so this is what they call 100. */
+const FULL = 99.5;
+const ending = (q: Quota, model: string) =>
+    limits(q, model)
+      .filter((w) => w.used != null && w.resetsAt != null)
+      .sort((a, b) => a.resetsAt! - b.resetsAt!),
+  full = (l: QuotaWindow[]) => l.findLast((w) => w.used! >= FULL);
+/** Until when a model is refused for certain. Not `usableAt`: a week with 2 % left is no place to begin something, but it stops nobody whose
+ * 5-hour window has just begun again. */
+export const usedUpUntil = (q: Quota, model = ""): number | null => full(ending(q, model))?.resetsAt ?? null;
+/** The window that a stopped session waits for: the last one to reset of those that are used up. If no reading shows one, because it is some
+ * minutes old, the first one to reset of those that nearly are. Too early costs one refusal, and that names the right time; too late costs days. */
+export function awaited(q: Quota, model = ""): QuotaWindow | undefined {
+  const l = ending(q, model);
+  return full(l) ?? l.find((w) => 100 - w.used! < SPENT);
+}
+/** The reset to propose for a message that is to wait for one: as above, then of what is low, then the next one. */
+export function nextReset(q: Quota, model = ""): QuotaWindow | undefined {
+  const l = ending(q, model);
+  return awaited(q, model) ?? l.find((w) => w.used! > 80) ?? l[0];
+}
 export interface Outlook {
   /** "out": the agent is signed out. "spent": at a limit until it resets. "kept": only the owner's reserve is left. "unknown": no reading, or nothing that is counted. */
   state: "ok" | "spent" | "kept" | "unknown" | "out";

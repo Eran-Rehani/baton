@@ -6,6 +6,7 @@ import type { How, Piece } from "../core/merge.ts";
 import type { Access, Session } from "../core/types.ts";
 import { Badge, Btn, Menu, Seg, Toggle } from "./bits.tsx";
 import { ModelPick, modelIn } from "./Composer.tsx";
+import { TakesHint, wanted } from "./Takes.tsx";
 import { tokens } from "./Cost.tsx";
 import { Agents, Sheet, defModel, defs } from "./Dialogs.tsx";
 import { model as named, project, tilde } from "./format.ts";
@@ -113,7 +114,17 @@ function Where({ at, from, set }: { at: Seat; from: Seat[]; set: (x: Seat) => vo
     />
   );
 }
-export function MergeSheet({ uids, instruction, suggestionId }: { uids: string[]; instruction?: string; suggestionId?: string }) {
+export function MergeSheet({
+  uids,
+  instruction,
+  takes,
+  suggestionId,
+}: {
+  uids: string[];
+  instruction?: string;
+  takes?: string;
+  suggestionId?: string;
+}) {
   const [out, setOut] = useState<string[]>([]),
     // In the order in which they began, as the new session gets them. A phone cannot reach the folders of other machines.
     l = uids
@@ -143,8 +154,9 @@ export function MergeSheet({ uids, instruction, suggestionId }: { uids: string[]
     // The settings of the latest of them that ran on this subscription, otherwise its usual ones.
     like = late.find((s) => s.account === to),
     level = like && caps.value[to]?.access.includes(like.access as Access) ? like.access : "",
-    model = cfg.model || (like && modelIn(to, like.model)?.id) || defModel(to),
-    effort = cfg.effort || like?.effort || defs(to).effort || "",
+    want = wanted([takes], to),
+    model = cfg.model || want.model || (like && modelIn(to, like.model)?.id) || defModel(to),
+    effort = cfg.effort || want.effort || like?.effort || defs(to).effort || "",
     access = (cfg.access || level || defs(to).access || "ask") as Access;
   useEffect(() => {
     if (!rank.length || (to && chosen.current && rank.some((r) => r.account === to && r.verdict !== "deny") && can(to))) return;
@@ -265,6 +277,7 @@ export function MergeSheet({ uids, instruction, suggestionId }: { uids: string[]
         <Where at={at} from={from} set={setSeat} />
         {to && <ModelPick up={false} account={to} model={model} effort={effort} access={access} set={(p) => setCfg({ ...cfg, ...p })} />}
       </div>
+      {takes && <TakesHint lines={[takes]} account={to} want={want} now={{ model, effort }} use={() => setCfg({ access: cfg.access })} />}
       <input
         class="field"
         dir="auto"

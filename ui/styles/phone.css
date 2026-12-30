@@ -373,3 +373,17 @@
 @keyframes push-under { to { transform: translateX(-28%); filter: brightness(0.86); } }
 @keyframes pull-over { from { transform: translateX(-28%); filter: brightness(0.86); } }
 @keyframes pull-out { to { transform: translateX(100%); } }
+/* what waits for the owner: the deadline goes below the words, because beside them there is no room */
+.phone .td { flex-wrap: nowrap; margin: 0; gap: 0; }
+.phone .td .ln-m { padding: 10px 0; }
+.phone .td-tick { width: 48px; height: 60px; border-radius: 20px; }
+.phone .td-tick:before { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+.phone .td-t b { font-size: 16px; -webkit-line-clamp: 5; }
+.phone .td-s { font-size: 14px; }
+.phone .td-s > .td-due { flex: none; height: auto; padding: 0; font-size: 1em; }
+.phone .td > .btn { opacity: 1; width: 44px; height: 44px; }
+.phone .tds section > .ln { background: var(--group); border-radius: 0; }
+.phone .tds section > h2 + .ln { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+.phone .tds section > .ln:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+.phone .td-more { padding: 10px 15px; }
+.hub .tile.flat > .cnt { position: static; flex: none; box-shadow: none; }

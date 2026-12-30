@@ -78,7 +78,7 @@ afterAll(async () => {
 });
 
 describe("unified History & verified Suggestions", () => {
-  test("updates History with consistent Haiku on soonest-expiring personal Claude, writes HISTORY.md, skips /tmp noise", async () => {
+  test("updates History with consistent Sonnet on soonest-expiring personal Claude, writes HISTORY.md, skips /tmp noise", async () => {
     const n0 = histCalls().length;
     const st = await call("historyUpdate");
     expect(st.running).toBe(false);
@@ -95,10 +95,10 @@ describe("unified History & verified Suggestions", () => {
     const calls = histCalls().slice(n0);
     expect(calls.length).toBeGreaterThanOrEqual(3);
     for (const q of calls) {
-      // Must always use personal Claude (never claude-work) and consistent haiku model
+      // Must always use personal Claude (never claude-work) and consistent model (Sonnet unless the owner chooses Haiku)
       expect(q.dir).toBe(".claude");
       const arg = (flag: string) => q.args[q.args.indexOf(flag) + 1];
-      expect(arg("--model")).toBe("haiku");
+      expect(arg("--model")).toBe("sonnet");
       expect(q.args).toContain("--no-session-persistence");
     }
   }, 20000);
@@ -139,6 +139,38 @@ describe("unified History & verified Suggestions", () => {
     expect(calls[1].text).toContain("VERIFICATION RESULTS:");
     expect(calls[1].text).toContain("FTS(convergence):");
   }, 20000);
+
+  test("a refresh adds to the list: what comes again is refused and asked for anew, and what was deleted does not come back", async () => {
+    const one = await call("suggestState"),
+      n0 = suggCalls().length,
+      asked = () => sorterLog(home).filter((x) => x.text?.startsWith("NOT TAKEN:"));
+    const two = await call("suggestRun", { scope: "all" });
+    // It is told what there was, says the same again, and is asked for others once.
+    expect(suggCalls()[n0].text).toContain("- new | Automate regression check | area: solver | on the list");
+    expect(asked().at(-1).text).toContain('"Automate regression check": the same idea as "Automate regression check" (on the list)');
+    expect(asked().at(-1).text).toContain("nothing has happened there since");
+    expect(two.added).toBe(1);
+    expect(two.fresh.map((x: any) => x.title)).toEqual(["Index the scanned letters", "Automate regression check"]);
+    expect(two.fresh[0].backed.times).toBe(2);
+    expect(two.continue.map((x: any) => x.id)).toEqual(one.continue.map((x: any) => x.id));
+
+    // Deleted, and back again.
+    const id = two.fresh[0].id;
+    await call("suggestDismiss", { id, how: "dismissed" });
+    expect((await call("suggestState")).fresh.length).toBe(1);
+    expect((await call("suggestBack", { id })).fresh.map((x: any) => x.id)).toEqual(two.fresh.map((x: any) => x.id));
+    await expect(call("suggestBack", { id })).rejects.toThrow("not there any more");
+    await call("suggestDismiss", { id, how: "dismissed" });
+
+    const three = await call("suggestRun", { scope: "all" });
+    expect(suggCalls().at(-2).text).toContain("- new | Index the scanned letters | area: genealogy | not wanted");
+    expect(three.fresh.map((x: any) => x.title)).toEqual(["Print the packing list", "Automate regression check"]);
+
+    // It has nothing else left to say. That is an answer and no fault, and the list stays.
+    const four = await call("suggestRun", { scope: "all" });
+    expect(four).toMatchObject({ state: "ok", added: 0 });
+    expect(four.fresh.length).toBe(2);
+  }, 30000);
 
   test("MCP history tool lets personal agents browse History + file path, while isolating Claude Work from personal entries", async () => {
     const pAgent = await session("claude-2");

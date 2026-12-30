@@ -49,6 +49,9 @@ export const idle = (u: string) => until(() => S.get(u)?.status === "idle" && S.
   last = (dir: string) => JSON.parse(readFileSync(join(home, dir, "last-run.json"), "utf8"));
 /** More environment for the core, set by a test file before up(). */
 export const extra: Record<string, string> = {};
+/** A port for the door of this test. On Linux not one of those that outgoing connections get (GATE in core/os.ts). */
+export const gate = (from: number, n: number) =>
+  process.platform === "linux" ? 20_000 + Math.floor(Math.random() * 7000) : from + Math.floor(Math.random() * n);
 export async function up() {
   core = Bun.spawn([process.execPath, "run", join(import.meta.dir, "../core/main.ts")], {
     env: {
@@ -59,6 +62,8 @@ export async function up() {
       BATON_KEEP: "1",
       BATON_TAILSCALE: join(home, "no-tailscale"), // never the real network
       BATON_CLAUDE_PROBE: "off",
+      BATON_CLAUDE_SANDBOX: "1", // whether it can start says something about this computer; tests/claude-fence.test.ts has the other way
+      BATON_NAMES: "0", // names.test.ts switches it on; elsewhere the question would come between what is counted
       ANTHROPIC_API_KEY: "must-not-leak",
       CLAUDE_CODE_SSE_PORT: "1",
       BATON_UI: existsSync(join(import.meta.dir, "../dist/ui/app.js"))

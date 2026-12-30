@@ -20,7 +20,6 @@ import {
   go,
   hostInfo,
   indexing,
-  isNative,
   isPhone,
   isRemote,
   list,
@@ -42,6 +41,7 @@ import {
   triggers,
   unread,
   working,
+  isMacApp,
 } from "./store.ts";
 
 export const Line = ({
@@ -304,7 +304,7 @@ export function Now() {
               {n.map((s) => (
                 <div class="need-c" key={s.uid}>
                   <Line s={s} lead={s.lead}>
-                    {s.owner === "external" && isNative && <Btn sm icon="term" title="Show terminal" onClick={() => showTerminal(s.uid)} />}
+                    {s.owner === "external" && isMacApp && <Btn sm icon="term" title="Show terminal" onClick={() => showTerminal(s.uid)} />}
                   </Line>
                   {s.pending.map((p) => (
                     <PendingCard key={p.id} s={s} p={p} />

@@ -2,10 +2,11 @@
 // The way for scripts on this Mac to tell the owner something: on the phone, and on the Now page. Works also when Baton is not running;
 // then this process rings the phones itself. Prints what was reached. Exit code 0: a phone has it. 3: only the Mac. 1: nobody.
 import { join } from "node:path";
-import { beginDevices } from "./devices.ts";
 import { openDb } from "./db.ts";
+import { say } from "./desktop.ts";
+import { beginDevices } from "./devices.ts";
 import { beginNotices, keep } from "./notices.ts";
-import { DATA, readJson, run } from "./util.ts";
+import { DATA, readJson } from "./util.ts";
 
 const USE = 'Usage: baton-core notify --title "…" [--body "…"] [--from "…"] [--key "…"]';
 export async function notifyFrom(argv: string[]): Promise<number> {
@@ -44,18 +45,7 @@ export async function notifyFrom(argv: string[]): Promise<number> {
   const n = keep(m),
     { deliver } = await import("./away.ts"),
     phones = await deliver(n),
-    mac = await run([
-      "/usr/bin/osascript",
-      "-e",
-      "on run a",
-      "-e",
-      "display notification (item 2 of a) with title (item 1 of a) subtitle (item 3 of a)",
-      "-e",
-      "end run",
-      n.title,
-      n.body || " ",
-      n.who || "Baton",
-    ]);
-  console.log(`phones ${phones}, mac ${mac.code ? 0 : 1} (Baton is not running)`);
-  return phones ? 0 : mac.code ? 1 : 3;
+    mac = await say(n.title, n.who || "Baton", n.body || " ");
+  console.log(`phones ${phones}, mac ${mac ? 1 : 0} (Baton is not running)`);
+  return phones ? 0 : mac ? 3 : 1;
 }

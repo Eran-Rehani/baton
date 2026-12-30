@@ -27,6 +27,7 @@ import {
   sessions,
   sure,
   toast,
+  isMacApp,
 } from "./store.ts";
 
 export type Pic = Picture & { ts: number };
@@ -371,7 +372,7 @@ async function save(uid: string, p: Pic) {
 }
 async function copy(uid: string, p: Pic) {
   try {
-    if (isRemote.value && isNative) {
+    if (isNative && (isRemote.value || !isMacApp)) {
       const r = await nativeJson<{ ok?: boolean; error?: string }>("copyRemotePicture", { url: src(uid, p.n) });
       if (r?.error) throw new Error(r.error);
     } else if (!isPhone && !isRemote.value) {
