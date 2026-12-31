@@ -4,7 +4,7 @@ Contents: settings · data and curves · narration · formulas and dimming · ta
 
 ## Settings, once at the top of scenes.py
 
-`video(title=, voice="af_bella", speed=0.9, say_as={}, pause=0.35)`: title gives the file its name, `pause` is the silence after a line in seconds. Within a line the voice pauses at commas and full stops by itself. The values are read without running the file, so write them out (no variables).
+`video(title=, voice="af_bella", speed=None, say_as={}, pause=0.35)`: title gives the file its name, `speed` is best left alone (0.9 for the usual voices, 1 for the more natural ones), `pause` is the silence after a line in seconds. Within a line the voice pauses at commas and full stops by itself. The values are read without running the file, so write them out (no variables).
 
 Colours: `BG` background, `INK` text and main lines, `MUTED` labels, `FAINT` axes and secondary lines, and three for things: `COL1` blue, `COL2` orange, `COL3` aqua. These three stay apart for colour-blind viewers. A fourth would not, so show a fourth thing in `INK` or as a dashed line, and give it a label.
 

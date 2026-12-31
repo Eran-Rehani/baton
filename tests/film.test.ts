@@ -3,9 +3,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { filmed } from "../core/filmed.ts";
-import { filmFolder } from "../core/os.ts";
+import { MLX, filmFolder } from "../core/os.ts";
 import type { Film, FilmTools, Link } from "../core/types.ts";
-import { S, call, data, down, home, idle, portOf, start, TOKEN, up } from "./harness.ts";
+import { S, call, data, down, events, home, idle, portOf, start, TOKEN, until, up } from "./harness.ts";
 
 const put = (f: string, s = "x") => {
     mkdirSync(dirname(f), { recursive: true });
@@ -115,6 +115,41 @@ test("one answer of a conversation is enough, and a name is not taken twice", as
   expect(said).toContain("wait for the OK");
   expect(call("filmMake", { uid, account: "claude-1", item: "nothing" })).rejects.toThrow("no longer there");
 });
+test("a more natural voice is fetched on its own, and only where it can run", async () => {
+  const t: FilmTools = await call("filmTools"),
+    ask = () => call("filmMake", { uid, account: "claude-1", about: "Who speaks here?", voice: "UK_Charlotte" });
+  expect(t.ready).toBe(true);
+  if (!MLX) {
+    expect(t.natural).toBeUndefined();
+    await expect(ask()).rejects.toThrow("needs a Mac");
+    return;
+  }
+  expect(t.natural).toBe(false);
+  await expect(ask()).rejects.toThrow("not set up yet");
+  expect(existsSync(join(FILMS, "who-speaks-here"))).toBe(false);
+  const ming = join(data, "film/ming");
+  expect(readFileSync(join(skill, "scripts/ming.path"), "utf8").trim()).toBe(ming);
+  // A stand-in for the script that fetches 3.5 GB. The folder is a link that leads nowhere, and that is no reason to stop.
+  const script = join(skill, "scripts/setup_ming.sh");
+  symlinkSync(join(home, "gone"), ming);
+  put(script, "echo '== 1/3 packages'; sleep 0.3; echo '== 2/3 model'; echo 'No space left'; exit 1");
+  expect(await call("filmSetup", { voice: "UK_Charlotte" })).toMatchObject({ ready: true, natural: false, busy: { of: 3 } });
+  const film = () => events.filter((e) => e.t === "film").at(-1)?.film as FilmTools;
+  await until(() => film()?.error);
+  expect(film()).toMatchObject({ ready: true, natural: false, error: expect.stringContaining("No space left") });
+  put(
+    script,
+    'mkdir -p "$1/venv/bin" "$1/models/ming"; echo "== 1/3 packages"; sleep 0.3; touch "$1/venv/bin/python" "$1/models/ming/model.safetensors"; echo "== 3/3 test"',
+  );
+  await call("filmSetup", { voice: "UK_Charlotte" });
+  await until(() => film().natural && !film().busy);
+  expect(film().error).toBeUndefined();
+  const nu = await ask();
+  await idle(nu);
+  const said = (await call("open", { uid: nu })).items.find((x: any) => x.k === "user").text;
+  expect(said).toContain('with the voice "UK_Charlotte"');
+  expect(said).toContain("The tools are set up.");
+});
 test("who goes on with the work goes on with the film", () => {
   const l = (kind: Link["kind"], from: string, to: string, data?: any): Link => ({ id: from + to, kind, from, to, at: 1, data });
   expect(filmed([l("film", "a", "b", { dir: "/f" }), l("goOn", "b", "c"), l("handoff", "c", "d")], "d")).toEqual({ dir: "/f" });
@@ -122,9 +157,9 @@ test("who goes on with the work goes on with the film", () => {
 });
 test("every script of the skill can be read by the bash of a Mac, and nothing in it is somebody's own", () => {
   const at = join(import.meta.dir, "../skills/explainer-video");
-  for (const f of ["env.sh", "needs.sh", "setup.sh", "fetch_models.sh", "video"]) {
+  for (const f of ["env.sh", "needs.sh", "setup.sh", "setup_ming.sh", "fetch_models.sh", "video"]) {
     const r = Bun.spawnSync(["/bin/bash", "-n", join(at, "scripts", f)]);
     expect([f, r.exitCode]).toEqual([f, 0]);
   }
-  for (const f of readdirSync(at, { recursive: true }) as string[]) expect(f).not.toMatch(/__pycache__|DS_Store|env\.path/);
+  for (const f of readdirSync(at, { recursive: true }) as string[]) expect(f).not.toMatch(/__pycache__|DS_Store|(env|ming)\.path/);
 });

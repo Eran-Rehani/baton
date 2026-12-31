@@ -7,7 +7,7 @@ export const DOES = new Set(
     " ideaPour ideaAsIs ideaTakeLeft ideaNote ideaMerge ideaSplit ideaTalk ideaRewrite ideaSetup ideaSettle ideaPush copyIn copyAway copyAsk" +
     " modelServerAdd folderPut delete binBack merge pictureMake pictureStart pictureRetry pictureOwn pictureGive pictureSave pictureInto recap privateEnd privateSaveFile" +
     " sleepStart sleepCountdown sleepCancel sleepStopOne sleepSkipWrap sleepResumeNow sleepDismiss" +
-    " makeDir historyUpdate historyStop historyRefreshOne suggestRun suggestDismiss suggestBack todoSettle todoBack todoDue todoPush overviewRun"
+    " makeDir historyUpdate historyStop historyRefreshOne suggestRun suggestDismiss suggestBack todoSettle todoBack todoDue todoPush todoAnswer overviewRun"
   ).split(" "),
 );
 /** After this time a client no longer sends a call again: the person has moved on, and an old instruction must not surprise them. */

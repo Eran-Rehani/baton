@@ -10,7 +10,7 @@ import { along } from "./pictures/index.ts";
 import { awaited, usedUpUntil } from "./advice.ts";
 import { manner, pass } from "./anew.ts";
 import { AGAIN, changed, framed, lastAnswer } from "./digest.ts";
-import { canBrief, canMove, crosses, folderVerdict, isMetered } from "./policy.ts";
+import { canBrief, canMove, crosses, folderVerdict, isMetered, unwatched } from "./policy.ts";
 import { quotaOf, reserved } from "./quota.ts";
 import { elsewhere } from "./standby.ts";
 import type { Ensemble, Item, Link, StartSpec, Trigger, TriggerDo, TriggerWhen } from "./types.ts";
@@ -550,6 +550,9 @@ export async function fire(id: string, auto = false, confirm?: string[]) {
     if (triggers().find((x) => x.id === id)?.state !== "armed") return; // the owner was faster
   }
   try {
+    // Planned before the owner has switched it to a key of their own: now it would cost money while nobody looks.
+    const no = auto && acc && account(acc)?.ownKey ? unwatched(account(acc)!) : null;
+    if (no) throw new Error(no);
     const hold = auto && acc ? reserved(acc) : [];
     if (hold.length) {
       // Down to the owner's reserve: it waits for the reset instead of asking in the middle of the night.

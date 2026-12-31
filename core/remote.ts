@@ -8,12 +8,13 @@ import { record } from "./devices.ts";
 import * as hub from "./hub.ts";
 import { LONGEST, titleOf } from "./ideas.ts";
 import type { Machine } from "./machines/types.ts";
+import { lease } from "./lease.ts";
 import { isMetered } from "./policy.ts";
 import { LONGEST as WORDS } from "./pictures/kinds.ts";
 import { MOST } from "./prompt.ts";
 import * as relay from "./relay.ts";
 import { endOf } from "./suggest.ts";
-import { textOf } from "./todo.ts";
+import { answerable, textOf } from "./todo.ts";
 import type {
   Access,
   Account,
@@ -94,7 +95,7 @@ const model = (a: Account, v: unknown) => {
  * also when the owner has allowed such models, because that is for the Mac. */
 const covered = (a: Account, m?: string) => {
   const real = m ?? prefs.defaults[a.id]?.model ?? hub.capsOf(a.id)?.defaultModel;
-  return a.metered?.length && (!real || isMetered(a, real))
+  return a.ownKey || (a.metered?.length && (!real || isMetered(a, real)))
     ? no("This model bills per token. Choose another one, or use it on the Mac.")
     : m;
 };
@@ -226,7 +227,7 @@ function follow(p: any, c: Client) {
   return q;
 }
 /** Whether films can be made there, without where anything is. */
-const tooling = (t: FilmTools) => ({ ready: t.ready, busy: t.busy, missing: [], at: "" });
+const tooling = (t: FilmTools) => ({ ready: t.ready, busy: t.busy, missing: [], at: "", natural: t.natural });
 const RULES: Record<string, Rule> = {
   hello: { clean: () => ({}) },
   boot: { max: 30, clean: () => ({}), shape: (r, c) => boot(r, c.device?.scope === "act") },
@@ -414,7 +415,11 @@ const RULES: Record<string, Rule> = {
   leasePass: {
     act: true,
     spawns: true,
-    clean: (p) => ({ to: normalSession(open(p.to)), force: p.force === true, confirm: yes(p.confirm) }),
+    clean: (p) => {
+      const from = !p.force && lease()?.uid; // it is asked for a last turn
+      if (from && hub.view(from)) open(from);
+      return { to: normalSession(open(p.to)), force: p.force === true, confirm: yes(p.confirm) };
+    },
   },
   leaseFree: { act: true, clean: (p) => ({ force: p.force === true, confirm: yes(p.confirm) }) },
   leaseStop: { act: true, clean: () => ({}) },
@@ -645,6 +650,23 @@ const RULES: Record<string, Rule> = {
   todo: { max: 30, clean: () => ({}) },
   todoSettle: { act: true, max: 60, clean: (p) => ({ ids: lines(p), done: p.done === true }) },
   todoBack: { act: true, max: 60, clean: (p) => ({ ids: lines(p) }) },
+  // An answer to a question at the end of an answer is a message into its session, so it is closed to a phone where `send` is.
+  todoAnswer: {
+    act: true,
+    spawns: (q) => (q.way === "new" ? 1 : 0),
+    max: 20,
+    clean: (p) => {
+      const id = text(p.id, 300, "line");
+      return {
+        uid: open(answerable(id) ?? no("This cannot be answered from here. Open the session")),
+        id,
+        text: text(p.text, PROMPT, "answer"),
+        way: p.way === "new" ? "new" : undefined,
+        confirm: yes(p.confirm),
+      };
+    },
+    shape: (r) => r && { uid: r.uid },
+  },
   duplicateCheck: {
     max: 60,
     clean: (p) =>

@@ -2,7 +2,7 @@
 // both, so a change for one of them belongs here or there, and not where it is used.
 import { dlopen } from "bun:ffi";
 import { closeSync, existsSync, openSync, readFileSync, rmSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { homedir, release, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 export const LINUX = process.platform === "linux";
@@ -13,6 +13,9 @@ export function dataFolder(home: string): string {
   const x = process.env.XDG_DATA_HOME;
   return join(x && isAbsolute(x) ? x : join(home, ".local/share"), "baton");
 }
+
+/** Can models for Apple's own chips run here (MLX)? That needs such a chip and macOS 15, which is Darwin 24. */
+export const MLX = !LINUX && process.arch === "arm64" && Number(release().split(".")[0]) >= 24;
 
 /** A name as the disk compares it. A Mac takes a.txt and A.txt, and "é" in two spellings, for one file; Linux keeps two. */
 export const spelled = (name: string) => (LINUX ? name : name.normalize("NFC").toLowerCase());
@@ -82,10 +85,11 @@ export const programs = (home: string): string[] =>
  * others add theirs. An interactive shell without a terminal of its own would take hold of the one Baton was started from, so it gets a session
  * of its own.
  */
-export function askPath(): string[] {
-  if (!LINUX) return ["/bin/zsh", "-ilc", "print -r -- __BATON__$PATH"];
-  const s = shell(),
-    say = `printf '__BATON__%s\\n' "$PATH"`;
+export const askPath = (): string[] => askShell(LINUX ? `printf '__BATON__%s\\n' "$PATH"` : "print -r -- __BATON__$PATH");
+/** The same shell with any other question. */
+export function askShell(say: string): string[] {
+  if (!LINUX) return ["/bin/zsh", "-ilc", say];
+  const s = shell();
   return ["/usr/bin/setsid", "-w", s, /\/(sh|dash)$/.test(s) ? "-lc" : "-ilc", say];
 }
 /** Where the files of the interface lie next to the finished program, and where the skills lie that come with it. */

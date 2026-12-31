@@ -97,6 +97,9 @@ interface Plan {
 export async function schedule(p: Plan, by?: string): Promise<Trigger> {
   const old = p.id ? find(p.id) : undefined;
   if (p.id && !(old && ["armed", "missed", "paused"].includes(old.state))) throw new Error("This is no longer waiting");
+  const to = p.do && "uid" in p.do ? account(hub.view(p.do.uid)?.account || "") : undefined,
+    no = to?.ownKey ? unwatched(to) : null;
+  if (no) throw new Error(no);
   const act = p.repeat || p.do?.type === "start" ? await prepared(p.do, p.confirm) : p.do,
     label = p.label || oneLine(act?.type === "send" ? act.text : act?.type === "start" ? act.spec.prompt : "", 90);
   if (!p.repeat) {

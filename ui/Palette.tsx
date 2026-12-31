@@ -242,6 +242,15 @@ export function Palette() {
           ["What is new", "spark", "", () => commands.welcome()],
         ]),
     ["Guide", "info", "", () => commands.help(), "How everything here works."],
+    [
+      "Set up agents",
+      "bolt",
+      "",
+      () => commands.first(),
+      "What is installed and signed in, and how to get the others.",
+      "install sign in login welcome",
+    ],
+    ["Report a problem", "warn", "", () => commands.report(), "What to send when something is wrong.", "bug issue feedback diagnostics"],
     ...(cur ? [["Find in this conversation", "search", "⌘F", () => commands.find()]] : []),
     ["Refresh capacity", "refresh", "", () => act(rpc("refreshQuota"), "Capacity refreshed"), "Asks for new readings. It uses no quota."],
     [

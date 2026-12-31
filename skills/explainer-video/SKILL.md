@@ -24,7 +24,7 @@ Below, `$V` stands for this command. Run `doctor` when the storyboard is approve
 | **Viewer** | for research a scientist from another field, otherwise a curious adult with school mathematics |
 | **Source** of facts and curves | find it: the newest version of the paper or chapter, the stored data. For textbook knowledge calculate the curves |
 | **Length** | what the one question needs, mostly 2 to 4 minutes. If it gets longer, narrow the question, do not hurry the voice |
-| **Sound** | narrated, with the default voice |
+| **Sound** | narrated, with the default voice. `references/voice.md` also has more natural ones |
 | **Folder** | a new one for this film: `~/Movies/Baton/<name>`, on Linux `~/Videos/Baton/<name>`, with a name without blanks. Never in the skill itself or in a repository that you should only read |
 
 **Ask only if something is missing that you could not find out and that would change the film**: which of several works, which source if two disagree, an occasion or audience that the words hint at, what must not be shown. Then ask once, at most three questions in one message, and wait. Name the candidates, one line each, and which one you propose, so that "yes" is an answer. Everything else you decide.

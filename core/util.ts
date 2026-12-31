@@ -66,7 +66,7 @@ export function writeJson(p: string, v: unknown, mode = 0o600) {
     chmodSync(p, mode);
   } catch {}
 }
-const LOG = join(DATA, "logs/core.log");
+export const LOG = join(DATA, "logs/core.log");
 export function log(...a: unknown[]) {
   const line = `${new Date().toISOString()} ${a.map((x) => (x instanceof Error ? x.stack || x.message : typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`;
   try {
@@ -130,25 +130,32 @@ export async function run(
 
 // ---------------------------------------------------------------- environment for agent processes
 let loginPath = process.env.PATH || "/usr/bin:/bin";
+const places = () => [...new Set(programs(HOME).filter(Boolean))];
+/** What a shell gets that is asked something: nothing of Baton's own. */
+export const shellEnv = (): Record<string, string> => ({
+  HOME,
+  USER: process.env.USER || "",
+  SHELL: shell(),
+  TERM: "dumb",
+  PATH: places().join(":"),
+});
 /** Apps opened from Finder get a bare PATH. Ask the login shell once, as editors do. */
 export async function loadLoginPath() {
-  const base = [...new Set(programs(HOME).filter(Boolean))];
-  const r = await run(askPath(), {
-    env: { HOME, USER: process.env.USER || "", SHELL: shell(), TERM: "dumb", PATH: base.join(":") },
-    timeout: 6000,
-  });
+  const base = places();
+  const r = await run(askPath(), { env: shellEnv(), timeout: 6000 });
   const m = r.out.match(/__BATON__(.+)/);
   const parts = [...(m ? m[1].trim().split(":") : []), ...base];
   loginPath = [...new Set(parts.filter(Boolean))].join(":");
 }
 /**
- * Clean environment for every agent. API keys and gateway overrides are dropped on purpose: with them a CLI would bill an
- * API account instead of using the signed-in subscription. Variables of an enclosing Claude Code session are dropped too.
+ * Clean environment for every agent. API keys and gateway overrides are dropped: with them a CLI would bill an API account instead of using the
+ * signed-in subscription, and nobody would notice. Whoever wants just that says so for each agent (keys.ts), and it comes back through `extra`.
+ * Variables of an enclosing Claude Code session are dropped too.
  */
 export function agentEnv(extra: Record<string, string | undefined> = {}): Record<string, string> {
   const out: Record<string, string> = {};
   const drop =
-    /^(ANTHROPIC_|CLAUDE|OPENAI_|CODEX_|GEMINI_|GOOGLE_API|GOOGLE_GENAI|DEEPSEEK_|OPENROUTER_|MISTRAL_|XAI_|AI_GATEWAY|BATON_|npm_|BUN_|DYLD_)/;
+    /^(ANTHROPIC_|CLAUDE|OPENAI_|CODEX_|GEMINI_|GOOGLE_API|GOOGLE_GENAI|DEEPSEEK_|OPENROUTER_|MISTRAL_|XAI_|GROQ_|AZURE_OPENAI_|AZURE_API_KEY|AI_GATEWAY|BATON_|npm_|BUN_|DYLD_)/;
   for (const [k, v] of Object.entries(process.env)) if (v != null && !drop.test(k)) out[k] = v;
   out.PATH = loginPath;
   out.HOME = HOME;

@@ -115,21 +115,102 @@ const sentences = (s: string): string[] =>
     .map((x) => x.trim())
     .filter(Boolean);
 const cut = (s: string, max = LONG) => (s.length > max ? `${s.slice(0, s.lastIndexOf(" ", max - 1)).trimEnd()} …` : s);
-/** The question with which an answer ends, if it ends with one. What stands before the last paragraph has mostly been answered on the way. */
-export function closing(text: string): string | undefined {
+const asks = (s: string) => /\?["”’')]*$/.test(s);
+/** The sentences of the last paragraph, and which of them is the last one that asks. */
+function last(text: string): { l: string[]; n: number } {
   const parts = text
       .replace(/```[\s\S]*?(```|$)/g, "\n\n")
       .split(/\n\s*\n/)
       .map((p) => p.trim())
       .filter((p) => p && !/^\|/.test(p) && !/^(-{3,}|\*{3,})$/.test(p)),
-    l = sentences(clean(parts.at(-1) || "")),
-    asks = (s: string) => /\?["”’')]*$/.test(s),
-    n = l.findLastIndex(asks);
+    l = sentences(clean(parts.at(-1) || ""));
+  return { l, n: l.findLastIndex(asks) };
+}
+/** The question with which an answer ends, if it ends with one. What stands before the last paragraph has mostly been answered on the way. */
+export function closing(text: string): string | undefined {
+  const { l, n } = last(text);
   // After it there may be a short remark, but no new subject.
   if (n < 0 || l.slice(n + 1).join(" ").length > 160) return undefined;
   // "Shall I?" says nothing without what stands before it.
   const q = l[n].length < 30 && n > 0 ? `${l[n - 1]} ${l[n]}` : l[n];
   return q.length > LONG && l[n].length <= LONG ? l[n] : cut(q);
+}
+
+// ---------------------------------------------------------------- answered where it stands
+const ROOM = 1500, // what stands before the closing paragraph comes along as far as it fits into this
+  NEAR = 200, // with less than this in sight, a question is not answered by one word
+  WHOLE = 4000; // a closing paragraph that is longer is read in its session
+/** Paragraphs as they were written. A block of code stays one piece, whatever stands in it. */
+function blocks(text: string): string[] {
+  const out: string[] = [];
+  let cur: string[] = [],
+    fence = "";
+  const end = () => {
+    const b = cur.join("\n").replace(/^(?:[ \t]*\n)+|\s+$/g, "");
+    if (b.trim()) out.push(b);
+    cur = [];
+  };
+  for (const line of text.split("\n")) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      cur.push(line);
+      if (f && f[0] === fence[0] && f.length >= fence.length && !line.trim().slice(f.length).trim()) {
+        fence = "";
+        end();
+      }
+    } else if (f) {
+      end();
+      fence = f;
+      cur.push(line);
+    } else if (line.trim()) cur.push(line);
+    else end();
+  }
+  end();
+  return out;
+}
+const WH = /^(?:what|which|who|whom|whose|where|when|why|how)\b/i,
+  WHETHER =
+    /^(?:shall|should|do|does|did|is|are|was|were|can|could|would|will|may|might|must|have|has|had|am|want|ok|okay|ready|go|proceed|sounds?|fine|agreed?)\b/i;
+/** Does one word answer it? Then it asks whether: not what, and not which of two. Careful, because the word is sent as it is. */
+export function whether(q: string): boolean {
+  const parts = q
+    .split(/[,;:–—]\s+|\s+-\s+/)
+    .map((x) => x.replace(/^(?:and|so|but|then|also|now|well)\s+/i, "").trim())
+    .filter(Boolean);
+  return !/\bor\b/i.test(q) && !parts.some((p) => WH.test(p)) && parts.some((p) => WHETHER.test(p));
+}
+/**
+ * An answer that ends with a question, for the owner to answer where the question stands. "end" is the end of the answer as it was written: the
+ * whole closing paragraph, what follows it, and of what stands before it as much as fits. Without "end" it can only be answered in its session.
+ * cut: more stands before it. one: it is the only question in sight, and one word answers it.
+ */
+export function ending(text: string): { q: string; end?: string; cut?: true; one?: true } | undefined {
+  const q = closing(text);
+  if (!q) return undefined;
+  const { l, n } = last(text),
+    all = blocks(text),
+    plain = (b: string) => !/^\s*(?:`{3,}|~{3,})/.test(b) && !/^\|/.test(b.trim()) && !/^(-{3,}|\*{3,})$/.test(b.trim()),
+    at = all.findLastIndex(plain);
+  if (at < 0) return { q };
+  let from = at,
+    size = all.slice(at).join("\n\n").length;
+  if (size > WHOLE) return { q };
+  while (from > 0 && size + all[from - 1].length + 2 <= ROOM) size += all[--from].length + 2;
+  // "Is that all right?" says nothing alone. Of a paragraph that is too long to come along, its end does: from a sentence or a line on.
+  let before = "";
+  if (from > 0 && size < NEAR && plain(all[from - 1])) {
+    const tail = all[from - 1].slice(size - ROOM),
+      at = tail.search(/(?<=[.!?…:]["”’')]*)\s|\n/);
+    if (at >= 0 && tail.length - at > 40) before = `… ${tail.slice(at).trim()}\n\n`;
+  }
+  const end = before + all.slice(from).join("\n\n"),
+    shown = flat(clean(end)),
+    asking = sentences(clean(before + all.slice(from).filter(plain).join("\n\n"))).filter(asks);
+  // What is shown has to hold the whole closing paragraph, however the two ways of reading paragraphs differ.
+  if (!shown.includes(flat(l.join(" ")))) return { q };
+  // One word is offered only for what can be seen: a single question, and enough of what it is about.
+  const one = asking.length === 1 && whether(l[n]) && (from === 0 || end.length >= NEAR);
+  return { q, end, ...(from > 0 && { cut: true as const }), ...(one && { one: true as const }) };
 }
 /** For entries from before the History wrote "asks": the sentence that speaks of the owner, or the first one. */
 export function fitting(open: string): string {

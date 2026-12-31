@@ -1,6 +1,6 @@
 # Bringing Baton to another system or another person
 
-For the agent that does it, and the person it works for. Baton was built for one Mac and its owner's habits. Since December 2026 it runs on **Ubuntu** as
+For the agent that does it, and the person it works for. Baton was built for one Mac and its owner's habits. Since December 2026 it runs on **Linux** as
 well, from the same source: [docs/LINUX.md](docs/LINUX.md) says how to install it and what is different there. If that is all your person needs, install it
 and read on at *Another person*.
 
@@ -55,9 +55,9 @@ several accounts (`several()` in `core/config.ts`). What is left of the original
 | Words and keys | `scripts/linux/words.ts`, `ui/keys.ts` |
 | Package | `scripts/linux/build.ts` |
 
-**Another Linux than Ubuntu or Debian.** `bun scripts/linux/build.ts` also lays all files into `dist/linux/root/`; `usr/lib/baton/baton` in there runs from
-any place. It needs Python 3.10, GTK 3 and WebKitGTK 4.1 with their bindings for Python, and `secret-tool`. Under a tiling window manager it has no
-bar. Not tried: Fedora, Arch, KDE.
+**Another Linux than Ubuntu or Debian** is no port any more: the archive of a release installs Baton for one person on Arch, Fedora, openSUSE and others
+([docs/LINUX.md](docs/LINUX.md) says what was tried). A distribution that it does not know needs its package names in `scripts/linux/portable-install.sh`.
+Under a tiling window manager the window has no bar. Not tried: KDE, NVIDIA. What needs glibc does not run on Alpine.
 
 **Git 2.38 or newer is required** for separate copies and Overleaf.
 
@@ -81,7 +81,8 @@ safe choice. Agents over ACP (Antigravity, OpenCode) cannot have their tools tak
 The original has subscriptions only, and treats money per token as an accident. If cheap API models are your person's everyday choice, this is the
 largest difference:
 
-- `agentEnv()` in `core/util.ts` takes API keys out of every agent's environment. A key that is stored in OpenCode itself should still work; try it.
+- `agentEnv()` in `core/util.ts` takes API keys out of every agent's environment. A switch for each agent in *Settings › Safety* brings the key of your
+  person's shell back (`core/keys.ts`). A key that is stored in OpenCode itself should still work; try it.
 - `metered` in `core/config.ts` says which models cost money. They ask for a yes each time, or *Settings* allows them.
 - Even then they are refused by `isMetered` and `unwatched` for ideas, summaries and history, the phone, repeating schedules, agents of agents, and
   going on after a limit.

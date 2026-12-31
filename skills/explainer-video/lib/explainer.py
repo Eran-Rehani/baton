@@ -28,7 +28,7 @@ if os.environ.get("X_TEX"): config.tex_dir = os.environ["X_TEX"]                
 if os.environ.get("X_CRF"): config.video_encoder_options = {"crf": os.environ["X_CRF"]}
 for _c in (Tex, MathTex): _c.set_default(color=INK)
 
-VIDEO = dict(title="", voice="af_bella", speed=0.9, say_as={}, pause=0.35)
+VIDEO = dict(title="", voice="af_bella", speed=None, say_as={}, pause=0.35)
 _read: dict = {}; _formulas: dict = {}; _outside: list = []
 
 

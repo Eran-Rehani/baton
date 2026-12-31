@@ -14,6 +14,7 @@ import { Connect } from "./Connections.tsx";
 import { LeaseSheet } from "./Lease.tsx";
 import { SleepSheet } from "./Sleep.tsx";
 import { SuggestSheet } from "./History.tsx";
+import { First, Report } from "./First.tsx";
 import { CliTermSheet, RemoteFileBrowser, RemoteFolderPicker } from "./RemoteFiles.tsx";
 import { BackTo } from "./Back.tsx";
 import { Login } from "./Login.tsx";
@@ -50,6 +51,7 @@ import {
   isRemote,
   list,
   modal,
+  commands,
   pickFolderOnMac,
   paints,
   prefs,
@@ -175,8 +177,10 @@ export function Agents({
       <p class="hint">
         <Icon n="warn" s={14} />
         <span>
-          No agent can be used here yet. Baton finds Claude Code, Codex, Antigravity and OpenCode in the PATH of your shell. Install one,
-          sign in once in Terminal, and open Baton again.
+          No agent can be used here yet.{" "}
+          <button type="button" class="tl" onClick={() => commands.first()}>
+            Set one up
+          </button>
         </span>
       </p>
     );
@@ -1471,6 +1475,8 @@ export function Modals() {
       {m?.m === "help" && <Help at={m.at} />}
       {m?.m === "keys" && <Keys />}
       {m?.m === "welcome" && <Welcome />}
+      {m?.m === "first" && <First />}
+      {m?.m === "report" && <Report />}
       {m?.m === "back" && <BackTo {...m} />}
       {m?.m === "lease" && <LeaseSheet to={m.to} />}
       {m?.m === "sleep" && <SleepSheet />}

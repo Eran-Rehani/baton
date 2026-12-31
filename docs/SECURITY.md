@@ -29,6 +29,19 @@ hand-offs, whole conversations, the history of all sessions, pictures and connec
 
 Below, *kept apart* means the first switch.
 
+## Your accounts and your keys
+**Use your own accounts only, and share them with nobody.** Whoever uses Baton signs in to each agent with an account of their own. Do not lend an account,
+do not use one together, and do not sell what it includes. The makers of the agents forbid that and can close such an account. Baton has nothing to share
+one with: pairing a phone or another Mac is for devices of the same person.
+
+You sign in with the agent's own program, never in Baton. Baton starts that program as its maker published it, and reads no login of it.
+
+An API key in your shell (`ANTHROPIC_API_KEY` and the like) is left out at first, because an agent that finds one bills it instead of using your subscription.
+*Settings › Safety* lists the agents for which your shell has a key, or the login of a cloud provider, with a switch for each. Switched on, that agent gets
+it, and each request is billed to it. Baton then starts that agent only when you do: no schedule, no summary, no other agent and no phone uses it. Work that you
+have started goes on, also after the Mac has slept. On other machines Claude keeps to its sign-in there. The key itself goes to that one agent. It is not stored, written to a log or shown. What an agent has stored itself, for example
+with `claude auth login --console` or `codex login --with-api-key`, works without a switch, and Baton cannot tell that it costs money.
+
 ## From the phone
 Off until you switch it on in Settings. Then:
 
@@ -52,7 +65,7 @@ Off until you switch it on in Settings. Then:
 | schedule messages, also repeating ones | schedules that start new sessions; the phone sees their name, when they run and how it went, not the whole request |
 | use saved prompts and save new ones | changing and deleting saved prompts: a changed one could later go to an agent with more rights than a phone can give |
 | write down, read, change and talk about ideas; make a project of one in a known folder | deleting or joining ideas, renaming categories, choosing the model that reads them, what they may look up without asking |
-| see what waits for you (*To do*), tick it off, dismiss it | setting its dates, putting suggestions and ideas there |
+| see what waits for you (*To do*), tick it off, dismiss it, and answer a question at the end of an answer in its line, in the sessions it may write to | setting its dates, putting suggestions and ideas there |
 | put sessions into folders of the list or into the archive, merge them | deleting sessions and putting them back, renaming and removing folders; reading and changing the text of a merge beforehand |
 | pass the research lead on or release it, also without a hand-over | starting a new session that is to lead |
 | look at pictures; make and change them, unless you have switched that off | saving pictures into folders or projects, deleting single ones, starting and ending the server on the PC |
@@ -265,5 +278,11 @@ apps. Only you can switch it on, in System Settings. Baton shows where, and whet
 It deletes and changes no conversation of your agents by itself.
 
 It reads no login of your agents, and no Keychain item that is not its own. It sends nothing anywhere except to the agents you use, to the
-accounts you have connected, to your own machines and phones, and encrypted notices to Apple's push service. It has no telemetry and loads
-nothing from the internet.
+accounts you have connected, to your own machines and phones, and encrypted notices to Apple's push service. It has no telemetry.
+
+A Baton from a release reads one small file at GitHub once a day, to see whether there is a newer version; GitHub sees your address then, as with every page.
+*Settings › Data* switches that off. A new version is loaded only when you say so, and put in place only if it is exactly the file that the release names.
+That protects against a damaged download, not against somebody who has taken over the account that publishes Baton. A Baton that you have built
+yourself asks nothing.
+
+*Report a Problem* (on Linux at the end of *Settings*) sends nothing by itself. It shows you a text without names, folders, addresses or contents, which you can copy or take to a form.

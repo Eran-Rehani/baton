@@ -295,3 +295,17 @@
 .rf-term .term.full { height: 100%; flex: 1; }
 /* a computer without a graphics card that could blur: said by shell/linux/baton.py */
 .plain *, .plain *:before, .plain *:after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* The first minutes, and what is sent when something is wrong. */
+.fst-h { margin: 6px 0 10px; font-weight: 640; }
+.sheet-b:has(.fst) { grid-auto-rows: max-content; }
+.fst { display: grid; gap: 8px; }
+.fst-a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 13px; padding: 12px 14px; border-radius: 14px; background: var(--raise); box-shadow: inset 0 0 0 0.5px var(--line2); }
+.fst-a.none { background: none; }
+.fst-a b, .fst-a small { display: block; } .fst-a small { color: var(--ink3); line-height: 1.45; }
+.fst-a > .ic.ok { color: var(--accent); }
+.fst-c { display: flex; align-items: center; gap: 4px; margin-top: 5px; min-width: 0; }
+.fst-c code { min-width: 0; overflow-wrap: anywhere; font-size: 0.86em; user-select: all; }
+.fst-a .toggle { margin: 8px 0 0; }
+.rep { max-height: 300px; overflow: auto; padding: 12px 14px; border-radius: 12px; background: var(--raise); font-size: 0.86em; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.limit.newv { background: var(--raise); box-shadow: inset 0 0 0 0.5px var(--line2); } .limit.newv > .ic { color: var(--accent); }
+.newv code { display: block; margin-top: 4px; font-size: 0.86em; overflow-wrap: anywhere; user-select: all; }

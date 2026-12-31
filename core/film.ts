@@ -18,9 +18,9 @@ import {
 import { basename, join } from "node:path";
 import { account, accounts, profileDir } from "./config.ts";
 import { changed, digest, framed } from "./digest.ts";
-import { FILM_STEPS, LENGTHS, VIEWERS, VOICES, filmed } from "./filmed.ts";
+import { FILM_STEPS, LENGTHS, VIEWERS, VOICES, filmed, natural } from "./filmed.ts";
 import * as hub from "./hub.ts";
-import { LINUX, skillsBeside } from "./os.ts";
+import { LINUX, MLX, skillsBeside } from "./os.ts";
 import { canBrief, crosses } from "./policy.ts";
 import { link, links, newRecord, record } from "./relay.ts";
 import { slug } from "./sorting.ts";
@@ -32,10 +32,14 @@ const NAME = "explainer-video",
   /** Everything of this part that is not a film. */ HERE = join(DATA, "film"),
   SKILL = join(HERE, NAME),
   OWN = join(HERE, "tools"),
+  /** The more natural voices, apart from the tools, which may be somebody else's. */ MING = join(HERE, "ming"),
   LAID = join(HERE, "laid.json"),
   LOG = join(HERE, "setup.log"),
   /** Written when everything has been tried and works. */ DONE = join(OWN, "ready"),
-  /** What it needs on the disk while it is set up, in GB. */ ROOM = 6;
+  /** What it needs on the disk while it is set up, in GB. */ ROOM = 6,
+  /** And for the more natural voices. */ ROOM_MING = 5,
+  /** Steps of setup.sh, and of setup_ming.sh. */ STEPS = 5,
+  STEPS_MING = 3;
 const from = () =>
   process.env.BATON_SKILLS ||
   [skillsBeside(process.execPath), join(import.meta.dir, "../skills")].find((p) => existsSync(join(p, NAME))) ||
@@ -64,6 +68,7 @@ function others(): string | undefined {
       if (whole(env)) return realpathSync(env);
     } catch {} // not there
 }
+const speaks = () => ["venv/bin/python", "models/ming/model.safetensors", "ready"].every((f) => existsSync(join(MING, f)));
 const tools = () => (existsSync(DONE) && whole(OWN) ? OWN : (others() ?? OWN));
 /** Lays the skill of this version where agents find it at the same place after every update, and tells it where its tools are. */
 function lay(env: string) {
@@ -81,6 +86,7 @@ function lay(env: string) {
   ensureDir(HERE);
   cpSync(at, next, { recursive: true });
   writeFileSync(join(next, "scripts/env.path"), env + "\n");
+  if (MLX) writeFileSync(join(next, "scripts/ming.path"), MING + "\n");
   if (existsSync(SKILL)) renameSync(SKILL, old);
   renameSync(next, SKILL);
   rmSync(old, { recursive: true, force: true });
@@ -88,12 +94,21 @@ function lay(env: string) {
   return SKILL;
 }
 let busy: FilmTools["busy"],
+  /** The more natural voices are to be fetched, too. */ also = false,
   child: ReturnType<typeof Bun.spawn> | undefined,
   error: string | undefined,
   missing: FilmTools["missing"] = [];
 export function state(): FilmTools {
   const at = tools();
-  return { ready: !busy && whole(at) && (at !== OWN || existsSync(DONE)), missing, busy, error, at: tilde(at) };
+  return {
+    // While only the voice is fetched, everything else can be used.
+    ready: (!busy || busy.of === STEPS_MING) && whole(at) && (at !== OWN || existsSync(DONE)),
+    missing,
+    busy,
+    error,
+    at: tilde(at),
+    ...(MLX && { natural: speaks() }),
+  };
 }
 const tell = () => hub.emit({ t: "film", film: state() });
 /** The programs of the system that are not there. */
@@ -108,25 +123,66 @@ export async function look(): Promise<FilmTools> {
   if (!state().ready && !busy) await needs();
   return state();
 }
-/** Asked for in the sheet, where it says how much it is. Goes on while the owner does something else. */
-export async function setup(): Promise<FilmTools> {
-  if (busy || state().ready) return state();
-  busy = { step: 0, of: 5, text: "Looking what is there" }; // at once, so that a second click starts nothing
+/** Runs one script of the skill to its end, and tells how far it is. "before": the steps that came before it. */
+async function goes(script: string, dir: string, before: number) {
+  const p = (child = Bun.spawn(["/bin/bash", join(lay(tools()), "scripts", script), ensureDir(dir)], {
+    env: agentEnv({ EXPLAINER_ENV: undefined, X_MING: undefined }),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true, // a group of its own, so that it can be ended with everything it has started
+  }));
+  let text = "";
+  const read = async (s: ReadableStream<Uint8Array>) => {
+    const d = new TextDecoder();
+    let line = "";
+    for await (const x of s as any) {
+      const t = d.decode(x, { stream: true });
+      text = (text + t).slice(-60_000);
+      line += t;
+      for (const m of line.matchAll(/^== (\d)\/\d (.+)$/gm))
+        if (busy && before + +m[1] > busy.step) {
+          busy = { step: before + +m[1], of: busy.of, text: m[2] };
+          tell();
+        }
+      line = line.slice(line.lastIndexOf("\n") + 1);
+    }
+  };
+  const [, , code] = await Promise.all([
+    read(p.stdout as ReadableStream<Uint8Array>),
+    read(p.stderr as ReadableStream<Uint8Array>),
+    p.exited,
+  ]);
+  writeFileSync(LOG, text, { mode: 0o600 });
+  if (code !== 0 && !stopped)
+    bad(`It stopped: ${clip(oneLine(text.trim().split("\n").slice(-3).join(" "), 400), 300)}. The whole text is in ${tilde(LOG)}`);
+  return code === 0;
+}
+/** Asked for in the sheet, where it says how much it is. Goes on while the owner does something else. "voice": the one that was chosen there. */
+export async function setup(voice?: string): Promise<FilmTools> {
+  const base = !state().ready,
+    more = natural(voice) && MLX && !speaks();
+  if (busy && more && !also) {
+    also = true;
+    busy = { ...busy, of: busy.of + STEPS_MING };
+    tell();
+  }
+  if (busy || (!base && !more)) return state();
+  also = more;
+  // At once, so that a second click starts nothing.
+  busy = { step: 0, of: (base ? STEPS : 0) + (more ? STEPS_MING : 0), text: "Looking what is there" };
   error = undefined;
   try {
-    await needs();
-    if (missing.length) bad(`First install ${missing.map((m) => m.what).join(", ")}`);
+    if (base) await needs();
+    if (base && missing.length) bad(`First install ${missing.map((m) => m.what).join(", ")}`);
     const fs = statfsSync(ensureDir(HERE)),
-      free = (Number(fs.bavail) * Number(fs.bsize)) / 1e9;
-    if (free < ROOM) bad(`The tools for films need ${ROOM} GB of free space while they are set up, and there are ${free.toFixed(1)} GB`);
-    const dir = lay(OWN);
-    child = Bun.spawn(["/bin/bash", join(dir, "scripts/setup.sh"), ensureDir(OWN)], {
-      env: agentEnv({ EXPLAINER_ENV: undefined }),
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      detached: true, // a group of its own, so that it can be ended with everything it has started
-    });
+      free = (Number(fs.bavail) * Number(fs.bsize)) / 1e9,
+      room = (base ? ROOM : 0) + (more ? ROOM_MING : 0);
+    if (free < room)
+      bad(
+        `${base ? "The tools for films need" : "This voice needs"} ${room} GB of free space while ${base ? "they are" : "it is"} set up, and there are ${free.toFixed(1)} GB`,
+      );
+    lay(base ? OWN : tools());
   } catch (e) {
     busy = undefined;
     error = (e as Error).message;
@@ -134,34 +190,17 @@ export async function setup(): Promise<FilmTools> {
     throw e;
   }
   tell();
-  const p = child;
-  let all = "";
-  const read = async (s: ReadableStream<Uint8Array>) => {
-    const d = new TextDecoder();
-    let line = "";
-    for await (const x of s as any) {
-      const t = d.decode(x, { stream: true });
-      all = (all + t).slice(-60_000);
-      line += t;
-      for (const m of line.matchAll(/^== (\d)\/(\d) (.+)$/gm))
-        if (busy && +m[1] > busy.step) {
-          busy = { step: +m[1], of: +m[2], text: m[3] };
-          tell();
-        }
-      line = line.slice(line.lastIndexOf("\n") + 1);
-    }
-  };
-  Promise.all([read(p.stdout as ReadableStream<Uint8Array>), read(p.stderr as ReadableStream<Uint8Array>), p.exited])
-    .then(([, , code]) => {
-      writeFileSync(LOG, all, { mode: 0o600 });
-      if (code === 0) writeFileSync(DONE, new Date().toISOString() + "\n");
-      else if (!stopped)
-        error = `It stopped: ${clip(oneLine(all.trim().split("\n").slice(-3).join(" "), 400), 300)}. The whole text is in ${tilde(LOG)}`;
-    })
+  (async () => {
+    const at = new Date().toISOString() + "\n";
+    if (base && (await goes("setup.sh", OWN, 0))) writeFileSync(DONE, at);
+    if (!also || stopped) return;
+    if (!existsSync(MING)) rmSync(MING, { force: true }); // it may be a link to a folder that is gone
+    if (await goes("setup_ming.sh", MING, base ? STEPS : 0)) writeFileSync(join(MING, "ready"), at);
+  })()
     .catch((e) => (error = (e as Error).message))
     .finally(() => {
       busy = child = undefined;
-      stopped = false;
+      stopped = also = false;
       tell();
     });
   return state();
@@ -232,6 +271,9 @@ export async function make(uid: string, o: Make): Promise<string> {
   if (no) bad(no);
   const t = state();
   if (!t.ready && !t.busy) bad("The tools for films are not set up yet");
+  const more = natural(o.voice);
+  if (more && t.natural === undefined) bad("This voice needs a Mac with Apple's own chip and macOS 15 or newer. Choose another one");
+  if (more && !t.natural && !t.busy) bad("This voice is not set up yet. Choose it in the sheet on the Mac once");
   const items = (await hub.transcript(uid)).items;
   if (!items.some((x) => x.k === "text")) bad("There is nothing in this conversation yet that a film could be about");
   const skill = lay(tools()),
@@ -267,9 +309,9 @@ export async function make(uid: string, o: Make): Promise<string> {
     o.ask === false
       ? "- The user has told you to go ahead alone: neither ask nor wait for an OK of the storyboard. Say at the end what you assumed."
       : "- The user wants to see the storyboard first. Show it, and wait for the OK before you animate anything.",
-    t.ready
+    t.ready && (!more || t.natural)
       ? "- The tools are set up. The storyboard needs none of them."
-      : "- The tools are being set up by Baton right now, which takes some minutes. The storyboard needs none of them. Do not run setup.sh yourself; if `doctor` says that they are not there yet, wait a few minutes.",
+      : "- The tools are being set up by Baton right now, which takes some minutes. The storyboard needs none of them. Do not run setup.sh or setup_ming.sh yourself; if `doctor` says that they are not there yet, wait a few minutes.",
     ...(source
       ? [`- The conversation took place in ${source}. Read there what you need, for example data for the curves. Change nothing there.`]
       : []),
@@ -292,7 +334,13 @@ export async function make(uid: string, o: Make): Promise<string> {
     nu = await hub.start({
       ...spec,
       access: o.access,
-      addDirs: [skill, realpathSync(tools()), ...(source ? [source] : []), ...(more || [])],
+      addDirs: [
+        skill,
+        realpathSync(tools()),
+        ...(more && existsSync(MING) ? [realpathSync(MING)] : []),
+        ...(source ? [source] : []),
+        ...(more || []),
+      ],
     });
   } catch (e) {
     try {

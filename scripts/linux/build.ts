@@ -1,24 +1,14 @@
-// Builds Baton for Linux: dist/linux/baton_<version>_<processor>.deb, which apt installs together with all that it needs. Nothing but Bun is needed for
-// it, on Linux or on a Mac: the window is a program in Python, and Bun makes the core for either processor.
+// Builds Baton for Linux: dist/linux/baton_<version>_<processor>.deb, which apt installs together with all that it needs, and beside it
+// baton-<version>-linux-<processor>.tar.gz for every other Linux, with a script that installs it for one person (portable-install.sh). Nothing but
+// Bun is needed for it, on Linux or on a Mac: the window is a program in Python, and Bun makes the core for either processor.
 //   bun scripts/linux/build.ts                 for this computer (on a Mac: for Intel and AMD)
 //   bun scripts/linux/build.ts x64 arm64       for these
 //   bun scripts/linux/build.ts app.js <folder> only the script of the interface with the words of Linux (scripts/build-ui.sh calls this)
 import { $ } from "bun";
-import {
-  chmodSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  readlinkSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { icon } from "./icon.ts";
+import { type Entry, archive, entries, tar } from "./pack.ts";
 import { words } from "./words.ts";
 
 const root = join(import.meta.dir, "../.."),
@@ -60,7 +50,12 @@ const git = async (...a: string[]) => {
   dirty =
     !!commit && !!(await git("status", "--porcelain", "--", "core", "ui", "shell", "skills", "scripts/linux", "package.json", "bun.lock")),
   built = Date.now(),
-  stamp = { built, ...(commit ? { commit, dirty } : {}) },
+  stamp = {
+    built,
+    ...(commit ? { commit, dirty } : {}),
+    // Only the workflow that makes the releases says so, as in scripts/guard.ts: such a build looks for newer ones.
+    ...(process.env.BATON_RELEASE === "1" ? { release: true } : {}),
+  },
   // Every later build has a higher number, so that apt takes it for an update: how many commits there are, then the minute. What comes after that is for
   // people. A copy without Git has no commits, and counts as older than any that has.
   number = `${version}+${commit ? await git("rev-list", "--count", "HEAD") : 0}.${Math.round(built / 60_000)}${commit ? `.g${commit.slice(0, 7)}` : ""}${dirty ? ".changed" : ""}`;
@@ -131,7 +126,7 @@ async function lay(dir: string, arch: Arch) {
   cpSync(join(out, "ui"), join(lib, "ui"), { recursive: true });
   cpSync("skills", join(lib, "skills"), { recursive: true, filter: (f) => !f.endsWith(".DS_Store") });
   put(join(lib, "baton"), readFileSync("shell/linux/baton.py"), 0o755);
-  put(join(lib, "build.json"), JSON.stringify({ version, ...stamp }));
+  put(join(lib, "build.json"), JSON.stringify({ version, ...stamp, how: "apt" })); // who installs and updates it
   for (const f of readdirSync("shell/linux/icons")) {
     const s = readFileSync(join("shell/linux/icons", f));
     put(join(lib, "icons", f), s);
@@ -149,57 +144,6 @@ async function lay(dir: string, arch: Arch) {
 }
 
 // ---------------------------------------------------------------- the package: an "ar" of two "tar"s, written here, because a Mac has no dpkg
-interface Entry {
-  name: string;
-  mode: number;
-  data?: Uint8Array;
-  link?: string;
-}
-function tar(l: Entry[]): Uint8Array {
-  const parts: Uint8Array[] = [];
-  for (const e of l) {
-    const h = Buffer.alloc(512),
-      oct = (n: number, at: number, len: number) => h.write(n.toString(8).padStart(len - 1, "0") + "\0", at, "latin1"),
-      size = e.data?.length ?? 0,
-      dir = !e.data && !e.link;
-    if (Buffer.byteLength(e.name) > 99) throw new Error(`Too long for a package: ${e.name}`);
-    h.write(e.name, 0, "utf8");
-    oct(e.mode, 100, 8);
-    oct(0, 108, 8); // root
-    oct(0, 116, 8);
-    oct(size, 124, 12);
-    oct(Math.floor(built / 1000), 136, 12);
-    h.write("        ", 148, "latin1");
-    h.write(e.link ? "2" : dir ? "5" : "0", 156, "latin1");
-    if (e.link) h.write(e.link, 157, "utf8");
-    h.write("ustar\0" + "00", 257, "latin1");
-    h.write("root", 265, "latin1");
-    h.write("root", 297, "latin1");
-    h.write(
-      h
-        .reduce((a, b) => a + b, 0)
-        .toString(8)
-        .padStart(6, "0") + "\0 ",
-      148,
-      "latin1",
-    );
-    parts.push(h);
-    if (e.data) parts.push(e.data, Buffer.alloc((512 - (size % 512)) % 512));
-  }
-  return Buffer.concat([...parts, Buffer.alloc(1024)]);
-}
-/** Everything below a folder, folders first, in the order of the names. */
-function entries(dir: string, at = "."): Entry[] {
-  return readdirSync(join(dir, at), { withFileTypes: true })
-    .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .flatMap((f): Entry[] => {
-      const name = `${at}/${f.name}`,
-        p = join(dir, name);
-      if (f.isSymbolicLink()) return [{ name, mode: 0o777, link: readlinkSync(p) }];
-      if (f.isDirectory()) return [{ name: name + "/", mode: 0o755 }, ...entries(dir, name)];
-      return [{ name, mode: statSync(p).mode & 0o111 ? 0o755 : 0o644, data: readFileSync(p) }];
-    });
-}
 function deb(dir: string, arch: Arch): Uint8Array {
   const l = entries(dir),
     md5 = l.filter((e) => e.data).map((e) => `${new Bun.CryptoHasher("md5").update(e.data!).digest("hex")}  ${e.name.slice(2)}\n`),
@@ -219,7 +163,7 @@ Description: watches, drives and coordinates AI coding agents
  ask, what is left of each subscription, and the machines they work on. It uses
  the agents that are installed and signed in, and keeps no login of theirs.
 `,
-    pack = (e: Entry[]) => Bun.zstdCompressSync(tar([{ name: "./", mode: 0o755 }, ...e]), { level: 15 }),
+    pack = (e: Entry[]) => Bun.zstdCompressSync(tar([{ name: "./", mode: 0o755 }, ...e], built), { level: 15 }),
     text = (name: string, s: string): Entry => ({ name, mode: 0o644, data: Buffer.from(s) }),
     member = (name: string, data: Uint8Array) =>
       Buffer.concat([
@@ -251,7 +195,9 @@ await Promise.all(
     await lay(dir, arch);
     const f = join(out, `baton_${number}_${ARCH[arch][0]}.deb`);
     writeFileSync(f, deb(dir, arch));
-    console.log(`Built ${f.slice(root.length + 1)}, ${(statSync(f).size / 1e6).toFixed(0)} MB`);
+    const a = join(out, `baton-${version}-linux-${arch}.tar.gz`);
+    writeFileSync(a, archive(dir, join(out, "portable", arch), { version, ...stamp, arch }));
+    for (const made of [f, a]) console.log(`Built ${made.slice(root.length + 1)}, ${(statSync(made).size / 1e6).toFixed(0)} MB`);
   }),
 );
 // The original has its owner's accounts, machines and folders in it. The public version lacks this file.

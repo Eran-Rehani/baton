@@ -26,6 +26,7 @@ import type {
   Monitor,
   Prefs,
   Quota,
+  Release,
   Overview,
   Recap,
   Session,
@@ -244,6 +245,7 @@ export const sessions = signal<Map<string, Session>>(new Map()),
   accounts = signal<Account[]>([]),
   caps = signal<Record<string, AccountCaps | null>>({}),
   quotas = signal<Quota[]>([]),
+  /** Whether there is a newer Baton on GitHub. */ newVersion = signal<Release | null>(null),
   /** AI Quota Bar is installed on the Mac that holds the sessions. */ quotaBar = signal(false),
   prefs = signal<Prefs | null>(null),
   links = signal<Link[]>([]),
@@ -354,6 +356,8 @@ export const ideaNews = computed(
 /** The lines that count in the bar: sentences out of old History entries only stand there. And is one of them due today? */
 export const todoCount = computed(() => todo.value.filter((x) => !x.rough).length);
 export const todoLate = computed(() => todo.value.some((x) => pressing(x.due, slow.value)));
+/** Sessions whose last answer ended with a question that nobody has answered yet: the mark that stays in the list when the answer has been read. */
+export const askedIn = computed(() => new Set(todo.value.flatMap((x) => ((x.kind === "question" || x.ask) && x.uid ? [x.uid] : []))));
 
 /** The share of a window that agents leave to the owner. */
 export const kept = (account: string, span: number) => {
@@ -388,6 +392,7 @@ async function load() {
     accounts.value = b.accounts;
     caps.value = b.caps;
     quotas.value = b.quotas;
+    newVersion.value = b.newVersion || null;
     prefs.value = b.prefs;
     links.value = b.links;
     ensembles.value = b.ensembles;
@@ -452,6 +457,9 @@ function event(d: any) {
     }
     case "reset":
       if (trOf(d.uid)) openSession(d.uid, true);
+      return;
+    case "release":
+      newVersion.value = d.v;
       return;
     case "quotas":
       quotas.value = d.list;
@@ -1091,6 +1099,8 @@ export type Modal =
   /** All shortcuts, and what is new since the last version. */
   | { m: "keys" }
   | { m: "welcome" }
+  | { m: "first" }
+  | { m: "report" }
   | { m: "connect"; service?: string; id?: string }
   | { m: "browse"; path: string; highlight?: string }
   | { m: "cliTerm"; uid?: string; account?: string; cwd?: string; title?: string };
@@ -1265,6 +1275,8 @@ export const commands: Record<string, (a?: any) => void> = {
   nextTurn: () => {},
   keys: () => (modal.value = modal.value?.m === "keys" ? null : { m: "keys" }),
   welcome: () => (modal.value = { m: "welcome" }),
+  first: () => (modal.value = { m: "first" }),
+  report: () => (modal.value = { m: "report" }),
   /** For the phone: everything that has no place in its bar. */ control: () => go({ v: "control" }),
   help: (at?: string) => (modal.value = { m: "help", at }),
   back: goBack,

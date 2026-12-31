@@ -76,11 +76,13 @@ export const onlyWith = () =>
     (o) =>
       `${o.name} is included only in the subscription of ${holders(o.accounts)}. Never choose it with another account, also not for helpers of your own there: it would end at once.`,
   );
-export const isMetered = (a: Account, model?: string) => !!model && (a.metered || []).some((m) => model.startsWith(m));
+const byModel = (a: Account, model?: string) => !!model && (a.metered || []).some((m) => model.startsWith(m));
+/** Does this cost money for each request? With a key of the owner's own everything does. */
+export const isMetered = (a: Account, model?: string) => !!a.ownKey || byModel(a, model);
 /** What starts by itself while nobody is there costs no money and does not get every right, whatever the owner allows for work he watches. */
 export const unwatched = (a: Account, model?: string, access?: string): string | null =>
   isMetered(a, model)
-    ? `${model} bills per token. What starts by itself uses subscriptions only.`
+    ? `${a.ownKey ? `${a.label} uses your API key, which` : model} bills per token. What starts by itself uses subscriptions only.`
     : access === "full"
       ? "Full access is not possible for what starts by itself. Choose a lower level."
       : null;
@@ -113,7 +115,8 @@ export function check(spec: Pick<StartSpec, "account" | "cwd" | "model" | "confi
       title: `Is ${tilde(spec.cwd)} part of your work?`,
       text: `${a.policy!.ask} Confirm once and Baton remembers it for this folder.`,
     });
-  if (isMetered(a, spec.model) && !prefs.allowMetered)
+  // Whoever has switched on a key of their own has said yes to its costs there.
+  if (byModel(a, spec.model) && !prefs.allowMetered)
     need.push({
       key: `metered:${spec.model}`,
       title: "This model bills per token",

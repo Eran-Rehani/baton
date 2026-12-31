@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: The guide
+    url: https://github.com/MuzzyBear54/baton/blob/main/docs/USER_GUIDE.md#if-something-is-wrong
+    about: What to do about common problems. It is also in Baton, under Help.

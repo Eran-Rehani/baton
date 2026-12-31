@@ -1,7 +1,7 @@
 // What waits for the owner, in words (core/asks.ts): deadlines that have to be proven, questions at the end of an answer, and wordings that mean
 // the same.
 import { describe, expect, test } from "bun:test";
-import { closing, dueAt, dueWords, fitting, pressing, readAsks, same } from "../core/asks.ts";
+import { closing, dueAt, dueWords, ending, fitting, pressing, readAsks, same, whether } from "../core/asks.ts";
 
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime(),
   NOW = at(2026, 12, 28, 17, 0);
@@ -93,6 +93,56 @@ describe("out of a text, without a model", () => {
       "See https://example.com/?q=1 for more.",
     ])
       expect([s, closing(s)]).toEqual([s, undefined]);
+  });
+  test("the end of an answer, for a question that is answered where it stands", () => {
+    // Short answers come as a whole, as they were written.
+    const short = "All tests pass.\n\n**Shall I merge `updates` into main and start the installer?**";
+    expect(ending(short)).toEqual({ q: "Shall I merge updates into main and start the installer?", end: short, one: true });
+    expect(ending("Done.")).toBeUndefined();
+    // Code and a table after the question belong to it, and a blank line in the code does not part it.
+    const code =
+      "The totals agree.\n\n```sh\nmake report\n\necho done?\n```\n\nShall I send the report now?\n\n| a | b |\n|---|---|\n| 1 | 2 |";
+    expect(ending(code)).toMatchObject({ q: "Shall I send the report now?", end: code, one: true });
+    // Of a long answer the end: whole paragraphs as far as they fit, and it says that more stands before.
+    const para = (n: number) => `Paragraph ${n} about the rainfall totals of the stations. `.repeat(8).trim(),
+      long = ending(`${[1, 2, 3, 4, 5, 6].map(para).join("\n\n")}\n\nShall I go on with station 7?`)!;
+    expect(long.cut).toBe(true);
+    expect(long.end!.length).toBeLessThanOrEqual(1500);
+    expect(long.end!.startsWith("Paragraph")).toBe(true);
+    expect(long.end!.endsWith("Shall I go on with station 7?")).toBe(true);
+    expect(long.end).not.toContain("Paragraph 1 ");
+    expect(long.one).toBe(true);
+    // A paragraph that is too long to come along gives its end, from a sentence on, so that the question does not stand alone.
+    const tail = ending(`${"The totals of station 4 were measured again. ".repeat(60).trim()}\n\nIs that all right?`)!;
+    expect(tail.end!.startsWith("… The totals of station 4")).toBe(true);
+    expect(tail.end!.length).toBeLessThanOrEqual(1500);
+    expect(tail).toMatchObject({ cut: true, one: true });
+    // What cannot be seen is not answered with one word, and a closing paragraph that is too long is read in its session.
+    const diff = `\`\`\`diff\n${"+ a line of the change\n".repeat(200)}\`\`\``;
+    expect(ending(`${diff}\n\nShall I apply this?`)).toEqual({ q: "Shall I apply this?", end: "Shall I apply this?", cut: true });
+    expect(ending(`${"word ".repeat(1000)}Shall I go on?`)!.end).toBeUndefined();
+  });
+  test("one word answers only a single question that asks whether", () => {
+    for (const q of [
+      "Shall I merge the branch into main now?",
+      "If the tests pass, shall I merge?",
+      "So, is that all right?",
+      "Want me to push?",
+      "OK to proceed?",
+    ])
+      expect([q, whether(q)]).toEqual([q, true]);
+    for (const q of [
+      "Do you want the red one or the blue one?",
+      "Which harbour is it?",
+      "Before I go on, which of the two should I take?",
+      "What should I do next?",
+      "Merge now?",
+      "להתקין את הגרסה החדשה עכשיו?",
+    ])
+      expect([q, whether(q)]).toEqual([q, false]);
+    // Two questions in sight: which one would "yes" answer?
+    expect(ending("Should the old figures go?\n\nAnd shall I send the report now?")!.one).toBeUndefined();
+    expect(ending("Two ways are open.\n\n- Which one do you want, the fast one or the safe one? Both are tested.")!.one).toBeUndefined();
   });
   test("the sentence of an older entry that speaks of the owner", () => {
     expect(fitting("Chapter 2 is at page 18. User to schedule the review for Wed 30 Dec. More later.")).toBe(

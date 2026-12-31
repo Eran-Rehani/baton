@@ -253,11 +253,13 @@ export function quotas(): Quota[] {
         binding: b?.id,
         note: ws.length
           ? undefined
-          : a.history === "opencode-db"
-            ? "Uses the subscriptions and API keys configured in OpenCode"
-            : a.provider === "local"
-              ? "Runs on your own machines, without a limit"
-              : "No reading yet",
+          : a.ownKey
+            ? "Uses your API key, and each request is billed to it"
+            : a.history === "opencode-db"
+              ? "Uses the subscriptions and API keys configured in OpenCode"
+              : a.provider === "local"
+                ? "Runs on your own machines, without a limit"
+                : "No reading yet",
       };
     });
 }
@@ -280,7 +282,8 @@ const said = (acc: string, w: QuotaWindow) =>
   yeses().some((y) => y[0] === acc && y[1] === w.id && Math.abs(y[2] - (w.resetsAt ?? 0)) < 3600_000);
 /** What the owner keeps for their own use and has not released for this window. Each entry is a question with its key. */
 export function reserved(acc: string, model?: string) {
-  const q = prefs.reserve[acc] && quotaOf(acc);
+  // With a key of the owner's own nothing of the subscription is used.
+  const q = prefs.reserve[acc] && !account(acc)?.ownKey && quotaOf(acc);
   return (q ? atReserve(q, prefs.reserve[acc], model) : [])
     .filter(({ w }) => !said(acc, w))
     .map(({ w, keep }) => ({

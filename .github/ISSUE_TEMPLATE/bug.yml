@@ -1,0 +1,36 @@
+name: Something is wrong
+description: Baton does not do what it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Please write no keys, addresses, names of projects or texts of conversations into it, and look at a picture before you add it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what came instead?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: What Baton says about itself
+      description: "In Baton: Help › Report a Problem, on Linux at the end of Settings. It fills this in. It has no names, folders or texts of yours."
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often?
+      options:
+        - Every time
+        - Sometimes
+        - Once
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: A picture, or what you have tried.

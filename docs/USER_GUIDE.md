@@ -1,5 +1,20 @@
 # Using Baton
 
+## Your first session
+
+Baton works with agents that are installed on your computer and signed in: Claude Code, Codex, Antigravity, OpenCode. One is enough.
+
+1. When you open Baton for the first time, it shows which ones it has found. For the others it has the command of their makers that installs them; paste
+   it into a terminal, then press *Look again*.
+2. *Sign in* opens the agent's own sign-in in a terminal. Baton never sees it. Use an account of your own, and share it with nobody: their makers
+   forbid it.
+3. *Start a first session* opens the sheet for a new one. Choose the folder it should work in, and say what should be done.
+4. When the agent wants to change something or run a command, it asks, and you see what exactly. Under the message field stands how much it may do
+   without asking ([permission levels](#permission-levels)).
+
+The rest can wait until you want it: [your phone](#on-your-iphone), [other machines](#machines), [accounts of yours](#connections) that agents may use, and
+[schedules](#schedules). The page comes back with *Help › Set Up Agents*.
+
 ## The window
 
 The rail at the left edge has your places: **Now** (what needs you, what works, what finished), **Relay** ([the last hours](#the-last-hours),
@@ -23,6 +38,7 @@ The coloured tiles are the accounts: C1, C2, CW, CX, AG, OC, and LO for local mo
 | moving bars, time | working, since when |
 | red dot | needs you |
 | green dot | new answer |
+| red ? | you have read its answer, and the question at its end is still open; [To do](#to-do) answers it |
 | ring | open in a terminal, idle |
 | `>_ 2` | two shell commands run in this session, also in the background |
 | clock | a scheduled message, or a timer the agent has set; hold the pointer over it for the time |
@@ -401,6 +417,12 @@ as well, and gives up with a note if that is more than a day away. Settings › 
 5-hour window. Agents stop when that level is reached. Going on asks once and then holds until the window resets. Scheduled messages wait
 for the reset; one that repeats skips that day and says so.
 
+### With an API key
+
+Baton uses the subscriptions that your agents are signed in to. If your shell has an API key for one of them, *Settings › Safety* offers to use that instead.
+Each request is then billed to the key, so nothing starts that agent by itself: no schedule, no summary, no other agent. Accounts are personal: use your
+own, and share them with nobody. [More](SECURITY.md)
+
 ## Long conversations
 
 Every step of an agent reads its whole conversation. For about an hour after the last step the provider keeps it ready (the *cache*), and
@@ -541,6 +563,17 @@ something is due today or overdue.
   did not go on after a [pause](#preparing-for-sleep). None of this asks a model more often than before, and no old conversation is opened for it.
 - **What you put there:** *To do* on a suggestion, and *Put on the to-do list* in the menu of an open idea. The suggestion moves there with
   its prompt, its model and its effort.
+- **Answer** stands at the end of a line when the last answer of its session ends with a question. It opens the end of that answer as
+  the agent wrote it, with the whole question, and a field for your words; Return sends them into the session like a message typed there,
+  and the session does not have to be opened. *Yes* and *No* stand there only when it is the one question in sight and asks whether, not what
+  or which of two. After an answer the next such line opens, and its buttons wait half a second, so that a second click answers nothing
+  that you have not read. The lines that the History has written for such a session have *Answer* too, and so has *Waiting for you* under the
+  summary of recent sessions.
+  - It answers only what you see. If the agent has said more since, or works again, nothing is sent and the line leads to the session.
+  - A long conversation that is no longer in the cache says so, as the message field does. *Send* reads all of it again; *New session*
+    lets the same agent go on from a [hand-over](#long-conversations) that carries the question and your answer.
+  - A request for permission is never answered here: its card shows all of it, in the session and on the page *Now*. Sessions that are open
+    in a terminal are answered there.
 - **A line goes** when you answer, or write anything in its session. It also goes when the session is archived, deleted or continued elsewhere, when
   another session has settled it, and when a suggestion or an idea begins. The circle ticks it off, × dismisses it, and both have an *Undo*.
 - **If one session waits for several things**, writing to it takes all of them away. What is still open comes back with its next History entry,
@@ -656,6 +689,9 @@ conversation, the one below an answer only about that answer. ⌘K finds it too.
 - **The first time** Baton fetches the tools (Manim, a voice, a speech recognizer): about 3 GB, in one folder of Baton's own, which can be deleted
   and set up again. LaTeX, ffmpeg and Cairo have to be on the Mac; if one is missing, the sheet has the command for it. If you have the skill
   `explainer-video` with its tools already, those are used.
+- **Charlotte** sounds more like a person than the other voices. She needs about 3.5 GB more, which Baton fetches when you choose her for the first
+  time, and a Mac with Apple's own chip and macOS 15 or newer; elsewhere she is not offered. An agent whose commands run in a sandbox, such as Codex,
+  has to ask you once to let her speak outside of it, because she needs the graphics chip.
 - It is **long work**, and can take most of a 5-hour window of a small plan. The voice speaks English; for another language, record it
   yourself (the agent tells you how).
 - **In any session** you can also just ask for one: every agent in Baton except local models knows where the skill is.
@@ -749,7 +785,12 @@ whether to stay in the background. Idle agents go to sleep after ten minutes to 
 conversation.
 
 ## Updating Baton
-The last lines of *Settings* say which build is installed (its commit and when it was built; the version number alone does not tell two builds
+If you have installed Baton from a release, it asks GitHub once a day whether there is a newer one, and says so on the *Now* page and at the end of *Settings*.
+*What is new* shows its text. *Update* loads it, compares it with the checksum of the release, and waits until no agent works, no agent waits for a timer
+and no terminal is open. Then Baton closes, and opens again as the new version. *Cancel* gives that up. If something goes wrong, the old one stays. On Linux a
+package of the system is updated by the system: Baton shows the command. *Settings › Data* switches the daily question off.
+
+If you build Baton yourself, it never looks for releases. The last lines of *Settings* say which build is installed (its commit and when it was built; the version number alone does not tell two builds
 apart), and whether a newer one is ready and in which folder. *With changes* means that it also has something that was not committed.
 
 An update waits until no agent works, no agent waits for a timer, no picture is being made and no terminal is open. While one waits, the same
@@ -849,7 +890,11 @@ wherever you are, and you can close it while they work. An agent can do the move
   second one into another folder, for example in Google Drive. *Put a copy back* returns to an earlier day. Folders of the list are in it.
   Conversations are not: those
   with local models exist only in Baton's own folder (`local`), all others belong to the agents.
-- Log: `~/Library/Application Support/Baton/logs/core.log`. It contains errors and timings, no conversation text.
+- Log: `~/Library/Application Support/Baton/logs/core.log`. It contains errors and timings, no conversation text, but names of folders and files can be
+  in it.
+- **Something else**: *Help › Report a Problem* puts together what helps to find it: versions, your system, which agents are there, and which part of
+  Baton had something to say when. It has no names, folders or texts of yours, and you read it before it goes anywhere. *Open the form on GitHub* takes it
+  along into your browser; it is sent only when you send it there, and everybody can read it then.
 
 ## Adding another agent
 

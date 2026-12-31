@@ -13,7 +13,8 @@ if [ "${WORDS:-}" = linux ]; then
 fi
 cp ui/index.html "$OUT"/index.html
 # The phone: script and style carry their version, so that its stored copy is always the right one.
-V=$(cat "$OUT"/app.js "$OUT"/app.css | shasum | cut -c1-12)
+# With Bun and not with shasum, which not every Linux has in its PATH (on Arch it lies in /usr/bin/core_perl). The same SHA-1 as before.
+V=$("$BUN" -e 'const h = new Bun.CryptoHasher("sha1"); for (const f of process.argv.slice(1)) h.update(require("fs").readFileSync(f)); console.log(h.digest("hex").slice(0, 12))' "$OUT"/app.js "$OUT"/app.css)
 sed "s/BUILD/$V/g" ui/phone.html > "$OUT"/phone.html
 cp ui/sw.js ui/manifest.webmanifest "$OUT"/
 if [ "$(uname)" = Darwin ]; then

@@ -90,6 +90,16 @@
 .phone .need-c button.ln-m:hover { background: none; }
 .phone .hit-a:active, .phone button.ln-m:active, .phone .mon:active { background: var(--press); }
 .phone .row-s:hover .rm { visibility: visible; }
+/* nothing can be pointed at here, so the arrow always stands below the badge, in the place of the cards */
+.phone .row-s > .kids { width: 48px; touch-action: pan-y; -webkit-touch-callout: none; }
+.phone .fan:before, .phone .fan:after { display: none; }
+.phone .row-s .fan > span { opacity: 1 !important; }
+.phone .row-s .fan > .ic { position: absolute; top: calc(100% + 3px); left: calc(50% - 5.5px); opacity: 0.75 !important; }
+.phone .row-s:has(> .kids:hover) .fan { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--k) 34%, transparent); }
+.swiped > .kids { visibility: hidden; }
+.phone .sec > .row-s.sub .hit-a { height: 44px; padding-left: 47px; }
+.phone .sec > .row-s.sub .hit-a:before { left: 27px; top: 0; height: 22px; width: 13px; }
+.phone .sec > .row-s.sub:before { left: 83px; }
 .phone .rm { font-size: 13.5px; }
 /* a row that is drawn to the side shows what can be done with it */
 .swp { position: relative; overflow: hidden; }
@@ -386,6 +396,11 @@
 .phone .tds section > h2 + .ln { border-top-left-radius: 20px; border-top-right-radius: 20px; }
 .phone .tds section > .ln:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
 .phone .td-more { padding: 10px 15px; }
+.phone .td.td-open { flex-wrap: wrap; }
+.phone .td-ask { height: 44px; padding: 0 8px; font-size: 15px; }
+.phone .td-in { margin: 0 0 14px; padding: 0 15px; }
+.phone .td-say > .field { flex-basis: 100%; height: 44px; font-size: 16px; }
+.phone .td-say > .btn { height: 40px; padding: 0 16px; }
 .hub .tile.flat > .cnt { position: static; flex: none; box-shadow: none; }
 .phone .vid-o { grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .phone .vid-o > .seg { margin-bottom: 7px; max-width: 100%; }

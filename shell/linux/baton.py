@@ -44,6 +44,17 @@ def read_json(path):
 
 
 BUILD = read_json(os.path.join(HERE, "build.json")) or {}
+#: How the desktop starts Baton by itself (at the login, by a shortcut). A package puts "baton" where every program finds it; installed for one
+#: person it lies in ~/.local, which the programs of a desktop often do not have in their PATH.
+PROGRAM = os.path.join(HERE, "baton") if BUILD.get("how") == "user" else "baton"
+
+
+def entry_word(s):
+    """One word of an `Exec=` line of a desktop file."""
+    if all(c.isascii() and (c.isalnum() or c in "/._+-") for c in s):
+        return s
+    quoted = "".join("\\" + c if c in '"`$\\' else c for c in s)
+    return '"' + quoted.replace("\\", "\\\\").replace("%", "%%") + '"'
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--version"]:
@@ -76,7 +87,8 @@ try:
 except (ImportError, ValueError) as e:
     sys.exit(
         f"Baton's window needs GTK 3 and WebKitGTK 4.1 for Python ({e}).\n"
-        "On Ubuntu: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1"
+        "On Ubuntu: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1\n"
+        "Elsewhere the installer says which packages these are: ~/.local/lib/baton/install --check"
     )
 Indicator = None
 for name in ("AyatanaAppIndicator3", "AppIndicator3"):
@@ -806,7 +818,7 @@ class App(Gtk.Application):
                 if b["set"]:
                     os.makedirs(os.path.dirname(f), exist_ok=True)
                     with open(f + ".new", "w", encoding="utf-8") as o:
-                        o.write("[Desktop Entry]\nType=Application\nName=Baton\nExec=baton --background\nIcon=baton\nX-GNOME-Autostart-enabled=true\n")
+                        o.write("[Desktop Entry]\nType=Application\nName=Baton\nExec=" + entry_word(PROGRAM) + " --background\nIcon=baton\nX-GNOME-Autostart-enabled=true\n")
                     os.replace(f + ".new", f)
                 elif os.path.exists(f):
                     os.remove(f)
@@ -1060,7 +1072,7 @@ def notices_allowed():
 # ---------------------------------------------------------------- shortcuts of the whole desktop
 KEYS_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys"
 KEYS_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/"
-OURS = {"baton-quick": ("Baton: quick entry", "baton --quick", "<Control><Alt>space"), "baton-show": ("Baton: show or hide", "baton --toggle", "<Control><Alt>b")}
+OURS = {"baton-quick": ("Baton: quick entry", "--quick", "<Control><Alt>space"), "baton-show": ("Baton: show or hide", "--toggle", "<Control><Alt>b")}
 
 
 def gnome_keys():
@@ -1080,7 +1092,8 @@ def set_shortcuts(on):
         return
     mine = [KEYS_PATH + k + "/" for k in OURS]
     rest = [p for p in s.get_strv("custom-keybindings") if p not in mine]
-    for k, (name, cmd, keys) in OURS.items():
+    for k, (name, option, keys) in OURS.items():
+        cmd = f"{PROGRAM if PROGRAM == 'baton' else GLib.shell_quote(PROGRAM)} {option}"
         x = Gio.Settings.new_with_path(KEYS_SCHEMA + ".custom-keybinding", KEYS_PATH + k + "/")
         for key, v in (("name", name), ("command", cmd), ("binding", keys)):
             x.set_string(key, v) if on else x.reset(key)

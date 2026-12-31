@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { keysFor } from "./keys.ts";
 import { PIC_DEFAULTS } from "./pictures/kinds.ts";
 import { SITES } from "./sites.ts";
 import type { Account, Prefs } from "./types.ts";
@@ -175,7 +176,7 @@ export function loadAccounts() {
     a.installed =
       a.provider === "local"
         ? !!readJson(join(DATA, "models.json"))?.servers?.length
-        : !!which(a.bin) && (a.provider !== "claude" || existsSync(expand(a.accountFile!)));
+        : !!which(a.bin) && (a.provider !== "claude" || !!a.ownKey || existsSync(expand(a.accountFile!)));
 }
 /** Stores differences from the built-in accounts only, so later improvements to those reach everyone. */
 export function saveAccounts() {
@@ -192,8 +193,10 @@ export function saveAccounts() {
 }
 export const profileDir = (a: Account) => expand(a.configDir || "~/.claude");
 /** Claude Code hides the primary login when CLAUDE_CONFIG_DIR points at the default folder, so it must stay unset for Claude 1. */
-export const accountEnv = (a: Account): Record<string, string | undefined> =>
-  a.provider === "claude" ? { CLAUDE_CONFIG_DIR: a.configDir ? expand(a.configDir) : undefined } : {};
+export const accountEnv = (a: Account): Record<string, string | undefined> => ({
+  ...keysFor(a),
+  ...(a.provider === "claude" ? { CLAUDE_CONFIG_DIR: a.configDir ? expand(a.configDir) : undefined } : {}),
+});
 
 const PREF_DEFAULTS: Prefs = {
   hibernateMin: 10,
@@ -214,6 +217,7 @@ const PREF_DEFAULTS: Prefs = {
   history: { auto: true, quietMin: 60, sweepModel: "sonnet", suggestModel: "sonnet", names: true },
   pictures: PIC_DEFAULTS,
   allowMetered: false,
+  newVersions: true,
   // An example: a part of this subscription stays for the chat app.
   reserve: { "openai-plus": { week: 20, five: 20 } },
   defaults: {},

@@ -98,6 +98,38 @@ def test_standing():
     assert len(runs) == 1 and abs(runs[0][0] - 31 / 15) < 0.01 and abs(runs[0][1] - 6) < 0.01, runs
 
 
+def test_ming_text():
+    import voice as V
+    for a, b in (("In 1992 it was 2.8 times.", "In nineteen ninety-two it was two point eight times."), ("2,465 km, and 63 percent", "two thousand four hundred and sixty-five km, and sixty-three percent"), ("about 1992 stars", "about one thousand nine hundred and ninety-two stars")): assert V.in_words(a) == b, V.in_words(a)
+    say = {"Kepler": "/kˈɛplɚ/ Keppler", "Mathieu": "/mˈætjə/", "Huygens": "high-gens"}; t = "Kepler, Mathieu and Huygens."
+    assert V._for_ming(t, say) == "Keppler, Mathieu and high-gens." and V.respell(t, say) == "[Kepler](/kˈɛplɚ/), [Mathieu](/mˈætjə/) and high-gens.", (V._for_ming(t, say), V.respell(t, say))
+
+
+def test_heard():
+    import voice as V
+    c = lambda a, b: V._compare([V.Clip(a, "", 0, [], "")], b, {})[0]
+    assert c("The brake is 80 centimetres wide.", "The break is 80 cm wide.") == [] and c("Two processors.", "Two processes.") == [], "what sounds the same is right"
+    assert c("the green fields", "the green feels") == [("fields", "feels")] and c("We go.", "We go home.") == [("(nothing)", "home")]
+
+
+def test_snap():
+    import voice as V
+    near = lambda a, b: np.allclose([x[1:] for x in a], b)
+    assert near(V.snap([["one", 0.0, 0.5], ["two", 0.7, 1.4]], [[0.5, 1.0]]), [[0, 0.5], [1.0, 1.4]]) and near(V.snap([["one", 0.0, 0.9], ["two", 1.0, 1.4]], [[0.5, 1.0]]), [[0, 0.5], [1.0, 1.4]])
+    x = np.r_[np.ones(4800), np.zeros(4800), np.ones(4800)].astype(np.float32); assert np.allclose(V.silences(x, 48000), [[0.1, 0.2]])
+
+
+def test_timed():
+    import voice as V
+    text = "word " * 60; good = [["word", 0.4 * i, 0.4 * i + 0.3] for i in range(60)]; lost = [["word", 0.0, 20.0]] + [["word", 20.0, 20.0]] * 45 + good[46:]; real, x = V.listen, np.zeros(24 * V.RATE, np.float32)
+    try:
+        V.listen = lambda sound, hint=None: lost if hint else good
+        assert V._rush(good) <= 16 < V._rush(lost) and [w[1:] for w in V._timed(text, x)] == [w[1:] for w in good], "times that were lost with the hint come from listening without it"
+        V.listen = lambda sound, hint=None: good if hint else lost
+        assert [w[1:] for w in V._timed(text, x, lost)] == [w[1:] for w in good], "otherwise the ones with the hint are taken"
+    finally: V.listen = real
+
+
 if __name__ == "__main__":
     import sys, traceback
     bad = 0

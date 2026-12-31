@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { limits } from "./advice.ts";
 import { LARGE, about, life, share, thousands } from "./cache.ts";
 import { lifeOf } from "./claude-index.ts";
-import { prefs } from "./config.ts";
+import { account, prefs } from "./config.ts";
 import type { Driver } from "./driver.ts";
 import * as hub from "./hub.ts";
 import { quotaOf } from "./quota.ts";
@@ -206,7 +206,7 @@ export function look() {
   const t = now();
   for (const { uid, driver: d } of hub.running4()) {
     const s = hub.view(uid);
-    if (!d.window || !d.compact || !s || s.readOnly) continue;
+    if (!d.window || !d.compact || !s || s.readOnly || account(s.account)?.ownKey) continue; // with a key each summary would cost money
     const q = quotaOf(s.account),
       end = prefs.shrink && q && !spent(q, s.model) ? near(q, s.model) : undefined,
       pause = end === undefined ? 0 : (end ?? Infinity) - t,

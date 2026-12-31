@@ -14,7 +14,7 @@ import { DATA, clock, ensureDir, sleep, tilde } from "../core/util.ts";
 
 /** What goes into the app. */
 const PARTS =
-  "core ui shell skills docs/USER_GUIDE.md docs/SECURITY.md package.json bun.lock scripts/build.sh scripts/build-ui.sh scripts/sign.sh";
+  "core ui shell skills docs/USER_GUIDE.md docs/SECURITY.md package.json bun.lock scripts/build.sh scripts/build-ui.sh scripts/sign.sh scripts/swap.sh";
 const [what, a = "", b = "", ...rest] = process.argv.slice(2);
 const git = (...x: string[]) => {
   const r = spawnSync("/usr/bin/git", x, { encoding: "utf8" });
@@ -27,6 +27,8 @@ function stamp() {
   return JSON.stringify({
     built: Date.now(),
     ...(commit ? { commit, dirty: git("status", "--porcelain", "--", ...PARTS.split(" ")) !== "" } : {}),
+    // Only the workflow that makes the releases says so. The owner's build must never be replaced by the public one.
+    ...(process.env.BATON_RELEASE === "1" ? { release: true } : {}),
   });
 }
 /** The end of the session in which it was started, or of Baton itself, must not end it. */

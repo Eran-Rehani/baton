@@ -33,6 +33,7 @@ export interface Account {
   clean?: string[];
   policy?: PolicyRule;
   /** Model id prefixes billed per token instead of by subscription. */ metered?: string[];
+  /** The owner wants it to sign in with the API key, or the cloud login, of the shell (keys.ts). Then all its models cost money. */ ownKey?: boolean;
   terminal: string; // command that opens the same account in a terminal
   installed?: boolean;
   /** Its own program says that it is signed out (signin.ts). */ signedOut?: { since: number; why: string };
@@ -257,6 +258,7 @@ export interface FilmTools {
   /** It is being set up: which of the steps, and what happens in it. */ busy?: { step: number; of: number; text: string };
   error?: string;
   /** Where the tools are, or will be. */ at: string;
+  /** Is the more natural voice there, which is fetched on its own? Left out where it cannot run. */ natural?: boolean;
 }
 /** The film of a session, as far as it has come. */
 export interface Film {
@@ -389,6 +391,7 @@ export interface Prefs {
   /** Session History & Suggestions settings (history.ts, suggest.ts). */ history: HistoryPrefs;
   /** Pictures that are made on the owner's PC (pictures/). */ pictures: PicPrefs;
   allowMetered: boolean;
+  /** Baton asks GitHub once a day for a newer version. */ newVersions: boolean;
   /** Per account: the share of each window (in %) that agents leave to the owner. */ reserve: Record<string, Reserve>;
   defaults: Record<string, { model?: string; effort?: string; access?: Access }>;
   policyOk: Record<string, boolean>;
@@ -544,6 +547,10 @@ export interface TodoLine {
   /** The entry of the owner's ideas. */ idea?: string;
   suggestion?: ContinueSuggestion | FreshSuggestion;
   /** Only a sentence out of an older History entry. */ rough?: true;
+  /** The last answer of its session ends with a question that can be answered where the line stands (asks.ts): the end of that answer as it was
+   * written, with the whole question in it. cut: more stands before it. one: one word answers it. Also on the lines that the History has
+   * written for such a session. Missing when its agent works again or has said more since, and for sessions in a terminal. */
+  ask?: { end: string; cut?: true; one?: true };
 }
 
 export interface HistoryState {
@@ -638,6 +645,30 @@ export interface Build {
   /** When it was built. */ built: number;
   /** Unknown for builds from before 28 Dec 2026, and without Git. */ commit?: string;
   /** It also has something that was not committed. */ dirty?: boolean;
+  /** A finished one from the releases on GitHub. Only such a one looks for newer versions (releases.ts). */ release?: boolean;
+}
+/** An agent on the page for somebody who has just begun (first.ts). */
+export interface FirstAgent {
+  id: string;
+  /** none: its program is not there. out: it is, and nobody is signed in. */ state: "none" | "out" | "ready";
+  /** The command with which its maker installs it. */ how: string;
+  page: string;
+  /** What one needs to use it. */ plan: string;
+  /** Names of the API keys that the shell has for it. */ keys: string[];
+}
+/** Newer versions on GitHub, for a Baton that was installed from there. */
+export interface Release {
+  /** This Baton comes from a release. */ on: boolean;
+  /** none: this is the newest. ready: installed, and begins with the next start (Linux). */
+  state: "none" | "new" | "loading" | "waiting" | "installing" | "ready" | "failed";
+  version?: string;
+  /** What is new in it, as Markdown. */ notes?: string;
+  url?: string;
+  why?: string;
+  /** When GitHub was asked last. */ at?: number;
+  /** command: a package of the system, so the person installs it in a terminal, with `line`. */ how: "here" | "command";
+  line: string;
+  /** It is looked for once a day. */ look?: boolean;
 }
 /** An install.sh that waits until no agent works, or that replaces the app now (updates.ts). */
 export interface Installer {

@@ -20,7 +20,7 @@ import { Palette } from "./Palette.tsx";
 import { Peek } from "./Peek.tsx";
 import { QuoteButton, take } from "./Quote.tsx";
 import { Icon, Mark } from "./icons.tsx";
-import { shut } from "./list.ts";
+import { shut, unfolded } from "./list.ts";
 import { setAccent, useLeaving } from "./look.ts";
 import { Control, PhoneFrame, Sessions, ThisPhone, startPhone } from "./Phone.tsx";
 import { HostStatusBar } from "./RemoteHost.tsx";
@@ -312,10 +312,13 @@ else {
       if (u?.panelW) panelW.value = { ...panelW.value, ...u.panelW };
       if (u?.termAt) termAt.value = u.termAt;
       if (u?.shut) shut.value = new Set(u.shut);
+      if (u?.unfolded) unfolded.value = u.unfolded;
       // After an update, once. Who has only just begun has nothing to compare it with.
       if (u && u.seen !== NEWS_OF) {
         rpc("ui", { seen: NEWS_OF }).catch(() => {});
-        if (Object.keys(u).length && !modal.value) commands.welcome();
+        if (modal.value) return;
+        if (u.first) commands.first();
+        else if (Object.keys(u).length) commands.welcome();
       }
     })
     .catch(() => {});

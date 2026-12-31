@@ -27,6 +27,8 @@ if (import.meta.main) {
     doors = new Map<string, any>(),
     past = new Map<string, any[]>(),
     secs = () => Math.floor(Date.now() / 1000);
+  // Which keys it was started with, by name (tests/own-key.test.ts).
+  writeFileSync(join(HOME, "codex-env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /API_KEY/.test(k))));
   let n = 0;
   const limits = (five: number, id = "codex") => ({
     limitId: id,

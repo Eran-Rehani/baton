@@ -76,10 +76,22 @@ describe("new sessions", () => {
   }, 15000);
 });
 
+/** Until no session works and nothing is asked any more: one that still works, or that the index has not read yet, is left out of a sweep and comes with the next, a name for a session that
+ * has just begun may be on its way, and a sweep that runs already would be taken for
+ * the one that is meant here, although it began before the last message. */
+const calm = async () => {
+    for (let n = -1, same = 0; same < 8; await Bun.sleep(50)) {
+      const works = [...S.values()].some((x) => x.owner === "baton" && (!x.turns || ["working", "starting"].includes(x.status))),
+        now = works || (await call("historyState")).running ? -1 : sorterLog(home).length;
+      same = now === n && n >= 0 ? same + 1 : 0;
+      n = now;
+    }
+  },
+  sweep = async () => (await calm(), await call("historyUpdate"), await calm());
 describe("the History sweep", () => {
   test("names past sessions by what was done, keeps names that fit, and leaves those of the owner alone", async () => {
     await call("rename", { uid: past[1], title: "Density figure" });
-    await call("historyUpdate");
+    await sweep();
     await until(() => title(past[0]) === "Swept Compare the two");
     expect(title(past[1])).toBe("Density figure");
     const q = asked("HISTORY ENTRY REQUEST");
@@ -92,7 +104,7 @@ describe("the History sweep", () => {
     // Once more: nothing is new, so nobody is asked and no name changes.
     const n = sorterLog(home).length,
       was = past.map(title);
-    await call("historyUpdate");
+    await sweep();
     await Bun.sleep(150);
     expect([sorterLog(home).length, past.map(title)]).toEqual([n, was]);
   }, 20000);
@@ -101,32 +113,32 @@ describe("the History sweep", () => {
     await call("send", { uid: u, text: "And now the same for the thick layer" });
     await has(u, "You said And now the same for the thick layer");
     await idle(u);
-    await call("historyUpdate");
+    await sweep();
     await until(() => asked("HISTORY ENTRY REQUEST").at(-1)?.text.includes("thick layer"));
     expect(asked("HISTORY ENTRY REQUEST").at(-1).text).toContain("CURRENT NAME: Swept Compare the two\n");
     expect(title(u)).toBe("Swept Compare the two");
     await call("send", { uid: u, text: "Moved on to the backup of the server" });
     await has(u, "You said Moved on to the backup of the server");
     await idle(u);
-    await call("historyUpdate");
+    await sweep();
     await until(() => title(u) === "Swept Moved on to");
   }, 20000);
   test("entries from before there were names: many in one question, once, and a hand-over keeps the owner's word", async () => {
     const [u] = past,
       n = asked("NAME PAST SESSIONS").length;
     await call("rename", { uid: u, title: "" }); // called again as its agent calls it: then it may be named
-    await call("historyUpdate");
+    await sweep();
     await until(() => asked("NAME PAST SESSIONS").length > n);
     await until(() => title(u)?.startsWith("Past "));
     const m = asked("NAME PAST SESSIONS").length;
-    await call("historyUpdate");
+    await sweep();
     await Bun.sleep(150);
     expect(asked("NAME PAST SESSIONS")).toHaveLength(m);
     const nu = await call("handoff", { uid: past[1], account: "claude-1", mode: "brief" });
     await idle(nu);
     expect(title(nu)).toBe("Density figure (continued)");
     await until(() => S.get(nu)?.turns); // it is in the index
-    await call("historyUpdate");
+    await sweep();
     await until(() => asked("HISTORY ENTRY REQUEST").some((x) => x.text.includes(`SESSION UID: ${nu}`)));
     expect(asked("HISTORY ENTRY REQUEST").findLast((x) => x.text.includes(`SESSION UID: ${nu}`))!.text).not.toContain("CURRENT NAME");
     expect(title(nu)).toBe("Density figure (continued)");
@@ -137,7 +149,7 @@ describe("the History sweep", () => {
     const n = asked("NAME THIS SESSION").length,
       u = await start("claude-1", `${LONG} once more`);
     await idle(u);
-    await call("historyUpdate");
+    await sweep();
     expect(asked("NAME THIS SESSION")).toHaveLength(n);
     expect(title(u)).toStartWith("Please look at the solver");
     expect(existsSync(join(data, "HISTORY.md"))).toBe(true);

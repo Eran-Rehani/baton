@@ -83,6 +83,8 @@ in `ui/Dialogs.tsx`.
   belong to names such as `test_cfl.py`, and writes formulas as in a message: Δt = 0.04.
 - A **menu** lies in the top layer of the page (`popover`), so nothing cuts it off. A right click on a row opens the menu at its end where the pointer
   is (`byRight`). On the phone it is a sheet at the bottom.
+- The **agents of a session** are opened and closed at its badge (`.kids` over `.fan`), so that the time stays in one line with that of the other rows. Closed,
+  they lie below the badge like cards. When the row is pointed at, an arrow takes the place of the letters; the phone always shows it, below the badge.
 - A **row of the list** has a card instead of a tooltip: `Peek` in `ui/Peek.tsx`. It comes after a moment and goes with the first thing that is done. What
   it shows (`Summary`) stands in the search as well.
 - A **tooltip** is the `title` of a thing. Keys in brackets become caps: `title="New session (⌘N)"`. Where the title is looked for by its exact words,

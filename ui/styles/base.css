@@ -161,6 +161,7 @@ button.chip:hover { background: var(--hover); color: var(--ink); }
 .dot.new { background: var(--mark); box-shadow: 0 0 0 3px var(--glow); }
 .dot.err { box-shadow: inset 0 0 0 2px var(--need); }
 .dot.open { box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.dot-q { flex: none; width: 9px; text-align: center; color: var(--need); font-size: 11px; font-weight: 700; line-height: 1; }
 .dot.up { background: var(--mark); } .dot.down { background: var(--ink3); opacity: 0.5; } .dot.lock { background: var(--low-m); }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--need) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
 .beat { display: inline-flex; align-items: center; justify-content: center; gap: 2px; width: 12px; height: 10px; flex: none; color: var(--mark); }

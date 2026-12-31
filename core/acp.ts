@@ -1,5 +1,6 @@
 // Any agent that speaks the Agent Client Protocol: Antigravity (`agy acp`), OpenCode (`opencode acp`), and others added in accounts.json.
 import { readFileSync } from "node:fs";
+import { account, accountEnv } from "./config.ts";
 import type { Answer, Driver, DriverOpts, Pass, Sink } from "./driver.ts";
 import { RpcProcess } from "./rpc-proc.ts";
 import { countDiff, cutOut, describeTool, imgOf, makeDiff } from "./tools.ts";
@@ -200,27 +201,22 @@ export class AcpClient {
         const a = this.account,
           bin = which(a.bin);
         if (!bin) throw new Error(`${a.label} is not installed (${a.bin} not found).`);
-        const r = new RpcProcess(
-          [bin, ...(a.args || [])],
-          process.env.HOME!,
-          {},
-          {
-            note: (m, p) => {
-              if (m === "session/update") this.update(p);
-            },
-            request: (id, m, p) => {
-              const d = this.open.get(p.sessionId)?.driver;
-              if (m === "session/request_permission" && d) d.permission(id, p);
-              else if (m === "session/request_permission") r.reply(id, { outcome: { outcome: "cancelled" } });
-              else r.refuse(id, "Not supported by Baton");
-            },
-            exit: (why) => {
-              this.rpc = null;
-              for (const o of this.open.values()) o.driver?.gone(why);
-              this.open.clear();
-            },
+        const r = new RpcProcess([bin, ...(a.args || [])], process.env.HOME!, accountEnv(account(a.id) || a), {
+          note: (m, p) => {
+            if (m === "session/update") this.update(p);
           },
-        );
+          request: (id, m, p) => {
+            const d = this.open.get(p.sessionId)?.driver;
+            if (m === "session/request_permission" && d) d.permission(id, p);
+            else if (m === "session/request_permission") r.reply(id, { outcome: { outcome: "cancelled" } });
+            else r.refuse(id, "Not supported by Baton");
+          },
+          exit: (why) => {
+            this.rpc = null;
+            for (const o of this.open.values()) o.driver?.gone(why);
+            this.open.clear();
+          },
+        });
         this.init = await r.call("initialize", {
           protocolVersion: 1,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },

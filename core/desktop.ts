@@ -102,7 +102,7 @@ export async function inTerminal(script: string): Promise<boolean> {
 /** The name that such a script needs, so that the system takes it for something to run in a terminal. */
 export const scriptName = (id: string) => `${id}.${LINUX ? "sh" : "command"}`;
 const KEYS =
-  "ANTHROPIC_* CLAUDE_CODE_* CLAUDECODE OPENAI_* CODEX_* GEMINI_* GOOGLE_API* GOOGLE_GENAI* DEEPSEEK_* OPENROUTER_* MISTRAL_* XAI_* AI_GATEWAY*".split(
+  "ANTHROPIC_* CLAUDE_CODE_* CLAUDECODE OPENAI_* CODEX_* GEMINI_* GOOGLE_API* GOOGLE_GENAI* DEEPSEEK_* OPENROUTER_* MISTRAL_* XAI_* GROQ_* AZURE_OPENAI_* AZURE_API_KEY AI_GATEWAY*".split(
     " ",
   );
 /**

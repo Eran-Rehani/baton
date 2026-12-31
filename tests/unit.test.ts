@@ -15,6 +15,7 @@ const { ClaudeParser, cleanPrompt } = await import("../core/claude-parse.ts"),
   { makeDiff, describeTool, parsePatchText, cutOut } = await import("../core/tools.ts"),
   util = await import("../core/util.ts"),
   cfg = await import("../core/config.ts"),
+  keys = await import("../core/keys.ts"),
   policy = await import("../core/policy.ts"),
   dbm = await import("../core/db.ts"),
   { AcpReader } = await import("../core/acp.ts"),
@@ -237,6 +238,26 @@ describe("environment", () => {
     expect(e.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
     expect(e.CLAUDE_CONFIG_DIR).toBe("/x");
     expect(util.agentEnv(cfg.accountEnv(cfg.account("claude-1")!)).CLAUDE_CONFIG_DIR).toBeUndefined();
+  });
+  test("with the owner's yes an agent gets the key that is meant for it, and no other", async () => {
+    await keys.lookForKeys();
+    const c = cfg.account("claude-1")!,
+      env = (a: any) => util.agentEnv(cfg.accountEnv(a));
+    expect(keys.keyNames(c)).toContain("ANTHROPIC_API_KEY");
+    expect(keys.keyNames(c)).not.toContain("OPENAI_API_KEY");
+    expect(keys.keyNames(cfg.account("local")!)).toEqual([]);
+    expect(env(c).ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env({ ...c, ownKey: true }).ANTHROPIC_API_KEY).toBe("x");
+    expect(env({ ...c, ownKey: true }).OPENAI_API_KEY).toBeUndefined();
+    expect(env({ ...c, ownKey: true }).CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
+    expect(env({ ...cfg.account("openai-plus")!, ownKey: true }).OPENAI_API_KEY).toBe("x");
+    expect(env({ ...cfg.account("openai-plus")!, ownKey: true }).ANTHROPIC_API_KEY).toBeUndefined();
+  });
+  test("an agent with a key of the owner's own costs money: nothing starts it by itself", () => {
+    const a = { ...cfg.account("claude-1")!, ownKey: true };
+    expect(policy.isMetered(a)).toBe(true);
+    expect(policy.unwatched(a, "sonnet")).toContain("your API key");
+    expect(policy.unwatched({ ...a, ownKey: undefined }, "sonnet")).toBeNull();
   });
 });
 describe("timers of an agent", () => {

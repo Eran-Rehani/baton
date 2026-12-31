@@ -7,6 +7,7 @@ import { Icon } from "./icons.tsx";
 import { useLeaving } from "./look.ts";
 import {
   acc,
+  askedIn,
   checkNotices,
   clock,
   isBusy,
@@ -23,12 +24,14 @@ import {
   isMacApp,
 } from "./store.ts";
 /** Which account: a small tile, with its name beside it where that is not clear from the place. */
-export const Badge = ({ a, name }: { a: string; name?: boolean }) => {
+/** "fan": it stands for a session with so many agents. Those that are put away lie below it like cards, and it shows an arrow when it is pointed at. */
+export const Badge = ({ a, name, fan }: { a: string; name?: boolean; fan?: { n: number; open: boolean } }) => {
   const x = acc(a);
   if (!x) return null;
   const tile = (
-    <span class={`badge k-${x.color}`} title={x.label}>
-      {x.badge}
+    <span class={`badge k-${x.color} ${fan ? `fan ${fan.open ? "open" : ""} ${fan.n > 1 ? "" : "one"}` : ""}`} title={x.label}>
+      {fan ? <span>{x.badge}</span> : x.badge}
+      {fan && <Icon n="chev" s={11} c={fan.open ? "r90" : ""} />}
     </span>
   );
   return name ? (
@@ -52,6 +55,12 @@ export function State({ s }: { s: Session }) {
   if (s.status === "waiting") return <span class="dot need" title="Needs you" />;
   if (s.status === "error") return <span class="dot err" title={s.statusText || "Stopped with an error"} />;
   if (s.unread) return <span class="dot new" title="New answer" />;
+  if (askedIn.value.has(s.uid))
+    return (
+      <span class="dot-q" title="Asked you something at the end of its answer">
+        ?
+      </span>
+    );
   return s.owner === "external" ? <span class="dot open" title="Open in a terminal" /> : null;
 }
 /** Commands that run in a session, and what will happen in it by itself: messages scheduled here and timers the agent has set. */

@@ -2918,6 +2918,14 @@ const hasTimer = (uid: string) => {
   const t = rows.get(uid)?.timers;
   return !!t && due(JSON.parse(t), now()).length > 0;
 };
+/** How an account signs in has changed, and what runs was started the other way. Idle agents end, and their next message starts them the new way. */
+export async function renew(id: string) {
+  const l = [...live.values()].filter((x) => x.driver && rows.get(x.uid)?.account === id),
+    busy = [...working(), ...timed()];
+  if (l.some((x) => busy.includes(x))) throw new Error(`${account(id)?.label} is working. Change this when it is done`);
+  await Promise.all(l.map((x) => (privSet.has(x.uid) ? undefined : retire(x))));
+  await Promise.allSettled([...codexClients(), ...acpClients()].filter((c) => c.account.id === id).map((c) => c.close()));
+}
 export function tick() {
   const t = now(),
     idle = prefs.hibernateMin * 60_000;

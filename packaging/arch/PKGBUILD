@@ -1,0 +1,41 @@
+# Maintainer: see https://github.com/MuzzyBear54/baton
+# Baton for Arch Linux and its relatives, from the archive of a release. The two checksums are placeholders: `bun scripts/linux/pkgbuild.ts` writes a
+# filled copy into dist/linux/arch/ from the archives that were built.
+pkgname=baton-bin
+pkgver=0
+pkgrel=1
+pkgdesc='Watches, drives and coordinates AI coding agents'
+arch=('x86_64' 'aarch64')
+url='https://github.com/MuzzyBear54/baton'
+license=('MIT')
+depends=('glibc' 'hicolor-icon-theme' 'python' 'python-gobject' 'gtk3' 'webkit2gtk-4.1' 'libsoup3' 'glib2' 'xdg-utils' 'libnotify' 'libsecret' 'git' 'procps-ng')
+optdepends=(
+  'libayatana-appindicator: the icon in the top bar'
+  'gnome-keyring: keeps the logins of connected accounts'
+  'kwallet: the same, on KDE'
+  'openssh: work with other machines'
+  'inter-font: the letters that Baton is laid out for'
+  'bubblewrap: the sandboxes of Codex and Claude Code'
+  'socat: the sandbox of Claude Code'
+)
+provides=("baton=$pkgver")
+conflicts=('baton')
+# Stripping would take the program inside baton-core away: Bun appends it to its own binary.
+options=('!strip' '!debug')
+_from="$url/releases/download/v$pkgver"
+source_x86_64=("baton-$pkgver-linux-x64.tar.gz::$_from/baton-$pkgver-linux-x64.tar.gz")
+source_aarch64=("baton-$pkgver-linux-arm64.tar.gz::$_from/baton-$pkgver-linux-arm64.tar.gz")
+sha256sums_x86_64=('@SHA256_X64@')
+sha256sums_aarch64=('@SHA256_ARM64@')
+
+package() {
+  cd "$srcdir/baton"
+  install -d "$pkgdir/usr/bin" "$pkgdir/usr/lib" "$pkgdir/usr/share"
+  cp -r --no-preserve=ownership lib "$pkgdir/usr/lib/baton"
+  # So that Baton knows that pacman installed it, and updates it.
+  sed -i 's/"how":"user"/"how":"pacman"/' "$pkgdir/usr/lib/baton/build.json"
+  ln -s ../lib/baton/baton "$pkgdir/usr/bin/baton"
+  cp -r --no-preserve=ownership share/applications share/icons "$pkgdir/usr/share/"
+  install -Dm644 share/doc/baton/copyright "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 share/doc/baton/LINUX.md "$pkgdir/usr/share/doc/$pkgname/LINUX.md"
+}

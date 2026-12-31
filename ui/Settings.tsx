@@ -19,6 +19,7 @@ import { SavedPrompts } from "./Prompts.tsx";
 import { RemoteHostSettings } from "./RemoteHost.tsx";
 import {
   accounts,
+  newVersion,
   act,
   commands,
   disk,
@@ -71,6 +72,31 @@ export const GROUPS: [id: string, icon: string, title: string, words: string, ab
   ["data", "archive", "Data", "backup archive deleted version build commit update install", "Backups, the archive, and what was deleted."],
 ];
 const set = (x: any) => act(rpc("prefs", x));
+
+/** Agents that could sign in with an API key of the owner's shell. Without such a key there is nothing to choose. */
+function OwnKeys() {
+  const [names, put] = useState<Record<string, string[]>>({});
+  useEffect(() => void rpc("keys").then(put, () => {}), []); // another Mac with an older version does not know this
+  return (
+    <>
+      {accounts.value
+        .filter((a) => a.ownKey || names[a.id]?.length)
+        .map((a) => (
+          <Toggle
+            key={a.id}
+            label={`${a.label} uses the API key of my shell`}
+            sub={
+              a.ownKey && !names[a.id]?.length
+                ? "Your shell has none at the moment"
+                : `${(names[a.id] || []).join(", ")}. On: each request is billed to that key, and nothing that starts by itself uses it. Off: ${a.label} goes by its own sign-in, for example your subscription. Counts for sessions that start from now on`
+            }
+            on={!!a.ownKey}
+            set={(v) => act(rpc("account", { id: a.id, set: { ownKey: v } }))}
+          />
+        ))}
+    </>
+  );
+}
 
 /** What the page shows at the top, for the list at the side. */
 function useWhere(): [at: string, go: (id: string) => void, box: any] {
@@ -293,6 +319,7 @@ export function Settings() {
           on={p.allowMetered}
           set={(v) => set({ allowMetered: v })}
         />
+        <OwnKeys />
         {lease.value && (
           <Toggle
             label="Only the research lead submits cluster jobs"
@@ -397,6 +424,14 @@ export function Settings() {
     data: (
       <>
         <Backup />
+        {newVersion.value?.on && (
+          <Toggle
+            label="Look for new versions"
+            sub="Once a day Baton reads a small file at GitHub. Nothing is loaded or installed before you say so"
+            on={p.newVersions}
+            set={(v) => set({ newVersions: v })}
+          />
+        )}
         <Archive />
         <Deleted />
       </>

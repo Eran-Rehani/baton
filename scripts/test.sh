@@ -1,5 +1,5 @@
 #!/bin/bash
-# All tests, each file in its own process, several at a time. No model, no network, no real account. Usage: test.sh [name …], JOBS=8 test.sh
+# All tests, each file in its own process, several at a time. No model, no network, no real account. Usage: test.sh [name …], JOBS=8 test.sh, AGAIN=1 test.sh
 # On Linux: apt install xvfb python3-gi-cairo, besides what the window needs. The pages are shown on a screen that nobody sees.
 cd "$(dirname "$0")/.." || exit 1
 . scripts/env.sh
@@ -42,6 +42,15 @@ one() {
 }
 export -f one
 printf '%s\n' "${FILES[@]}" | xargs -P "${JOBS:-6}" -I{} bash -c 'one {}'
+# AGAIN=1, for the slow computers of GitHub: a file that failed gets a second try, alone. It is said, so that nobody takes it for a steady one.
+if [ -n "${AGAIN:-}" ]; then
+  for b in "${FILES[@]}"; do
+    [ "$(cat "$T/$b.rc")" != 0 ] || continue
+    grep -E '^\(fail\)|^error:' "$T/$b" | cut -c1-200 | head -12
+    one "$b"
+    echo "$b: failed at first, and $([ "$(cat "$T/$b.rc")" = 0 ] && echo passed || echo failed) alone"
+  done
+fi
 for b in "${FILES[@]}"; do
   if [ "$(cat "$T/$b.rc")" != 0 ]; then
     rc=1

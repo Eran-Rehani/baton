@@ -1,0 +1,42 @@
+# All tests on a Mac and on Ubuntu, for every change and before every release. They need no model, no account and no login.
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: scripts/build.sh
+      - run: scripts/test.sh
+        env:
+          JOBS: "2"
+          AGAIN: "1"
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: What the window and the tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-soup-3.0 libnotify-bin libsecret-tools fonts-inter bubblewrap socat
+      - run: bun install --frozen-lockfile
+      - run: scripts/build-ui.sh # with the words of a Mac, which the tests look for
+      - run: scripts/test.sh
+        env:
+          JOBS: "3"
+          AGAIN: "1"

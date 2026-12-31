@@ -38,6 +38,20 @@ it("they stand below the conversation and under their session, open beside it, a
     // In the list they stand under their session and not on their own.
     R.sub = $$(".row-s.sub .rt").map((x) => x.textContent).sort();
     R.top = $$(".row-s:not(.sub) .rt").filter((x) => ["Check the numerics", "Run the tests"].includes(x.textContent)).length;
+    // They can be closed, and opened again. One that needs the owner stays.
+    $(".row-s .kids").click();
+    await U(() => $$(".row-s.sub").length === 1);
+    R.shut = [$(".row-s .kids").getAttribute("aria-expanded"), txt(".row-s.sub .rt")];
+    $(".row-s .kids").click();
+    await U(() => $$(".row-s.sub").length === 3);
+    // It lies over the badge, and with ⌘ it selects like the rest of the row.
+    const at = (q) => $(q).getBoundingClientRect(), k = at(".row-s .kids"), b = at(".row-s .fan");
+    R.over = k.left <= b.left && k.right >= b.right && k.right <= at(".row-s .rb").left;
+    $(".row-s .kids").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true }));
+    await U(() => $(".row-s.choose.on"));
+    R.plain = !$(".kids") && !$(".fan");
+    K(document.body, "Escape");
+    await U(() => $(".kids") && $$(".row-s.sub").length === 3);
     // A step that has started one opens it; so does a click in the strip.
     $$(".tm").find((x) => x.textContent.includes("Check the numerics")).click();
     const right = await U(() => $$(".ses-m")[1]);
@@ -65,6 +79,9 @@ it("they stand below the conversation and under their session, open beside it, a
     card: true,
     sub: ["Check the numerics", "Look for simpler ways", "Run the tests"],
     top: 0,
+    shut: ["false", "Run the tests"],
+    over: true,
+    plain: true,
     relayed: "From Claude 2 that leads this work",
     task: "long look at the numerics",
     done: true,

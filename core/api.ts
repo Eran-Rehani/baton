@@ -7,6 +7,7 @@ import { kv } from "./db.ts";
 import { ROOT, account, accounts, accountEnv, loadAccounts, prefs, quotaBarApp, saveAccounts, setPrefs } from "./config.ts";
 import { DOES, PATIENCE } from "./calls.ts";
 import { copyPicture, inTerminal, quoted, script, scriptName, show } from "./desktop.ts";
+import * as first from "./first.ts";
 import GUIDE from "../docs/USER_GUIDE.md" with { type: "text" };
 import RIGHTS from "../docs/SECURITY.md" with { type: "text" };
 import type { Device } from "./devices.ts";
@@ -19,13 +20,14 @@ import * as bin from "./bin.ts";
 import * as films from "./film.ts";
 import * as folders from "./folders.ts";
 import { diskAccess } from "./host-cli.ts";
+import { keyNames, lookForKeys, without } from "./keys.ts";
 import * as research from "./lease.ts";
 import * as merging from "./merge.ts";
 import * as card from "./pictures/card.ts";
 import * as pictures from "./pictures/index.ts";
 import * as priv from "./private.ts";
 import * as local from "./local/servers.ts";
-import { LINUX, TMP, outside } from "./os.ts";
+import { LINUX, TMP, loginShell, outside } from "./os.ts";
 import * as machines from "./machines/index.ts";
 import { away as putAway, notices } from "./notices.ts";
 import * as relay from "./relay.ts";
@@ -53,6 +55,7 @@ import { closeTerm, openTerm, resizeTerm, termCount, writeTerm } from "./pty.ts"
 import { macName, standby } from "./standby.ts";
 import { check as sysCheck, monitors, refreshSystems } from "./systems.ts";
 import type { BrowseDir, BrowseEntry, HostInfo, Updates } from "./types.ts";
+import * as releases from "./releases.ts";
 import { cancel, updates } from "./updates.ts";
 import { DATA, HOME, ensureDir, expand, isText, log, now, openMode, readJson, rid, tilde, which, within, writeJson } from "./util.ts";
 import { VERSION } from "./version.ts";
@@ -92,7 +95,8 @@ async function cliCommand(p: { uid?: string; account?: string; cwd?: string }) {
   if (!a.terminal) throw new Error(`${a.label} works in Baton only`);
   const cwd = s?.cwd || expand(p.cwd || "~"),
     v = verdict({ account: a.id, cwd });
-  if (v.refuse) throw new Error(v.refuse);
+  // Its program is there, and nobody has opened it yet: opening it is how one signs in.
+  if (v.refuse && !(!s && !a.installed && a.enabled && a.bin && which(a.bin))) throw new Error(v.refuse);
   if (s?.place) throw new Error("This session works on another machine. Its own terminal is beside the conversation.");
   if (s && s.owner === "baton") {
     if (s.status !== "idle") throw new Error("Wait for the current turn to finish first.");
@@ -120,7 +124,10 @@ async function terminal(p: { uid?: string; account?: string; cwd?: string; login
         : "unset CLAUDE_CONFIG_DIR\n"
       : "";
   const f = join(ensureDir(join(DATA, "run")), scriptName(a.id));
-  writeFileSync(f, script(cwd, env, argv.map(quoted).join(" ")), { mode: 0o700 });
+  // The script takes every key out of its environment. With one of the owner's own a shell of theirs comes between, which sets it again.
+  const line = argv.map(quoted).join(" "),
+    own = a.ownKey ? [...loginShell(), "-c", `${without(a)}exec ${line}`].map(quoted).join(" ") : line;
+  writeFileSync(f, script(cwd, env, own), { mode: 0o700 });
   if (!(await inTerminal(f))) throw new Error("Terminal could not be opened");
   return true;
 }
@@ -147,6 +154,7 @@ export const boot = (c?: Client) => ({
   triggers: relay.planned(),
   prompts: prompts.prompts(),
   folders: folders.folders(),
+  newVersion: releases.release(),
   /** There is a PC that can make pictures. */ paints: !!card.pc(),
   systems: monitors(),
   machines: machines.machines(),
@@ -333,6 +341,8 @@ export const rpc: Record<string, H> = {
   todoBack: (p) => todo.back(Array.isArray(p.ids) ? p.ids : [p.id]),
   todoDue: (p) => todo.setDue(p.id, p.due),
   todoPush: (p) => todo.push(p),
+  /** The owner's answer to a question at the end of an answer, given where the question stands. */
+  todoAnswer: (p) => todo.answer(p.id, p.text, { way: p.way === "new" ? "new" : undefined, confirm: p.confirm }),
   duplicateCheck: (p) =>
     checkDuplicates({
       prompt: String(p?.prompt || ""),
@@ -470,7 +480,7 @@ export const rpc: Record<string, H> = {
   film: (p) => films.film(p.uid),
   filmMake: (p) => (noPriv(p.uid), films.make(p.uid, p)),
   filmTools: () => films.look(),
-  filmSetup: () => films.setup(),
+  filmSetup: (p) => films.setup(p.voice),
   filmSetupStop: () => films.stopSetup(),
   sendBack: (p) => (noPriv(p.uid), relay.sendBack(p.uid, p.confirm)),
   /** Several sessions become one: what the new one would get to read, and then that it begins. */
@@ -622,13 +632,24 @@ export const rpc: Record<string, H> = {
     hub.emit({ t: "prefs", prefs: r });
     return r;
   },
-  account: (p) => {
-    const a = account(p.id)!;
+  account: async (p) => {
+    let a = account(p.id)!;
     for (const k of ["label", "badge", "color", "enabled"] as const) if (p.set[k] !== undefined) (a as any)[k] = p.set[k];
+    if (typeof p.set.ownKey === "boolean") {
+      if (p.set.ownKey && !keyNames(a).length) throw new Error(`Your shell has no API key for ${a.label}`);
+      if (p.set.ownKey !== !!a.ownKey) await hub.renew(a.id);
+      a = account(p.id)!; // the list may have been read anew meanwhile
+      a.ownKey = p.set.ownKey || undefined;
+    }
     if (p.order) accounts.sort((x, y) => p.order.indexOf(x.id) - p.order.indexOf(y.id));
     saveAccounts();
     loadAccounts();
     hub.emit({ t: "accounts", list: boot().accounts });
+  },
+  /** Which agents could sign in with what the owner's shell has: the names of the variables, never what is in them. */
+  keys: async () => {
+    await lookForKeys();
+    return Object.fromEntries(accounts.filter((a) => a.installed).map((a) => [a.id, keyNames(a)]));
   },
   reveal: async (p) => {
     await show(safePath(p.path), "reveal");
@@ -672,9 +693,11 @@ export const rpc: Record<string, H> = {
     if (c.terms.delete(p.id)) closeTerm(p.id);
   },
   ui: (p) => {
-    const u = { ...(kv.get("ui") || {}), ...p };
+    const had = kv.get("ui"),
+      u = { ...(had || {}), ...p };
     if (Object.keys(p).length) kv.set("ui", u);
-    return u;
+    // Nobody has used this Baton before: the page for the first minutes comes.
+    return had || process.env.BATON_FIRST === "0" ? u : { ...u, first: true };
   },
   status: () => ({
     working: hub.working().map((l) => ({ uid: l.uid, title: hub.view(l.uid)?.title })),
@@ -706,6 +729,14 @@ export const rpc: Record<string, H> = {
     };
   },
   updateCancel: async (p) => !!(await cancel(String(p?.id || ""))),
+  /** Which agents are there, and what is missing for the others. */
+  first: (p) => first.agents(p.deep === true),
+  diagnostics: () => first.diagnostics(),
+  /** Newer versions on GitHub, for a Baton that was installed from there. */
+  newVersion: () => releases.release(),
+  newVersionLook: () => releases.look(true),
+  newVersionInstall: () => releases.install(),
+  newVersionCancel: () => releases.cancel(),
   quit: async (p) => {
     if (p.mode === "background") {
       stay(true);
@@ -719,6 +750,8 @@ export const rpc: Record<string, H> = {
 };
 const last: (() => Promise<unknown>)[] = [];
 /** Something that has to be done before the core ends. */
+/** Would ending Baton now interrupt anything? */
+export const occupied = () => !!(hub.active() || pictures.open() || termCount() || films.settingUp() || sleep.keepCoreAlive());
 export const beforeEnd = (f: () => Promise<unknown>) => void last.push(f);
 let stopping = false;
 export async function stop() {

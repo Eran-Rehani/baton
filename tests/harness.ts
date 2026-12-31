@@ -60,6 +60,7 @@ export async function up() {
       BATON_DATA: data,
       BATON_TOKEN: TOKEN,
       BATON_KEEP: "1",
+      BATON_FIRST: "0", // the page for the first minutes would lie over what is tested; tests/first-ui.test.ts wants it
       BATON_TAILSCALE: join(home, "no-tailscale"), // never the real network
       BATON_CLAUDE_PROBE: "off",
       BATON_CLAUDE_SANDBOX: "1", // whether it can start says something about this computer; tests/claude-fence.test.ts has the other way

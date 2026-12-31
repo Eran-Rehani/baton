@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import { copyFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { filmFolder } from "../core/os.ts";
+import { MLX, filmFolder } from "../core/os.ts";
 import { S, call, data, down, home, idle, start, up } from "./harness.ts";
 import { it, ui } from "./webkit.ts";
 
@@ -63,6 +63,28 @@ it("begins from one answer, in a session of its own that shows how far the video
     "film-sheet",
   );
   expect(sheet).toEqual({ about: "This answer", tools: false });
+  const voices = await ui(
+    `
+    ${open(uid)}
+    (await U(() => $('button[title="Make this conversation into a 3b1b video"]'))).click();
+    await U(() => $(".ag.on") && $(".vid-o"));
+    R.all = $$(".vid-o .seg").at(-1).textContent;
+    R.before = $$(".sheet footer button").at(-1).textContent;
+    if (B("Charlotte")) { B("Charlotte").click(); await U(() => $(".vid-t")); R.told = txt(".vid-t"); }
+    R.after = $$(".sheet footer button").at(-1).textContent;
+    const f = $(".sheet footer").getBoundingClientRect();
+    R.fits = f.bottom <= innerHeight && $(".sheet").scrollWidth <= $(".sheet").clientWidth;
+    await W(300);
+  `,
+    "film-voice",
+  );
+  expect(voices).toMatchObject({
+    all: MLX ? "BellaCharlottePuckNo voice" : "BellaPuckNo voice",
+    before: "Make it",
+    after: MLX ? "Set up and make" : "Make it",
+    fits: true,
+  });
+  if (MLX) expect(voices.told).toContain("about 3.5 GB more");
   const began = await ui(
     `
     ${open(uid)}

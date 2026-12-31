@@ -1771,6 +1771,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         add(h, "Baton Guide", "help", "?")
         add(h, "Keyboard Shortcuts", "keys", "/")
         add(h, "What Is New", "welcome")
+        h.addItem(.separator())
+        add(h, "Set Up Agents…", "first")
+        add(h, "Report a Problem…", "report")
         NSApp.helpMenu = h
         NSApp.windowsMenu = w
         NSApp.mainMenu = bar

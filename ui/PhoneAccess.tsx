@@ -58,6 +58,7 @@ const DID: Record<string, string> = {
   ideaPush: "New project",
   todoSettle: "Ticked off",
   todoBack: "Put back on the list",
+  todoAnswer: "Answered a question",
 };
 const web = (url: string) => (isNative ? native("openUrl", { url }) : window.open(url, "_blank", "noopener"));
 const Step = ({ n, done, title, sub, children }: { n: number; done: boolean; title: string; sub?: string; children?: any }) => (

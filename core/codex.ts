@@ -1,5 +1,6 @@
 // Codex through its app-server (one process, many threads). Threads are the same ones the Codex CLI and app use.
 import { tmpdir } from "node:os";
+import { account, accountEnv } from "./config.ts";
 import type { Answer, Driver, DriverOpts, Sink } from "./driver.ts";
 import { MATH_NOTE } from "./math.ts";
 import { LINUX } from "./os.ts";
@@ -90,28 +91,23 @@ export class CodexClient {
       {
         const bin = which(this.account.bin);
         if (!bin) throw new Error("Codex is not installed (codex not found).");
-        const r = new RpcProcess(
-          [bin, "app-server"],
-          process.env.HOME!,
-          {},
-          {
-            note: (m, p) => {
-              if (m === "account/rateLimits/updated") this.limits(p.rateLimits);
-              const d = this.drivers.get(p.threadId ?? p.thread?.id);
-              d?.note(m, p);
-            },
-            request: (id, m, p) => {
-              const d = this.drivers.get(p.threadId);
-              if (d) d.request(id, m, p);
-              else r.refuse(id, "No open session for this request");
-            },
-            exit: (why) => {
-              this.rpc = null;
-              for (const d of this.drivers.values()) d.gone(why);
-              this.drivers.clear();
-            },
+        const r = new RpcProcess([bin, "app-server"], process.env.HOME!, accountEnv(account(this.account.id) || this.account), {
+          note: (m, p) => {
+            if (m === "account/rateLimits/updated") this.limits(p.rateLimits);
+            const d = this.drivers.get(p.threadId ?? p.thread?.id);
+            d?.note(m, p);
           },
-        );
+          request: (id, m, p) => {
+            const d = this.drivers.get(p.threadId);
+            if (d) d.request(id, m, p);
+            else r.refuse(id, "No open session for this request");
+          },
+          exit: (why) => {
+            this.rpc = null;
+            for (const d of this.drivers.values()) d.gone(why);
+            this.drivers.clear();
+          },
+        });
         await r.call("initialize", {
           clientInfo: { name: "baton", title: "Baton", version: "1.0.0" },
           capabilities: { experimentalApi: false, requestAttestation: false },

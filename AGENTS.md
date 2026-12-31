@@ -10,12 +10,15 @@ you change the interface.
   folder. There are two exceptions: `relay.ts` → `handoff` mode `move` copies one transcript between personal Claude profiles, and `bin.ts`
   deletes a session that the owner has selected and confirmed in a sheet (asked for on 25 Dec 2026). Of Claude only what its SDK would
   delete, and into `deleted/`; the others through their own interface. Never delete by a schedule, for an agent or from a phone.
-- **No credentials of the agents.** Never read, log or send their logins, keys or Keychain items. From Claude's account files only the
+- **No credentials of the agents.** Never read, log or send their logins, keys or Keychain items; the one exception is an API key, below. From Claude's account files only the
   price list (`additionalModelCostsCache`) is read, and from its `settings.json` the chosen model (`actual()` in `hub.ts`).
 - **Logins of connected accounts** live in the Keychain through `core/connections/secrets.ts` and nowhere else: never in a file, the
   database, the log, a command line, an answer to an agent, a window or a phone. They are sent only to the service they belong to.
-- **Subscriptions only.** `agentEnv()` removes API-key and gateway variables for every child process. Do not add a way around it.
-  Pay-per-token models need a confirmation; paid overage stops the turn.
+- **Subscriptions, unless the person says otherwise.** `agentEnv()` removes API-key and gateway variables for every child process. The only way back is the
+  switch for one agent in *Settings › Safety* (`Account.ownKey`, `core/keys.ts`; owner, 31 Dec 2026, because Anthropic does not allow a program that runs
+  Claude Code to take a way of signing in away from its user). Such an agent costs money, so nothing starts it by itself (`isMetered`). A key is handed to its
+  agent and is never stored, logged or shown; only its name is. Pay-per-token models need a confirmation; paid overage stops the turn.
+- **Everybody uses their own accounts.** No feature may share, pool, lend or resell one, or pass a request of one person through the account of another.
 - **Fable 5.2 only with Claude Work**: no other subscription of the owner includes it, although every account lists it. `ONLY` in `config.ts`,
   checked by `missing()` in `policy.ts` on every way that leads to a model. Do not start it elsewhere, also not for helpers of your own.
 - **Claude Work**: what it is used for is the owner's decision (27 Dec 2026). Do not build in a refusal for it. Whether it is kept apart is the owner's switch
@@ -41,7 +44,9 @@ you change the interface.
 - **On the PC end only what Baton has started** (`end()` in `pictures/pc.ts`: process number and start time), never with the owner's stop scripts,
   and delete only in folders named `baton`.
 - Commit locally when asked to work on Baton; never push or publish without a new, explicit request.
-  A package or an app for anybody else is built from that version too, never here: the owner's accounts, machines and folders are compiled into this one.
+- **A release** for others: raise the version in `package.json` and `core/version.ts`, write its part of `CHANGELOG.md`, and run all tests. Pushing
+  `main` and the tag `v<version>` needs the owner's yes, each time. GitHub then tests, builds and lays down a draft, and the owner publishes it. Never move a tag
+  or change the files of a release that is out. `BATON_RELEASE=1` belongs to that workflow only: such a build replaces itself with the newest release.
 - **Separate copies** end only through `copies.ts`: look first, refuse when anything of the owner's is in the way, never push, never write Git
   settings, remove only a folder in `worktrees/` that the project's Git knows, and only a branch that starts with `baton/`.
 - **Git for Overleaf** runs only through `raw()` in `overleaf.ts`: never in the folder's own Git, never with the Mac's Git settings.
@@ -61,13 +66,13 @@ Codex), `insights`, `stretches` + `day` + `lanes` (when each agent worked or wai
 `commands` (who leads the research, what a shell line really runs), `notices` + `notify-cli` + `wording` (messages, and how they read), `math` (formulas: what agents are told of them, and how they read as plain text),
 `repeat` + `calendar` (schedules that come again), `prompts` + `prompt` (saved ones), `copies` + `copy-notes` (separate copies), `ideas` +
 `sorting` + `oneshot` (ideas, and single/multi-step questions to a model), `takes` + `guide/` (which class of model and effort a piece of work takes), `sites` (what conversations about ideas look up without asking), `recap` + `findings` (fast session summary since the last prompt, and what its agents have found so far), `overview` (one picture of all recent sessions, kept up to date), `history` + `suggest` + `duplicate` (unified `HISTORY.md` log with quiet auto-updates, agent `history` MCP tool, verified 3+3 session suggestions, and local duplicate-task warning on New Session), `todo` + `asks` (what waits for the owner, over all sessions, without a model), `names` + `naming` (what sessions are called), `quota`, `advice` (which subscription first), `flagged` (what a safety check of a model stops), `cache` (what a long
-conversation costs), `spare` (summaries in time, helpers), `anew` (goes on in a new session), `updates` (which build is installed, ready, or waited for; the rules of `install.sh`), `sleep` + `sleep-words` (prepare for lid-close, countdown, wake and recovery, and what agents hear of it), `policy`, `systems`, `machines/` (`probe`
+conversation costs), `spare` (summaries in time, helpers), `anew` (goes on in a new session), `updates` (which build is installed, ready, or waited for; the rules of `scripts/install.sh`), `releases` (newer versions on GitHub, for a Baton from there), `first` (the first page, and what is sent about a problem), `keys` (an API key of the shell, for the agent that may use it), `sleep` + `sleep-words` (prepare for lid-close, countdown, wake and recovery, and what agents hear of it), `policy`, `systems`, `machines/` (`probe`
 looks, `use` keeps the last hour of load and memory, `ssh` leads there, `tunnels` keeps ports open, `agents` lets Claude work there), `local/` (Baton's own agent for local models: `servers`,
 `wire`, `driver`, `tools`, `exec` + `sandbox`, `context`, `store`), `film` + `filmed` (a conversation becomes a video: the skill in `skills/explainer-video`, its tools, how far it is), `pictures/` (`index` store and line, `comfy` + `recipes`, `card` + `pc` the
 graphics card, `clean`, `tool` for agents), `connections/` (other accounts: `catalog` services, `connect` sign-in, `index` rules and requests,
 `door` the tools agents get, `client` + `mcp` the protocol, `overleaf` over Git) · `ui/` Preact, the same bundle for Mac and phone
 (`isPhone`) · `shell/` Swift: `main` the window, `panel` the menu bar and the quick entry, `inview` what is kept above other apps, `icon` · `shell/linux/` Python: `baton` the window, `snapshot` for tests · `skills/` what comes with the app for agents · `tests/` · `scripts/`, `scripts/linux/`:
-`build` (the package), `words`, `icon`, `install`
+`build` (the package), `words`, `icon`, `install` · `install.sh`: the line that others install Baton with
 
 ## Work on it
 `scripts/dev.sh` runs the core from source with its own data and prints a browser link. `scripts/test.sh` runs everything in about two

@@ -16,7 +16,7 @@ def project(folder) -> Path:
 
 def outline(p: Path):
     """settings, scenes in order, and the narration lines that are written out in scenes.py"""
-    tree = ast.parse((p / "scenes.py").read_text(encoding="utf-8")); conf = dict(title="", voice="af_bella", speed=0.9, say_as={}, pause=0.35); scenes, lines, dynamic = [], [], 0
+    tree = ast.parse((p / "scenes.py").read_text(encoding="utf-8")); conf = dict(title="", voice="af_bella", speed=None, say_as={}, pause=0.35); scenes, lines, dynamic = [], [], 0
     for n in tree.body:
         if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and getattr(n.value.func, "id", "") == "video": conf.update({k.arg: ast.literal_eval(k.value) for k in n.value.keywords})
         if isinstance(n, ast.ClassDef) and not n.name.startswith("_") and any(isinstance(f, ast.FunctionDef) and f.name == "construct" for f in n.body):      # a name that begins with _ is a base class, not a scene
@@ -36,6 +36,7 @@ def cmd_voice(a):
     import voice
     p = project(a.folder); conf, scenes, lines, dynamic = outline(p); clips = []
     if not lines: sys.exit("no self.say(\"...\") in scenes.py")
+    voice.prepare([l["text"] for l in lines if not voice.recording(l["id"])], conf["voice"], conf["say_as"], conf["speed"])
     for l in lines: clips.append(voice.get(l["text"], id=l["id"], voice=conf["voice"], speed=conf["speed"], say_as=conf["say_as"]))
     diff = voice.differences(clips, conf["say_as"]) if not a.no_check else [[]] * len(clips); n = 0; total = 0.0
     for l, c, d in zip(lines, clips, diff):
@@ -51,7 +52,8 @@ def cmd_voice(a):
 def cmd_voices(a):
     os.environ["X_BUILD"] = str(Path(a.out).resolve() / "cache"); import voice
     out = Path(a.out).resolve(); out.mkdir(parents=True, exist_ok=True)
-    for v, what in voice.VOICES.items(): c = voice.get(a.text, voice=v, speed=a.speed); ff("-i", c.wav, "-af", "loudnorm=I=-18:TP=-1.5:LRA=11", "-ar", 48000, out / f"{v}.wav"); print(f"{v:<11} {c.duration:5.1f} s  {what}")
+    if not voice.have_ming(): print("More natural voices can be added, see references/voice.md")
+    for v, what in {**voice.VOICES, **(voice.MING_VOICES if voice.have_ming() else {})}.items(): c = voice.get(a.text, voice=v, speed=a.speed); ff("-i", c.wav, "-af", "loudnorm=I=-18:TP=-1.5:LRA=11", "-ar", 48000, out / f"{v}.wav"); print(f"{v:<11} {c.duration:5.1f} s  {what}")
     shutil.rmtree(out / "cache"); print(f"\nListen: open {out}")
 
 
@@ -128,9 +130,10 @@ def srt(caps, path):
 def sound(p, metas, out):
     """all lines at their place in the film, at an even loudness (-16 LUFS, the usual value for spoken video)"""
     import numpy as np, soundfile as sf
-    rate = 24000; total = sum(m["duration"] for m in metas); x = np.zeros(int(total * rate) + 1, np.float32); t0 = 0.0
+    from scipy.signal import resample_poly
+    rate = max([24000] + [sf.info(l["wav"]).samplerate for m in metas for l in m["lines"]]); total = sum(m["duration"] for m in metas); x = np.zeros(int(total * rate) + 1, np.float32); t0 = 0.0
     for m in metas:
-        for l in m["lines"]: y = sf.read(l["wav"], dtype="float32")[0]; i = int((t0 + l["start"]) * rate); y = y[:len(x) - i]; x[i:i + len(y)] += y
+        for l in m["lines"]: y, r = sf.read(l["wav"], dtype="float32"); y = y if r == rate else resample_poly(y, rate // r, 1); i = int((t0 + l["start"]) * rate); y = y[:len(x) - i]; x[i:i + len(y)] += y
         t0 += m["duration"]
     raw = Path(out).with_suffix(".wav"); sf.write(raw, x, rate); goal = "I=-16:TP=-1.5:LRA=11"
     r = subprocess.run(["ffmpeg", "-hide_banner", "-i", raw, "-af", f"loudnorm={goal}:print_format=json", "-f", "null", "-"], capture_output=True, text=True).stderr; v = json.loads(r[r.rindex("{"):r.rindex("}") + 1])
@@ -226,7 +229,7 @@ def sources(p, metas, name):
         for f, h in m.get("formulas", {}).items(): files.setdefault((f, h), []).append(m["scene"] + " (formula)")
     if files: r += ["", "| File | sha256 | Read in |", "|---|---|---|"] + [f"| `{f}` | `{h}` | {', '.join(s)} |" for (f, h), s in files.items()]
     v = sorted({l["source"] for m in metas for l in m["lines"]})
-    if v: r += ["", "Voice: " + ", ".join(v) + ("  (computer voice, made on this machine)" if any(x.startswith("Kokoro") for x in v) else "")]
+    if v: r += ["", "Voice: " + ", ".join(v) + ("  (computer voice, made on this machine)" if any(x.startswith(("Kokoro", "Ming")) for x in v) else "")]
     (p / "out" / "SOURCES.md").write_text("\n".join(r) + "\n", encoding="utf-8")
 
 
@@ -235,6 +238,7 @@ def cmd_film(a, final):
     if a.only and not final: scenes = [s for s in scenes if named(s, a.only)] or sys.exit(f"--only: no such scene; there are {', '.join(scenes)}")
     if lines:                                              # all narration first, in one go: the scenes then only read the files
         import voice
+        voice.prepare([l["text"] for l in lines if l["scene"] in scenes and not voice.recording(l["id"])], conf["voice"], conf["say_as"], conf["speed"])
         for l in lines:
             if l["scene"] in scenes: voice.get(l["text"], id=l["id"], voice=conf["voice"], speed=conf["speed"], say_as=conf["say_as"])
     def draw(s):                                           # final --only S2 draws this scene anew and takes the others from the last final film
@@ -332,15 +336,20 @@ def cmd_doctor(a):
         import voice; test.clip = voice.get("Three notes remain, and after eighty periods the sound comes back."); return f"{test.clip.duration:.1f} s of speech"
     def hear():
         import voice; d = voice.differences([test.clip])[0]; assert not d, f"misheard {d}"; return "every word understood"
-    (env / "tmp" / "doctor").mkdir(parents=True, exist_ok=True); test("Manim", lambda: __import__("manim").__version__); test("formulas", tex); test("video", h264); test("voice", speak); test("listening back", hear)
+    def natural():
+        import voice; test.clip = voice.get("Three notes remain, and after eighty periods the sound comes back.", voice="UK_Charlotte"); return f"{test.clip.duration:.1f} s of speech"
+    shutil.rmtree(env / "tmp" / "doctor", ignore_errors=True); (env / "tmp" / "doctor").mkdir(parents=True)
+    if a.ming: test("more natural voices (Ming)", natural); test("listening back", hear); sys.exit(not ok)
+    test("Manim", lambda: __import__("manim").__version__); test("formulas", tex); test("video", h264); test("voice", speak); test("listening back", hear)
+    import voice; print(f"{'ok     ' if voice.have_ming() else 'not here'} more natural voices (Ming): " + (f"in {voice.MING}, tested by doctor --ming" if voice.have_ming() else "they are optional, see references/voice.md"))
     print(f"everything is in {env}" if ok else "\nRun the setup again; if that does not help, see references/troubleshooting.md"); sys.exit(not ok)
 
 
 if __name__ == "__main__":
     q = argparse.ArgumentParser(prog="video", description=__doc__); s = q.add_subparsers(dest="cmd", required=True)
-    s.add_parser("doctor", help="test every part of the installation")
+    c = s.add_parser("doctor", help="test every part of the installation"); c.add_argument("--ming", action="store_true", help="only the more natural voices")
     s.add_parser("test", help="test the toolkit itself: axes, curves, word times")
-    c = s.add_parser("voices", help="one sample of every voice"); c.add_argument("out"); c.add_argument("--text", default="A bell that has been struck rings for a while. The ringing dies away, and then it comes back."); c.add_argument("--speed", type=float, default=0.9)
+    c = s.add_parser("voices", help="one sample of every voice"); c.add_argument("out"); c.add_argument("--text", default="A bell that has been struck rings for a while. The ringing dies away, and then it comes back."); c.add_argument("--speed", type=float)
     c = s.add_parser("new", help="start a video from the small example"); c.add_argument("folder"); c.add_argument("--recipes", action="store_true", help="the building blocks instead of the example")
     c = s.add_parser("voice", help="speak all lines, show their lengths, listen back"); c.add_argument("folder"); c.add_argument("--no-check", action="store_true", help="do not listen back"); c.add_argument("--no-style", action="store_true", help="no advice on the writing")
     for n, h in (("preview", "small and fast, with all checks and stills"), ("final", "the finished film")):

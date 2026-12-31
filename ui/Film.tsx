@@ -1,7 +1,7 @@
 // A conversation becomes a video in the style of 3Blue1Brown: the sheet that begins it, how far it is, and the video itself (core/film.ts).
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Ranked } from "../core/advice.ts";
-import { FILM_STEPS, LENGTHS, VIEWERS, VOICES, filmed } from "../core/filmed.ts";
+import { FILM_STEPS, LENGTHS, VIEWERS, VOICES, filmed, natural } from "../core/filmed.ts";
 import type { Access, Film, FilmTools, Session } from "../core/types.ts";
 import { Btn, Seg, Steps, Toggle, useOnce } from "./bits.tsx";
 import { ModelPick, modelIn } from "./Composer.tsx";
@@ -29,11 +29,14 @@ import {
 } from "./store.ts";
 
 const pairs = (l: [string, string, string][]) => l.map(([id, label]) => [id, label] as [string, string]);
-const setUp = () => act(rpc<FilmTools>("filmSetup")).then((t) => (t && (filmTools.value = t), !!t));
+const setUp = (voice: string) => act(rpc<FilmTools>("filmSetup", { voice })).then((t) => (t && (filmTools.value = t), !!t));
 
+/** Has the chosen voice still to be fetched? */
+const lacks = (t: FilmTools, voice: string) => natural(voice) && !t.natural;
 /** What videos are made with. Nothing is shown when all of it is there. */
-function Tools({ t }: { t: FilmTools }) {
-  if (t.ready) return null;
+function Tools({ t, voice }: { t: FilmTools; voice: string }) {
+  const more = lacks(t, voice);
+  if (t.ready && !more) return null;
   if (t.busy)
     return (
       <div class="vid-t">
@@ -75,8 +78,10 @@ function Tools({ t }: { t: FilmTools }) {
       ) : (
         <p>
           {t.error && <b>{t.error} </b>}
-          The first time, Baton fetches what videos are made with: Manim, a voice and a speech recognizer, about 3 GB in one folder. The
-          voice then runs on this Mac, and nothing is sent anywhere.
+          {t.ready
+            ? "Charlotte sounds more like a person. The first time, Baton fetches her: about 3.5 GB more, in Baton's own folder. She"
+            : `The first time, Baton fetches what videos are made with: Manim, a voice and a speech recognizer, about 3 GB in one folder${more ? ", and 3.5 GB more for Charlotte, who sounds more like a person" : ""}. The voice`}{" "}
+          then runs on this Mac, and nothing is sent anywhere.
         </p>
       )}
       {t.missing.length > 0 && (
@@ -133,7 +138,7 @@ export function FilmSheet({ uid, item }: { uid: string; item?: string }) {
     if (busy || !t) return;
     setBusy(true);
     try {
-      if (t.ready || t.busy || (await setUp())) {
+      if (((t.ready || t.busy) && !lacks(t, voice)) || (await setUp(voice))) {
         const n = await guarded((confirm) =>
           rpc<string>("filmMake", {
             uid,
@@ -160,7 +165,7 @@ export function FilmSheet({ uid, item }: { uid: string; item?: string }) {
     }
     setBusy(false);
   };
-  const first = !!t && !t.ready && !t.busy;
+  const first = !!t && !t.busy && (!t.ready || lacks(t, voice));
   return (
     <Sheet
       wide
@@ -177,7 +182,7 @@ export function FilmSheet({ uid, item }: { uid: string; item?: string }) {
           <small class="quiet">Long work: it can take most of a 5-hour window of a small plan.</small>
           <span class="sp" />
           <Btn onClick={() => (modal.value = null)}>Cancel</Btn>
-          <Btn kind="solid" busy={busy} disabled={!to || !t || (first && (isPhone || t.missing.length > 0))} onClick={make}>
+          <Btn kind="solid" busy={busy} disabled={!to || !t || (first && (isPhone || (!t.ready && t.missing.length > 0)))} onClick={make}>
             {first && !isPhone ? "Set up and make" : "Make it"}
           </Btn>
         </>
@@ -212,7 +217,12 @@ export function FilmSheet({ uid, item }: { uid: string; item?: string }) {
         <span>Length</span>
         <Seg value={length} options={pairs(LENGTHS)} on={setLength} />
         <span>Voice</span>
-        <Seg value={voice} options={pairs(VOICES)} on={setVoice} />
+        {/* The more natural one only where it can run. A phone cannot fetch it. */}
+        <Seg
+          value={voice}
+          options={pairs(VOICES.filter(([id]) => !natural(id) || (isPhone ? t?.natural : t?.natural !== undefined)))}
+          on={setVoice}
+        />
       </div>
       <Toggle
         label="Show me the storyboard first"
@@ -243,7 +253,7 @@ export function FilmSheet({ uid, item }: { uid: string; item?: string }) {
           </button>
         </p>
       )}
-      {t && <Tools t={t} />}
+      {t && <Tools t={t} voice={voice} />}
     </Sheet>
   );
 }

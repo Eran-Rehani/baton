@@ -28,6 +28,7 @@ export function buildOf(app: string): Build | null {
       built: Number(x.built) || Math.round(statSync(f).mtimeMs),
       ...(/^[0-9a-f]{40}$/.test(x.commit) ? { commit: x.commit as string } : {}),
       ...(x.dirty ? { dirty: true } : {}),
+      ...(x.release ? { release: true } : {}),
     };
   } catch {
     return null;

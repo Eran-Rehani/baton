@@ -29,6 +29,7 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
               sleep.ts: prepare agents for lid-close/shutdown (wrap up, parallel compact), countdown mode, wake/network detection and auto-resume; sleep-words.ts: what they hear
    bin        deleting sessions, each agent's own way, and putting them back · folders.ts: the owner's folders in the list
    team       agents that work for another agent: starting, waiting, answers
+   releases   newer versions on GitHub, for a Baton from there · first.ts: the first page, and what is sent about a problem
    film       a conversation becomes an animated film: the skill that comes with Baton, its tools, how far it is, the player's files · filmed.ts
    todo       what waits for the owner, over all sessions, without asking a model · asks.ts: its words, deadlines, and questions at the end of an answer
    lease      who leads the research programme; keeps the others from submitting jobs (commands.ts: what a shell line really runs)
@@ -45,7 +46,7 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
    glance     what the menu bar and the Dock show, in one small answer
    stretches  when each agent worked, and when it waited for the owner; two weeks of it
    day        the last hours of all agents on one line of time, from that and from the agents' own files · lanes.ts: rows for what overlaps
-   policy     account rules, pay-per-token gate, paid-overage breaker
+   policy     account rules, pay-per-token gate, paid-overage breaker · keys.ts: an API key of the owner's shell, for the agent that may use it
 ```
 
 ## Decisions
@@ -77,7 +78,7 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
 9. **The newest reading counts.** Claude Code (`get_usage`) and Codex (`account/rateLimits/read`) are asked through their own interfaces, without a
    model call; running sessions and AI Quota Bar, if it is installed, add theirs. Stale is stale; a passed reset is unknown, not 100 %.
    What an old reading does still tell is when a window ends, and that is what the recommendation uses.
-10. **Guardrails are code**, from the owner's written rules: API keys are removed from agent environments; a turn that starts using paid
+10. **Guardrails are code**, from the owner's written rules: API keys are removed from agent environments unless the owner wants them there (`keys.ts`); a turn that starts using paid
     overage is stopped; agents stop at the owner's reserve; an account of an institution that the owner keeps apart is refused in personal
     projects (also through a worktree or a link), and personal transcripts are never copied into it (decision 43). A model that only one subscription includes (`ONLY` in `config.ts`, now Fable 5.2) is
     not offered with the others and refused there, for sessions, for agents of agents and for Claude Code's own helpers.
@@ -319,6 +320,20 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
       is told what was settled. `same()` is careful: a line that comes back is a nuisance, one that is hidden for the sake of another is lost.
     - *A deadline* is believed only with words that stand in what the model was given and that can name a day (`readAsks()`).
     - *A suggestion* on the list may be days old, so `safeAction()` decides each time whether its conversation can still be written to.
+    - *Answered where it stands* (`answer()`, `TodoLine.ask`). A question row keeps the end of the answer that asked it, as it was written
+      (`ending()` in `asks.ts`): the whole closing paragraph, what follows it, and of what stands before it as much as fits. What the owner
+      types in the line is a message of theirs through `hub.send`, like one typed in the session, so it settles the line the same way. It is
+      no approval: requests of agents keep their cards, and `find()` gives this call nothing else than a line that carries `ask`.
+      The answer is bound to what was shown. A line carries `ask` only while its session rests, can be written to from Baton, and the
+      question is the last that was said there (`stillLast()`: from the conversation in memory, else from the index); before anything is
+      sent, `answer()` reads the conversation itself, and if more has been said the row loses its text and the line leads to the session.
+      One answer at a time for a session (`sending`): while a new session is being made the question still looks open, and a second click or
+      a phone would send the words twice.
+      One word (*Yes*, *No*) is offered only for a single question in sight that asks whether (`whether()`), because the word is sent as
+      it is. When the History has read the answer, its lines take the place of the question, as before; they carry the same `ask`
+      (`asking()`) and are answered through the question of their session. A long conversation whose cache has expired can go on in a
+      new session instead (`carryOn()`), which gets the question with the answer. Rows from before get their text from the index once
+      (`fromBefore()`). A phone may do this where it may `send`.
 52. **A refresh adds to the suggestions, and each one has to be another one** (`suggest-past.ts`, `refuse()` in `suggest.ts`; asked for on
     29 Dec 2026, because new ideas were generic and came again). The list grows from the top until the owner starts or deletes what is on it.
     - *What was suggested before* is kept in `kv` `suggestPast` with what became of it (not wanted, started, kept as an idea, on the to-do list;
@@ -412,6 +427,9 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
     also those that have a skill of the same name.
     - *The tools* are 3 GB and not in the app. `setup.sh` fetches them into `film/tools` after a click, with fixed versions and checksums, and tests them. A
       skill of that name that is there already, with its tools, is found by its link and used (`others()`). `needs.sh` says what the system lacks.
+    - *The more natural voices* (Ming 3.0, MIT) are apart, 3.5 GB in `film/ming` with a Python of their own, because their packages need other versions, and
+      because the tools may be somebody else's folder, where nothing is written. `setup_ming.sh` fetches them when one is chosen in the sheet; `natural` in
+      `FilmTools` says whether they are there, and is missing where they cannot run (`MLX` in `os.ts`). The skill finds them by `scripts/ming.path`.
     - *A session of its own* in `~/Movies/Baton/<name>`: the film is no part of the project, and the brief (`digest()` at 0.6, or one answer) is much
       shorter than the conversation. The project is given to it as a further folder, so that it can read data there. With Codex further folders are
       `writable_roots`, as they are with `--add-dir` in Claude Code. That it changes nothing in the project is an instruction and not a wall.
@@ -419,6 +437,21 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
       session goes on with the film (`filmed()`).
     - *Playing* needs parts of a file (`part()`), or WebKit plays nothing. `/film/<session>/<name>` gives out films and captions of that session only,
       also to a paired phone.
+60. **Releases for others** (asked for on 31 Dec 2026, when colleagues had begun to use Baton). Until then everybody built it from the source, and heard of no update.
+    - *Made in public:* a tag in the public repository runs `.github/workflows/release.yml` , which tests, builds and lays down a draft. Only a
+      person publishes it.
+    - *Who hears of it:* a build knows whether it comes from a release (`BATON_RELEASE=1` → `BUILD.release`). Only such a one looks (`releases.ts`). The owner's build and
+      everybody's own never do, so the public one cannot take their place. `install.sh` refuses for the same reason where a Baton with another identifier lies, such as the owner's.
+    - *No question to GitHub's API:* a company shares one address, and 60 questions an hour are used up quickly. `latest.json` lies beside the newest
+      release and says the version, its text and the checksums (`scripts/manifest.ts`).
+    - *Signature:* there is no Developer ID (99 dollars a year, the owner's decision). What `curl` loads has no quarantine mark, so macOS does not stop it. The app is signed on the
+      user's Mac with `sign.sh`, which lies in the app, by the key that `scripts/build.sh` has always used; what macOS has allowed stays allowed.
+    - *Replacing the running one:* the core waits until `occupied()` says no twice, starts `swap.sh` on its own and is ended by it. On Linux the archive's own
+      script puts the new one beside the old one. `updates.ts` and `scripts/install.sh` stay what they are, for checkouts.
+    - *The first page* (`first.ts`, `ui/First.tsx`) comes once, when nobody has used this Baton. It names the makers' own commands and runs none of them.
+    - *Diagnostics* (`diagnostics()` in `first.ts`) take nothing from the log but the time and the part of Baton that wrote it, because an error may hold a path.
+    - *API keys* (`keys.ts`): Anthropic's conditions for programs that run Claude Code do not allow taking a way of signing in away from its user. So the key of the shell is a switch
+      for each agent. It stays off at first: an agent that finds a key bills it without a word, and most people here have a subscription.
 
 ## Data
 On Linux `~/.local/share/baton/`, on a Mac `~/Library/Application Support/Baton/` (0700): `baton.db`, `core.json` (port and token of this start), `core.lock` (Linux: held by the core that works), `installer.json` (who waits to install a new Baton) and `builds.json` (where finished builds lie), `client.json` (the Mac that leads, if it is another one), `accounts.json`, `prefs.json`,

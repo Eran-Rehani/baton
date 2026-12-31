@@ -86,6 +86,22 @@
 .row-s.sub .hit-a:before { content: ""; position: absolute; left: 18px; top: -3px; height: 17px; width: 8px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0 0 0 6px; }
 .row-s.sub .rt { color: var(--ink2); font-size: 0.95em; }
 .row-s:not(.choose):hover .rm, .row-s:has(.pop) .rm { visibility: hidden; }
+/* a session with agents: its badge opens and closes them. Closed, they lie below it like cards; the arrow takes the place of the letters when the row is pointed at */
+.kids { position: absolute; left: 0; top: 0; bottom: 0; width: 36px; z-index: 3; }
+.fld > .row-s > .kids { width: 49px; }
+.fan { position: relative; transition: background 0.16s, box-shadow 0.16s; }
+.fan > * { grid-area: 1 / 1; transition: opacity 0.14s, transform 0.28s var(--spring); }
+.fan > .ic { opacity: 0; }
+.fan:before, .fan:after { content: ""; position: absolute; top: calc(100% + 1px); left: 3px; right: 3px; height: 2px; border-radius: 0 0 3px 3px; background: color-mix(in srgb, var(--k) 42%, transparent); transition: opacity 0.16s, transform 0.28s var(--spring); }
+.fan:after { top: calc(100% + 4px); left: 6px; right: 6px; background: color-mix(in srgb, var(--k) 26%, transparent); }
+.fan.one:after { display: none; }
+.fan.open:before { opacity: 0; transform: translateY(-3px); }
+.fan.open:after { opacity: 0; transform: translateY(-6px); }
+:root:not(.carrying) .row-s:hover .fan > span, .row-s:has(> .kids:focus-visible) .fan > span { opacity: 0; }
+:root:not(.carrying) .row-s:hover .fan > .ic, .row-s:has(> .kids:focus-visible) .fan > .ic { opacity: 1; }
+.row-s:has(> .kids:hover) .fan { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 70%, transparent); }
+.kids:focus-visible { outline: none; }
+.row-s:has(> .kids:focus-visible) .fan { outline: 2px solid var(--mark); outline-offset: 1.5px; }
 .row-s.choose .bx { margin: 0; }
 .row-s.choose.on .bx { background: var(--mark); color: var(--mark-t); box-shadow: none; }
 .row-s .menu { position: absolute; right: 7px; top: calc(50% - 11px); opacity: 0; }

@@ -1,0 +1,86 @@
+# A tag such as v4.3.0 is tested, built for every system, and laid down as a DRAFT of a release. Nobody sees a draft: a person looks at it on GitHub
+# and publishes it. From that moment on Baton tells its users about it.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: scripts/build.sh
+        env:
+          BATON_RELEASE: "1"
+      - name: Pack
+        run: |
+          V=$(bun -e 'console.log(require("./package.json").version)')
+          mkdir out
+          ditto -c -k --keepParent dist/Baton.app "out/Baton-$V-mac-arm64.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: out/
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the number of commits is part of the package's version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/linux/build.ts x64 arm64
+        env:
+          BATON_RELEASE: "1"
+      - name: Pack
+        run: |
+          V=$(bun -e 'console.log(require("./package.json").version)')
+          mkdir out
+          cp dist/linux/baton_*_amd64.deb "out/baton_${V}_amd64.deb"
+          cp dist/linux/baton_*_arm64.deb "out/baton_${V}_arm64.deb"
+          cp dist/linux/baton-"$V"-linux-*.tar.gz out/
+          bun scripts/linux/pkgbuild.ts
+          cp dist/linux/arch/PKGBUILD out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: out/
+          if-no-files-found: error
+  draft:
+    needs: [test, mac, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - run: bun scripts/manifest.ts out "$TAG"
+        env:
+          TAG: ${{ github.ref_name }}
+      - name: Draft
+        run: |
+          mv out/NOTES.md .
+          gh release create "$TAG" --draft --verify-tag --title "Baton ${TAG#v}" --notes-file NOTES.md out/*
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}

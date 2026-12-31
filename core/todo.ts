@@ -4,7 +4,12 @@
 //
 // Most lines are worked out anew each time, so they are gone as soon as their reason is. Only four things are stored: questions, what the owner has
 // put here, what they have settled, and dates that they have set.
-import { dueAt, closing, fitting, same } from "./asks.ts";
+//
+// A question at the end of an answer can be answered where it stands (answer()): it is kept with the end of that answer as it was written, and the
+// owner's words go into the session like a message typed there, but only as long as the question is the last that its agent has said. When the
+// History has read that answer, its lines take the place of the question; they are answered the same way, through the question of their session.
+import { carryOn } from "./anew.ts";
+import { dueAt, ending, fitting, same } from "./asks.ts";
 import { account } from "./config.ts";
 import { db } from "./db.ts";
 import * as history from "./history.ts";
@@ -35,6 +40,11 @@ interface Row {
   idea?: string;
   suggestion?: ContinueSuggestion | FreshSuggestion;
   /** When it was settled. */ ended?: number;
+  /** Of a question: the end of the answer that asked it (TodoLine.ask). Empty when it can only be answered in its session, and missing in rows
+   * from before this was kept (fromBefore()). */
+  end?: string;
+  cut?: true;
+  one?: true;
 }
 const rows = new Map<string, Row>();
 /** Lines that are stored themselves. Of the others only what the owner has done with them. */
@@ -138,7 +148,7 @@ export function lines(): TodoLine[] {
         e = byUid.get(r.uid!);
       // As soon as the History has seen this answer, it says what really waits.
       if (!ours(s) || !speaks(s) || (left.get(s.uid) || 0) > r.at || wrote(s) > r.at || (e?.asks && e.updated >= r.at)) continue;
-      out.push({ id: r.id, kind: r.kind, text: r.text, at: r.at, due: r.due, uid: r.uid });
+      out.push({ id: r.id, kind: r.kind, text: r.text, at: r.at, due: r.due, uid: r.uid, ...inPlace(r, s) });
     } else if (r.kind === "idea") {
       const i = ideaOf(r.idea!);
       if (i?.stage === "open")
@@ -167,6 +177,8 @@ export function lines(): TodoLine[] {
           due: a.due,
           uid: e.uid,
           ...(!e.asks && { rough: true as const }),
+          // The History says in its own words what waits. If the answer still ends with its question, that is answered from here too.
+          ...asking(s),
         });
   }
   return out
@@ -175,6 +187,57 @@ export function lines(): TodoLine[] {
     .sort((a, b) => (a.due ? dueAt(a.due) : Infinity) - (b.due ? dueAt(b.due) : Infinity) || rank(a) - rank(b) || b.at - a.at);
 }
 const rank = (x: TodoLine) => (x.kind === "request" ? 0 : x.kind === "stuck" ? 1 : x.rough ? 3 : 2);
+/** The piece of the conversation that a question was read from. */
+const itemOf = (r: { id: string; uid?: string }) => r.id.slice(`q:${r.uid}:`.length);
+const tails = new Map<string, { at: number; v: { id: string; role: string } }>();
+/** Is the question still the last that was said there? From the conversation if it is in memory, otherwise from the index, which costs no
+ * reading. What neither of them knows counts as yes: answer() reads the conversation itself before anything is sent. */
+function stillLast(r: Row, s: Session): boolean {
+  const said = hub.lastText(s.uid);
+  if (said) return said.id === itemOf(r);
+  let c = tails.get(s.uid);
+  if (c?.at !== s.updated) {
+    const v = db.query("SELECT m.item id, m.role FROM ftsmap m WHERE m.uid=? ORDER BY m.ts DESC, m.rowid DESC LIMIT 1").get(s.uid);
+    // The index comes a little later than the answer. What it does not know yet is asked again.
+    if (!v) return true;
+    tails.set(s.uid, (c = { at: s.updated, v: v as { id: string; role: string } }));
+  }
+  return c.v.role !== "user" && c.v.id === itemOf(r);
+}
+const tried = new Map<string, number>();
+/** A question from before Baton kept the end of the answer with it. The index still has that answer, so it can be answered where it stands too. */
+function fromBefore(r: Row): Row {
+  if ((tried.get(r.id) || 0) > now() - 2000) return r;
+  tried.set(r.id, now());
+  const t = (
+    db
+      .query("SELECT f.text FROM ftsmap m JOIN fts f ON f.rowid=m.rowid WHERE m.uid=? AND m.item=? AND m.role!='user' LIMIT 1")
+      .get(r.uid!, itemOf(r)) as { text: string } | null
+  )?.text;
+  if (t === undefined) return r;
+  // The index keeps the first 24,000 characters of a message. Of a longer one its end is missing, and that is the part that asks.
+  const e = t.length < 24_000 ? ending(t) : undefined,
+    nu = { ...r, end: e?.end ?? "", cut: e?.cut, one: e?.one };
+  tried.delete(r.id);
+  put(nu);
+  later();
+  return nu;
+}
+/** The question with which the last answer of a session ended, as long as nobody has settled it. There is one at most (unask()). */
+const questionOf = (uid: string) => [...rows.values()].find((r) => r.uid === uid && r.kind === "question" && r.state === "open");
+/** For a line that comes from the History: the question of its session, if it can be answered where it stands. */
+function asking(s: Session): Pick<TodoLine, "ask"> {
+  const r = questionOf(s.uid);
+  return r && wrote(s) <= r.at ? inPlace(r, s) : {};
+}
+/** Can it be answered where it stands? Only while its agent rests, in a session that Baton can write to, and while the question is the last that
+ * was said there. */
+function inPlace(r: Row, s: Session): Pick<TodoLine, "ask"> {
+  if (s.status !== "idle" || s.owner === "external" || !stillLast(r, s)) return {};
+  if (r.end === undefined) r = fromBefore(r);
+  if (!r.end) return {};
+  return { ask: { end: r.end, ...(r.cut && { cut: true as const }), ...(r.one && { one: true as const }) } };
+}
 /** The History may say in other words what was settled. That holds until the owner writes there again; from then on it knows better. */
 function settled(x: TodoLine): boolean {
   const r = rows.get(x.id);
@@ -288,6 +351,56 @@ export function begun(suggestion: string) {
 }
 /** For the activity list of the phones. */
 export const textOf = (id: string) => rows.get(id)?.text;
+/** The session of a line that can be answered where it stands, for the rules of the phones. */
+export const answerable = (id: string) => current().find((x) => x.id === id && x.ask)?.uid;
+
+// ---------------------------------------------------------------- answered where it stands
+/**
+ * The owner answers a question where it stands. It is a message of theirs like one that is typed in the session, and no approval of anything:
+ * requests of an agent are answered on their cards. It goes only to the question that was shown. If the agent has said more since, or works
+ * again, the owner has to read that first, so nothing is sent and the line leads to the session from then on.
+ * way "new": for a long conversation whose cache has expired. The same agent goes on in a new session, from a hand-over (anew.ts), and gets the
+ * question with the answer.
+ */
+export async function answer(id: unknown, text: unknown, o: { way?: "new"; confirm?: string[] } = {}): Promise<{ uid: string }> {
+  const x = find(id),
+    words = typeof text === "string" ? text.trim() : "",
+    // A line of the History has no question of its own: it is answered through the one of its session.
+    q = x.uid && x.ask ? questionOf(x.uid) : undefined;
+  if (!x.uid || !q) throw fault("Answer this one in its session");
+  if (!words) throw fault("Write an answer first");
+  const uid = x.uid;
+  // One answer at a time for a session: while the first is still on its way, the question looks open to a second one.
+  if (sending.has(uid)) throw fault("Your answer to this is on its way");
+  sending.add(uid);
+  try {
+    return await give(uid, q, words, o);
+  } finally {
+    sending.delete(uid);
+  }
+}
+const sending = new Set<string>();
+async function give(uid: string, q: Row, words: string, o: { way?: "new"; confirm?: string[] }): Promise<{ uid: string }> {
+  const t = await hub.transcript(uid, true),
+    said = t.items.findLast((i) => i.k === "text" || i.k === "user");
+  if (hub.view(uid)?.status !== "idle") throw fault("Its agent works again. Wait for it, or write to it in the session");
+  if (said?.k !== "text" || said.id !== itemOf(q)) {
+    put({ ...q, end: "", cut: undefined, one: undefined });
+    tell();
+    throw fault("More has been said there since. Read it in the session and answer there");
+  }
+  if (o.way !== "new") {
+    await hub.send(uid, words, undefined, "steer", o.confirm);
+    return { uid };
+  }
+  const nu = await carryOn(
+    uid,
+    `The earlier session ended with a question to the owner. It stands at the end of “Where it stopped”:\n\n> ${q.text}\n\nThe owner's answer to it:\n\n${words}`,
+    { confirm: o.confirm },
+  );
+  later();
+  return { uid: nu };
+}
 
 // ---------------------------------------------------------------- the end of an answer
 /** Whoever writes in a terminal is seen through the index, which comes a little later. */
@@ -307,11 +420,11 @@ function hear(uid: string, more = [3000, 20_000]) {
     if (s.owner === "external" && more.length) setTimeout(() => hear(uid, more.slice(1)), more[0]);
     return;
   }
-  const q = closing(said.text),
+  const e = ending(said.text),
     id = `q:${uid}:${said.id}`;
-  if (!q || rows.has(id)) return;
+  if (!e || rows.has(id)) return;
   unask(uid); // the newer question takes the place of the one before
-  put({ id, at: said.ts, uid, state: "open", kind: "question", text: q });
+  put({ id, at: said.ts, uid, state: "open", kind: "question", text: e.q, end: e.end ?? "", cut: e.cut, one: e.one });
   later();
 }
 const unask = (uid: string) => {
@@ -343,6 +456,8 @@ export function beginTodo() {
   hub.onEvent((e) => {
     if (e.t === "gone") {
       heard.delete(e.uid);
+      tails.delete(e.uid);
+      for (const id of tried.keys()) if (id.startsWith(`q:${e.uid}:`)) tried.delete(id);
       for (const r of [...rows.values()]) if (r.uid === e.uid && r.kind !== "next") drop(r.id);
     }
     if (["sessions", "history", "ideas", "sleep", "links", "gone", "accounts", "overview"].includes(e.t)) later();

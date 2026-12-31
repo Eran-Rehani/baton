@@ -6,7 +6,7 @@ import type { Session } from "../core/types.ts";
 import { Badge, Btn, Empty, Marks, Menu, Ring, Since, byRight, toneOf, useThumb } from "./bits.tsx";
 import { model, pctLeft, plural, project, span, statusWord } from "./format.ts";
 import { Icon, Mark } from "./icons.tsx";
-import { archived, away, filter, fold, group, isShut, nearEnd, sections, showAway, type Section } from "./list.ts";
+import { archived, away, filter, fold, group, isShut, nearEnd, sections, showAway, unfold, unfolded, type Section } from "./list.ts";
 import { carried, carry, over } from "./drag.tsx";
 import { Slide } from "./look.ts";
 import { machineName } from "./Remote.tsx";
@@ -198,7 +198,19 @@ function second(s: Session): [text: string, need?: boolean] | null {
   return [[s.private ? "Private" : project(s.project), s.place ? machineName(s.place) : "", model(s.model)].filter(Boolean).join(" · ")];
 }
 /** A session in the list. "sec": the section it stands in; an agent below its lead has none and cannot be selected on its own. */
-export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?: string; /** Its name for Slide. */ at?: string }) {
+export function Row({
+  s,
+  sub,
+  sec = "",
+  at,
+  kids,
+}: {
+  s: Session;
+  sub?: boolean;
+  sec?: string;
+  /** Its name for Slide. */ at?: string;
+  /** It has agents: how many, and whether all of them stand below it. */ kids?: { n: number; open: boolean };
+}) {
   const v = view.value,
     line = !sub && (isPhone || look.value.rows !== "compact") ? second(s) : null,
     canSelect = !sub && !s.private,
@@ -209,6 +221,14 @@ export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?:
     face = useRef<HTMLButtonElement>(null),
     swipe = isPhone && mayAct.value && canSelect && !choose;
   useSwipe(row, face, swipe, swipes(s));
+  const press = {
+    onPointerDown: hold.onPointerDown,
+    onPointerMove: hold.onPointerMove,
+    onPointerUp: hold.onPointerUp,
+    onPointerCancel: hold.onPointerCancel,
+    onPointerLeave: hold.onPointerLeave,
+    onContextMenu: (e: MouseEvent) => isPhone && mayAct.value && canSelect && e.preventDefault(),
+  };
   return (
     <div
       ref={row}
@@ -223,12 +243,7 @@ export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?:
         class="hit-a"
         role={choose ? "checkbox" : undefined}
         aria-checked={choose ? on : undefined}
-        onPointerDown={hold.onPointerDown}
-        onPointerMove={hold.onPointerMove}
-        onPointerUp={hold.onPointerUp}
-        onPointerCancel={hold.onPointerCancel}
-        onPointerLeave={hold.onPointerLeave}
-        onContextMenu={(e) => isPhone && mayAct.value && canSelect && e.preventDefault()}
+        {...press}
         onClick={(e) => {
           if (hold.swallow()) return;
           if (canSelect && !isPhone && (cmd(e) || e.shiftKey)) pick(sec, s.uid, e);
@@ -245,7 +260,7 @@ export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?:
       >
         {choose && <span class="bx">{on && <Icon n="check" s={11} />}</span>}
         {s.private ? <Icon n="lock" s={14} c="priv-i" /> : null}
-        <Badge a={s.account} />
+        <Badge a={s.account} fan={choose ? undefined : kids} />
         {s.uid === leadUid.value && (
           <span class="crown" title="Holds the research lead">
             <Icon n="lead" s={15} />
@@ -267,6 +282,21 @@ export function Row({ s, sub, sec = "", at }: { s: Session; sub?: boolean; sec?:
         </span>
       </button>
       {swipe && <Behind s={s} />}
+      {/* It lies over the badge, which shows what it does. Selecting, holding and carrying go on as on the rest of the row. */}
+      {kids && !choose && (
+        <button
+          type="button"
+          class="kids"
+          aria-expanded={kids.open}
+          aria-label={`${kids.open ? "Hide" : "Show"} its ${plural(kids.n, "agent")}`}
+          {...press}
+          onClick={(e) => {
+            if (hold.swallow()) return;
+            if (canSelect && !isPhone && (cmd(e) || e.shiftKey)) pick(sec, s.uid, e);
+            else unfold(s.uid, !kids.open);
+          }}
+        />
+      )}
       {!choose && (
         <Menu
           button={
@@ -346,9 +376,22 @@ export const Filter = () => {
     />
   );
 };
+/** All agents of a session stand below it: as the owner has set it, and else while it or one of them is looked at. */
+const opened = (uid: string) => unfolded.value[uid] ?? within(uid);
+/** Those that stand there. One that needs the owner always does. */
+const below = (uid: string) => {
+  const all = opened(uid);
+  return team(uid).filter((k) => all || k.status === "waiting");
+};
 /** What stands where in the list, for the movement when it changes. */
 const orderOf = (l: Section[]) =>
-  l.map((x) => `${x.key}${isShut(x.key) ? "-" : `+${x.list.slice(0, x.n).map((s) => s.uid)}`}`).join("|") + (away.value ? "~" : "");
+  l
+    .map((x) => {
+      if (isShut(x.key)) return `${x.key}-`;
+      const rows = x.list.slice(0, x.n).map((s) => [s.uid, ...(picking.value ? [] : below(s.uid).map((k) => k.uid))]);
+      return `${x.key}+${rows}`;
+    })
+    .join("|") + (away.value ? "~" : "");
 export function Sidebar() {
   const s = sections();
   return (
@@ -475,12 +518,13 @@ const Sec = ({ x }: { x: Section }) => {
         x.list.slice(0, x.n).map((s) => (
           <Fragment key={s.uid}>
             {/* A folder can hold what stands above as well, so there the name of the row has the folder in it. */}
-            <Row s={s} sec={x.key} at={x.folder ? `${x.key}:${s.uid}` : s.uid} />
-            {/* Its agents: while one of them is looked at, and always those that need the owner. */}
-            {!picking.value &&
-              team(s.uid)
-                .filter((k) => k.status === "waiting" || within(s.uid))
-                .map((k) => <Row key={k.uid} s={k} sub />)}
+            <Row
+              s={s}
+              sec={x.key}
+              at={x.folder ? `${x.key}:${s.uid}` : s.uid}
+              kids={team(s.uid).length ? { n: team(s.uid).length, open: opened(s.uid) } : undefined}
+            />
+            {!picking.value && below(s.uid).map((k) => <Row key={k.uid} s={k} sub at={`${x.key}:${k.uid}`} />)}
           </Fragment>
         ))}
       {open && x.folder && !x.list.length && <p class="quiet none">Empty</p>}

@@ -12,10 +12,12 @@ import { PendingCard } from "./Pending.tsx";
 import { Behind, pick, picked, picking, select, swipes, useLongPress } from "./Select.tsx";
 import { SleepBanner } from "./Sleep.tsx";
 import { useSwipe } from "./touch.ts";
+import { NewVersion } from "./Updates.tsx";
 import {
   accounts,
   act,
   clock,
+  commands,
   expiring,
   go,
   hostInfo,
@@ -297,6 +299,7 @@ export function Now() {
           )}
           <Notices />
           <SleepBanner />
+          <NewVersion />
           <SignedOut />
           <Messages />
           {n.length > 0 && (
@@ -365,6 +368,14 @@ export function Now() {
             ) : (
               <Empty icon="spark" title="No sessions yet">
                 Write above what should be done. Baton asks which agent does it.
+                {!isPhone && !accounts.value.some((a) => a.enabled && a.installed) && (
+                  <>
+                    {" "}
+                    <button type="button" class="tl" onClick={() => commands.first()}>
+                      Set up an agent first
+                    </button>
+                  </>
+                )}
               </Empty>
             ))}
         </div>

@@ -541,6 +541,17 @@ button.td-due:hover { background: var(--hover); color: var(--ink); }
 .td > .btn, .td-due.none { opacity: 0; transition: opacity 0.12s; }
 .td:hover > .btn, .td > .btn:focus-visible, .td:hover > .td-due.none, .td-due.none:focus-visible { opacity: 1; }
 .td-more { margin: -14px 0 20px 28px; }
+.td-ask { flex: none; height: 26px; padding: 0 10px; border-radius: 9px; color: var(--accent); font-size: 0.93em; font-weight: 550; white-space: nowrap; }
+.td-ask:hover, .td-ask.on { background: var(--hover); }
+.td.td-open { flex-wrap: wrap; row-gap: 0; }
+.td-in { flex: 0 0 100%; min-width: 0; margin: 2px 0 12px; padding: 0 12px 0 35px; display: grid; gap: 10px; }
+.td-end { min-width: 0; padding: 2px 0 2px 13px; box-shadow: inset 2px 0 0 var(--line); color: var(--ink2); }
+.td-end .md { font-size: 1em; line-height: 1.55; }
+.td-cut { margin: 0 0 6px; color: var(--ink3); font-size: 0.93em; }
+.td-in > .late { margin: 0; }
+.td-say { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.td-say > .field { flex: 1 1 220px; width: auto; min-width: 0; height: 30px; padding: 0 11px; }
+.td-say > .btn { flex: none; height: 30px; }
 /* one picture of all recent sessions */
 .ovw { margin-bottom: 30px; }
 .ovw h2 { display: flex; align-items: baseline; gap: 10px; }

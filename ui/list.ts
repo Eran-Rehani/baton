@@ -9,7 +9,8 @@ export const filter = signal<string>(""),
   group = signal<"time" | "project">("time"),
   /** The list shows the archive. */ away = signal(false),
   /** So many rows are drawn; more come while one scrolls. */ shown = signal(60),
-  /** Sections that are closed, by their key. */ shut = signal<Set<string>>(new Set());
+  /** Sections that are closed, by their key. */ shut = signal<Set<string>>(new Set()),
+  /** Sessions whose agents the owner has opened (true) or closed (false) by hand. */ unfolded = signal<Record<string, boolean>>({});
 export interface Section {
   key: string;
   title: string;
@@ -85,6 +86,11 @@ export function fold(key: string) {
   if (!s.delete(key)) s.add(key);
   shut.value = s;
   rpc("ui", { shut: [...s].filter((k) => k.startsWith("f:")) }).catch(() => {});
+}
+/** Opens or closes the agents of a session, and keeps it so. */
+export function unfold(uid: string, open: boolean) {
+  unfolded.value = { ...unfolded.value, [uid]: open };
+  rpc("ui", { unfolded: unfolded.value }).catch(() => {});
 }
 /** The rows as they stand on the screen, for a selection from one to another. */
 export const rows = (): [section: string, uid: string][] =>

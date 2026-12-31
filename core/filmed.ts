@@ -12,6 +12,8 @@ export function filmed(links: Link[], uid: string): { dir: string; silent?: bool
     u = to.find((l) => ["goOn", "handoff", "move", "branch"].includes(l.kind))?.from;
   }
 }
+/** One of the more natural voices? They are fetched on their own (setup_ming.sh), and only some Macs can run them. */
+export const natural = (voice?: string) => /^(UK|US)_/.test(voice || "");
 /** What the owner can choose in the sheet. The first of each is left to whoever makes the film. */
 export const VIEWERS: [id: string, label: string, told: string][] = [
   ["", "Auto", ""],
@@ -27,6 +29,7 @@ export const LENGTHS: [id: string, label: string, told: string][] = [
 ];
 export const VOICES: [id: string, label: string, told: string][] = [
   ["af_bella", "Bella", 'narrated, with the voice "af_bella"'],
+  ["UK_Charlotte", "Charlotte", 'narrated, with the voice "UK_Charlotte", one of the more natural voices in references/voice.md'],
   ["am_puck", "Puck", 'narrated, with the voice "am_puck"'],
   ["none", "No voice", "without a voice: the sentences are written into the picture (--captions), and that version is the one to deliver"],
 ];
