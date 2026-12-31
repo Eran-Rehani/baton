@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { askPath, dataFolder, programs, shell } from "./os.ts";
+import { askPath, dataFolder, filmFolder, programs, shell } from "./os.ts";
 
 export const HOME = homedir();
 export const DATA = process.env.BATON_DATA || dataFolder(HOME);
@@ -21,6 +21,8 @@ export const DATA = process.env.BATON_DATA || dataFolder(HOME);
 export const IDEAS = join(DATA, "ideas"),
   QUIET = join(DATA, "quiet"),
   PRIVATE = join(DATA, "private");
+/** One folder for each film that is made from a conversation (film.ts). */
+export const FILMS = filmFolder(HOME);
 export const expand = (p: string) => (p === "~" ? HOME : p.startsWith("~/") ? join(HOME, p.slice(2)) : p);
 export const tilde = (p: string) => (p === HOME ? "~" : p.startsWith(HOME + "/") ? "~" + p.slice(HOME.length) : p);
 export const now = () => Date.now();

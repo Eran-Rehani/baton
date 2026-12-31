@@ -1,6 +1,7 @@
 // Codex through its app-server (one process, many threads). Threads are the same ones the Codex CLI and app use.
 import { tmpdir } from "node:os";
 import type { Answer, Driver, DriverOpts, Sink } from "./driver.ts";
+import { MATH_NOTE } from "./math.ts";
 import { LINUX } from "./os.ts";
 import { RpcProcess } from "./rpc-proc.ts";
 import { countDiff, cutOut, describeTool, fileUrl } from "./tools.ts";
@@ -43,12 +44,13 @@ const PRIVATE_CODEX = {
 };
 const PRIVATE_NOTE =
   "This is a private, ephemeral session. Act as a helpful chatbot with web search. Only read or write files inside your working folder when asked; everything in this folder is wiped when the session ends. Keep notes minimal.";
-const sandboxPolicy = (s: string) =>
+/** `roots`: folders besides its own in which it may write, as with --add-dir of Claude Code. */
+const sandboxPolicy = (s: string, roots: string[] = []) =>
   s === "read-only"
     ? { type: "readOnly", networkAccess: false }
     : s === "danger-full-access"
       ? { type: "dangerFullAccess" }
-      : { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+      : { type: "workspaceWrite", writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 
 const clients = new Map<string, CodexClient>();
 export function codexClient(a: Account) {
@@ -496,8 +498,9 @@ export class CodexDriver implements Driver {
           tool_timeout_sec: 86_400,
         },
       };
+    if (this.o.addDirs?.length && !priv) common.config = { ...common.config, "sandbox_workspace_write.writable_roots": this.o.addDirs };
     if (this.o.once != null) Object.assign(common, { ephemeral: true, baseInstructions: this.o.once, config: BARE });
-    else if (priv) Object.assign(common, { ephemeral: true, baseInstructions: PRIVATE_NOTE, config: PRIVATE_CODEX });
+    else if (priv) Object.assign(common, { ephemeral: true, baseInstructions: `${PRIVATE_NOTE}\n\n${MATH_NOTE}`, config: PRIVATE_CODEX });
     const r =
       this.o.resume && !priv
         ? await this.rpc.call(
@@ -570,7 +573,7 @@ export class CodexDriver implements Driver {
       Object.assign(this.over, {
         approvalPolicy: p.approvalPolicy,
         approvalsReviewer: p.approvalsReviewer,
-        sandboxPolicy: sandboxPolicy(p.sandbox),
+        sandboxPolicy: sandboxPolicy(p.sandbox, this.o.addDirs),
       });
     }
     return true; // applied with the next turn

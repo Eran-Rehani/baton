@@ -305,6 +305,12 @@ const P: Record<string, any> = {
   cluster: <path d="M2.6 2.8h4.2v4.2H2.6zM9.2 2.8h4.2v4.2H9.2zM2.6 9.2h4.2v4.2H2.6zM9.2 9.2h4.2v4.2H9.2z" />,
   home: <path d="M2.8 7.4 8 3l5.2 4.4M4.2 6.6v6.2h7.6V6.6" />,
   download: <path d="M8 2.8v7.4M5 7.4l3 3 3-3M3 13.2h10" />,
+  film: (
+    <>
+      <rect x="2.4" y="3.4" width="11.2" height="9.2" rx="1.6" />
+      <path d="M5.2 3.4v9.2M10.8 3.4v9.2M2.4 6.5h2.8M2.4 9.5h2.8M10.8 6.5h2.8M10.8 9.5h2.8" />
+    </>
+  ),
   screen: <path d="M2.4 3.4h11.2v7.8H2.4zM6.8 5.7v3.2l2.8-1.6zM5.6 13.4h4.8" />,
   lock: (
     <>

@@ -8,7 +8,7 @@ import { network, pair, phone, said } from "./phone-client.ts";
 
 const asked = () => sorterLog(home).filter((x) => x.text?.startsWith("OVERVIEW REQUEST")),
   words = async (u: string) => ((await call("todo")) as any[]).filter((x) => x.uid === u).map((x) => x.text),
-  of = (o: any, u: string) => o.findings.filter((f: any) => f.uids.includes(u));
+  of = (o: any, u: string) => o.uids.filter((x: string) => x === u);
 let a = "",
   b = "";
 beforeAll(async () => {
@@ -34,7 +34,7 @@ test("one question for all sessions; two clicks are one; what waits is known bef
   expect(o.error).toBeUndefined();
   expect(of(o, a)).toHaveLength(1);
   expect(of(o, b)).toHaveLength(1);
-  expect(o.findings.some((f: any) => f.fresh)).toBe(false);
+  expect(o.text).toContain("Found in Check the solver");
   const q = asked()[0],
     arg = (f: string) => q.args[q.args.indexOf(f) + 1];
   expect([arg("--model"), arg("--effort"), arg("--tools")]).toEqual(["sonnet", "low", ""]);
@@ -50,11 +50,11 @@ test("nothing has changed: no question, the same picture, also after a restart",
   await restart();
   const o = await call("overviewRun");
   expect(asked()).toHaveLength(1);
-  expect(o.findings).toEqual(before.findings);
+  expect(o.text).toBe(before.text);
   expect(o.checked).toBeGreaterThan(before.checked);
 }, 20000);
 
-test("only what has gone on is read again; the other findings stay as they are", async () => {
+test("only what has gone on is read again; what stands about the others stays", async () => {
   const before = (await call("boot")).overview;
   await say(b, "Now the other figure");
   const o = await call("overviewRun"),
@@ -65,8 +65,8 @@ test("only what has gone on is read again; the other findings stay as they are",
   expect(q).toContain("Now the other figure");
   expect(q).not.toContain("Check the solver");
   expect(of(o, a)).toEqual(of(before, a));
-  expect(of(o, b)).toMatchObject([{ fresh: true }]);
-  expect(o.findings).toHaveLength(before.findings.length);
+  expect(of(o, b)).toHaveLength(1);
+  expect(o.text).toContain("Found in Check the solver");
 }, 15000);
 
 test("once the History has noted a session, its note is what counts and is read", async () => {
@@ -84,7 +84,7 @@ test("once the History has noted a session, its note is what counts and is read"
   expect(q).not.toContain("FRESH");
 }, 15000);
 
-test("private sessions are never in it, and a deleted one leaves it", async () => {
+test("private sessions are never in it, and a deleted one takes the text with it until the next click", async () => {
   const p = await start("claude-1", "My secret plan", { private: true });
   await idle(p);
   const c = await start("claude-1", "A short-lived thing");
@@ -94,7 +94,10 @@ test("private sessions are never in it, and a deleted one leaves it", async () =
   expect(of(o, c)).toHaveLength(1);
   await call("privateEnd", { uid: p });
   await call("delete", { uids: [c], confirm: true });
-  expect(of((await call("boot")).overview, c)).toEqual([]);
+  expect((await call("boot")).overview).toMatchObject({ text: "", uids: [] });
+  const anew = await call("overviewRun");
+  expect(anew.text).toContain("Found in Check the solver");
+  expect(of(anew, c)).toEqual([]);
 }, 15000);
 
 test("a limit leads to the next account, never to one that is not chosen by itself; a failure keeps the picture", async () => {
@@ -109,7 +112,7 @@ test("a limit leads to the next account, never to one that is not chosen by itse
       .map((x) => x.dir)
       .sort(),
   ).toEqual([".claude", ".claude-secondary"]);
-  expect(o).toMatchObject({ state: "err", findings: before.findings });
+  expect(o).toMatchObject({ state: "err", text: before.text });
   expect(o.error).toContain("limit");
   for (const d of [".claude", ".claude-secondary"]) rmSync(join(home, d, "overview-limit"));
   await restart(); // the accounts rest after a limit

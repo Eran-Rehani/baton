@@ -1,6 +1,5 @@
-// One picture of all recent sessions: what still matters, and below it what waits for the owner. The findings are made in core/overview.ts, the
+// One picture of all recent sessions: what still matters, and below it what waits for the owner. The paragraph is made in core/overview.ts, the
 // lines below come from the to-do list and need no model, so they are there at once.
-import type { Finding } from "../core/types.ts";
 import { Badge, Btn, Skel } from "./bits.tsx";
 import { ago } from "./format.ts";
 import { Page } from "./Pages.tsx";
@@ -33,13 +32,6 @@ const From = ({ uids }: { uids: string[] }) => {
     </span>
   );
 };
-const One = ({ f }: { f: Finding }) => (
-  <li class={f.fresh ? "ovw-new" : ""}>
-    {f.fresh && <span class="ovw-dot" role="img" aria-label="New" title="New or changed" />}
-    <Md text={f.text} />
-    <From uids={f.uids} />
-  </li>
-);
 export function OverviewPage() {
   const o = overview.value,
     busy = o.state === "busy",
@@ -47,7 +39,7 @@ export function OverviewPage() {
   return (
     <Page
       title="Summary"
-      info="The findings of all recent sessions, as one picture that is kept up to date: what has not changed stays as it was, and a dot marks what is new. Below it stands what waits for you. A line goes when you answer or write in its session."
+      info="All recent sessions in one paragraph that is kept up to date. Below it stands what waits for you. A line goes when you answer or write in its session."
       acts={
         mayAct.value && (
           <Btn icon="refresh" busy={busy} title={busy ? "Summarizing…" : "Bring it up to date"} onClick={askOverview}>
@@ -56,13 +48,13 @@ export function OverviewPage() {
         )
       }
     >
-      <section class={`ovw ${busy && o.findings.length ? "ovw-busy" : ""}`} aria-busy={busy}>
+      <section class={`ovw ${busy && o.text ? "ovw-busy" : ""}`} aria-busy={busy}>
         <h2>
-          Key findings
+          Where things stand
           <span class="ovw-m" role="status">
             {busy ? (
               <>
-                <span class="spin" /> {o.findings.length ? "Looking for what is new…" : "Reading your recent sessions…"}
+                <span class="spin" /> {o.text ? "Looking for what is new…" : "Reading your recent sessions…"}
               </>
             ) : (
               o.checked && <span title={o.by}>up to date {ago(o.checked)}</span>
@@ -70,12 +62,11 @@ export function OverviewPage() {
           </span>
         </h2>
         {o.error && !busy && <p class="ovw-e">{o.error}</p>}
-        {o.findings.length ? (
-          <ul>
-            {o.findings.map((f) => (
-              <One key={f.text} f={f} />
-            ))}
-          </ul>
+        {o.text ? (
+          <div class="ovw-p">
+            <Md text={o.text} />
+            <From uids={o.uids} />
+          </div>
         ) : busy ? (
           <Skel />
         ) : (

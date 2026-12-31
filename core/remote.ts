@@ -14,7 +14,21 @@ import { MOST } from "./prompt.ts";
 import * as relay from "./relay.ts";
 import { endOf } from "./suggest.ts";
 import { textOf } from "./todo.ts";
-import type { Access, Account, AccountCaps, Choice, Item, Monitor, Pending, Prefs, Session, Trigger, Words } from "./types.ts";
+import type {
+  Access,
+  Account,
+  AccountCaps,
+  Choice,
+  Film,
+  FilmTools,
+  Item,
+  Monitor,
+  Pending,
+  Prefs,
+  Session,
+  Trigger,
+  Words,
+} from "./types.ts";
 import { HOME, expand, now, tilde } from "./util.ts";
 
 /** A refusal that is part of normal use: shown on the phone, not logged as a fault. */
@@ -211,6 +225,8 @@ function follow(p: any, c: Client) {
   if (!c.subs.has(q.uid) && c.subs.size >= 4) rpc.close({ uid: c.subs.values().next().value }, c);
   return q;
 }
+/** Whether films can be made there, without where anything is. */
+const tooling = (t: FilmTools) => ({ ready: t.ready, busy: t.busy, missing: [], at: "" });
 const RULES: Record<string, Rule> = {
   hello: { clean: () => ({}) },
   boot: { max: 30, clean: () => ({}), shape: (r, c) => boot(r, c.device?.scope === "act") },
@@ -446,6 +462,23 @@ const RULES: Record<string, Rule> = {
     act: true,
     spawns: true,
     clean: (p) => ({ uid: normalSession(p.uid), ...spec({ ...p, access: undefined }), focus: maybe(p.focus, 5000, "focus") }),
+  },
+  // The film of a session is part of looking at the session. Its tools are set up on the Mac: they are 3 GB.
+  film: { clean: u, shape: (r: Film | null) => r && { ...r, dir: "" } },
+  filmTools: { max: 20, clean: () => ({}), shape: tooling },
+  filmMake: {
+    act: true,
+    spawns: true,
+    clean: (p) => ({
+      uid: normalSession(p.uid),
+      ...spec(p),
+      about: maybe(p.about, 2000, "question"),
+      item: maybe(p.item, 200, "answer"),
+      viewer: maybe(p.viewer, 20, "viewer"),
+      length: maybe(p.length, 20, "length"),
+      voice: maybe(p.voice, 20, "voice"),
+      ask: p.ask !== false,
+    }),
   },
   carryOn: {
     act: true,
@@ -784,6 +817,8 @@ export function event(e: any, c: Client): unknown {
     }
     case "items":
       return c.subs.has(e.uid) ? { ...e, items: e.items.map(item) } : null;
+    case "film":
+      return { t: "film", film: tooling(e.film) };
     case "pictures":
     case "drop":
     case "reset":

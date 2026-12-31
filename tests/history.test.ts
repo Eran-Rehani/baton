@@ -172,6 +172,21 @@ describe("unified History & verified Suggestions", () => {
     expect(four.fresh.length).toBe(2);
   }, 30000);
 
+  test("what is missing is asked for twice at most, and an idea from a covered area is better than an empty place", async () => {
+    const u = await start("claude-1", "Look at the HAS_MORE parcels");
+    await idle(u);
+    await call("historyRefreshOne", { uid: u });
+    const asked = () => sorterLog(home).filter((x) => /^(NOT TAKEN|MORE):/.test(x.text || "")),
+      n0 = asked().length,
+      r = await call("suggestRun", { scope: "all" }),
+      l = asked().slice(n0);
+    expect(l.length).toBe(2);
+    expect(l[0].text).toContain('for "continue" and 3 for "fresh"');
+    expect(l[1].text).toContain('for "continue" and 2 for "fresh"');
+    expect(l[1].text).toContain("TAKEN, do not repeat them:");
+    expect(r.fresh.slice(0, 2).map((x: any) => x.title)).toEqual(["Weigh the parcels", "Plot the residuals by step"]);
+  }, 30000);
+
   test("MCP history tool lets personal agents browse History + file path, while isolating Claude Work from personal entries", async () => {
     const pAgent = await session("claude-2");
     const pOut = await ask(pAgent, "history", { query: "convergence" });

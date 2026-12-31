@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import katex from "katex";
+import { DOLLARS, mathy } from "../core/math.ts";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
 import c from "highlight.js/lib/languages/c";
@@ -72,9 +73,11 @@ let math: string[] = [],
 const put = (tex: string, display: boolean) => {
   let h: string;
   try {
-    h = katex.renderToString(tex, {
+    h = katex.renderToString(known(tex), {
       displayMode: display,
       throwOnError: false,
+      errorColor: "var(--ink2)", // red says "needs you" and nothing else
+      macros: { ...MACROS }, // a formula can add its own, for itself only
       strict: "ignore",
       trust: false,
       output: "html",
@@ -88,8 +91,34 @@ const put = (tex: string, display: boolean) => {
   math.push(h);
   return `<span data-math="${math.length - 1}"${display ? ' class="mb"' : ""}></span>`;
 };
-/** "$5 and $10" is money; "$v_0$" is math. */ const mathy = (t: string) =>
-  /[\\^_=<>]|^[A-Za-z]$|^[A-Za-z]['′]?$|[A-Za-z]\s*[+\-*/]\s*[A-Za-z0-9]|^\d+(\.\d+)?\s*[+\-*/×]/.test(t);
+const INLINE = new RegExp(`^${DOLLARS.source}`),
+  /** Equations that are written without dollars around them, as in a paper. */
+  ENV = "(?:equation|align|alignat|gather|multline)",
+  BARE = new RegExp(`^ {0,3}(\\\\begin\\{(${ENV}\\*?)\\}[\\s\\S]+?\\\\end\\{\\2\\})[ \\t]*(?:\\n|$)`),
+  /** An equation that has begun, and what ends it. */
+  BEGUN: [RegExp, string][] = [
+    [/^\$\$[ \t]*(?:\n|$)/, "$$"],
+    [/^\\\[/, "\\]"],
+    [new RegExp(`^ {0,3}\\\\begin\\{${ENV}\\*?\\}`), "\\end{"],
+  ];
+/** The text is still being written. */ let writing = false;
+/**
+ * What papers use and KaTeX does not know. Its numbers count through the whole page, over all messages, so there are none but those of \tag;
+ * and a \label has nothing that refers to it.
+ */
+const known = (tex: string) =>
+  tex
+    .replace(/\\label\s*\{[^{}]*\}/g, "")
+    .replace(/\\(begin|end)\{multline\*?\}/g, "\\$1{gather*}")
+    .replace(/\\(begin|end)\{(equation|align|alignat|gather)\}/g, "\\$1{$2*}");
+/** Of the packages physics and bm, which agents take for granted. */
+const MACROS = {
+  "\\abs": "\\left\\lvert #1\\right\\rvert",
+  "\\norm": "\\left\\lVert #1\\right\\rVert",
+  "\\dd": "\\mathrm{d}",
+  "\\dv": "\\frac{\\mathrm{d} #1}{\\mathrm{d} #2}",
+  "\\pdv": "\\frac{\\partial #1}{\\partial #2}",
+};
 /**
  * The path in a piece of text that is nothing but a path, without the line it points to: a full one, one with a slash, or a name with an ending.
  * Whether it exists only the core knows: the text gets an <a> without an address, and Transcript.tsx gives it one if there is such a file.
@@ -108,12 +137,16 @@ m.use({
     {
       name: "mathBlock",
       level: "block",
-      start: (s: string) => s.match(/\$\$|\\\[/)?.index,
+      start: (s: string) => s.match(/\$\$|\\\[|\\begin\{/)?.index,
       tokenizer(s: string) {
         const x = /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*(?:\n|$)/.exec(s);
         if (x) return { type: "mathBlock", raw: x[0], tex: (x[1] ?? x[2]).trim() };
+        const y = BARE.exec(s);
+        if (y) return { type: "mathBlock", raw: y[0], tex: y[1] };
+        // Half an equation is only signs. It appears when it is complete.
+        if (writing && BEGUN.some(([a, z]) => a.test(s) && !s.slice(2).includes(z))) return { type: "mathBlock", raw: s, tex: "" };
       },
-      renderer: (t: any) => `<p>${put(t.tex, true)}</p>`,
+      renderer: (t: any) => (t.tex ? `<p>${put(t.tex, true)}</p>` : ""),
     },
     {
       name: "mathInline",
@@ -124,7 +157,7 @@ m.use({
         if (x) return { type: "mathInline", raw: x[0], tex: x[1].trim(), d: true };
         x = /^\\\(([\s\S]+?)\\\)/.exec(s);
         if (x) return { type: "mathInline", raw: x[0], tex: x[1] };
-        x = /^\$(?![\s$])((?:\\.|[^$\\\n])+?)(?<!\s)\$(?![\dA-Za-z])/.exec(s);
+        x = INLINE.exec(s);
         if (x && mathy(x[1])) return { type: "mathInline", raw: x[0], tex: x[1] };
       },
       renderer: (t: any) => put(t.tex, !!t.d),
@@ -149,8 +182,10 @@ m.use({
     },
   ] as any,
   renderer: {
-    code({ text, lang }: any) {
+    code({ text, lang, raw }: any) {
       const l = (lang || "").split(/\s/)[0].toLowerCase();
+      if (l === "math" && writing && !/\n[ \t]*(?:`{3,}|~{3,})\s*$/.test(raw)) return "";
+      if (l === "math" && text.trim()) return `<p>${put(text.trim(), true)}</p>`; // as on GitHub; "latex" is source that somebody wants to see
       return `<div class="code"><div class="code-h"><span>${esc(l || "text")}</span><button data-copy type="button">Copy</button></div><pre><code>${highlight(text, l)}</code></pre></div>`;
     },
     link({ href, tokens }: any) {
@@ -180,12 +215,27 @@ m.use({
     },
   },
 });
+/** Plain words with nothing but the formulas set, all of them within the line: a quote from an answer brings them along as TeX. */
+export function formulasOnly(src: string): string {
+  let h = "",
+    from = 0;
+  for (const x of src.matchAll(new RegExp(`\\$\\$([^$]+)\\$\\$|${DOLLARS.source}`, "g"))) {
+    const tex = (x[1] ?? x[2]).trim();
+    if (!tex || (x[1] == null && !mathy(tex))) continue;
+    math = [];
+    put(tex, false);
+    h += `${esc(src.slice(from, x.index))}<span data-tex="${esc(tex)}">${math[0]}</span>`;
+    from = x.index + x[0].length;
+  }
+  return h + esc(src.slice(from));
+}
 const cache = new Map<string, string>();
 export function markdown(src: string, live = false): string {
   const hit = cache.get(src);
   if (hit) return hit;
   math = [];
   tex_ = [];
+  writing = live;
   let h: string;
   try {
     h = DOMPurify.sanitize(m.parse(src) as string, {

@@ -315,6 +315,8 @@ pre.job-o { font-family: ui-monospace, Menlo, monospace; }
 .late { margin: 8px 0 0; color: var(--ink2); font-size: 0.93em; }
 .limit.cpy { max-width: 772px; width: calc(100% - 60px); margin: 0 auto 8px; background: var(--raise); box-shadow: inset 0 0 0 0.5px var(--line2); flex: none; }
 .limit.cpy > .ic { color: var(--ink3); }
+.vid-b .stepb { flex: none; width: 90px; }
+.vid-b small { color: var(--ink3); }
 .names { list-style: none; padding: 8px 13px; border-radius: 12px; background: var(--raise); max-height: 190px; overflow: auto; font: 11.5px/1.7 var(--mono); -webkit-user-select: text; user-select: text; }
 .names li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cpart { display: grid; gap: 5px; }

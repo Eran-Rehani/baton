@@ -108,6 +108,8 @@ used still counts under *Insights*. The daily copies from before still hold its 
   next.
 - **⌘\\** puts a second session next to the open one; a click in the list with ⌥ held does the same. Drag the line between the two to change
   their widths. The cross at the top of a side closes it.
+- **Equations** in answers are typeset, and agents are told so. If one still writes them as plain text, ask for LaTeX. *Copy* below an answer gives the
+  TeX source.
 - **Quote:** select something in a conversation or in a terminal, then press *Quote* next to it (⌘' in a conversation). It goes above the
   message field, with a formula as TeX and code with its lines. With two sessions on the screen, the second button quotes it in the other one.
 
@@ -254,8 +256,8 @@ Code end with an error instead, and the agent that has started them decides what
   - The box grows with their number. An account that may not read the conversation of one of them gets only its short name, and the box says that its
     findings are missing. Subagents that Codex or OpenCode start inside themselves are not in it.
 - **Suggestions & History** (**Suggest** on the Now page, the spark in the sidebar, or `⇧⌘S`) maintains one unified `HISTORY.md` log of all
-  past sessions (dates, canonical project, what was done, where each left off) and uses it to suggest up to **3 sessions to continue** (in-session
-  prompt, Handoff, multi-session Merge, or unstarted Idea) plus up to **3 new ideas** that something in your past work backs. After an hour without activity,
+  past sessions (dates, canonical project, what was done, where each left off) and uses it to suggest **3 sessions to continue** (in-session
+  prompt, Handoff, multi-session Merge, or unstarted Idea) plus **3 new ideas** that something in your past work backs. After an hour without activity,
   a quiet session's entry updates incrementally using only new messages (and whenever a History write finishes while an idle ≥ 200k-token
   session is still warm, Baton also compacts it cheaply before its cache expires); clicking **Update History** catches up everything on demand, and
   clicking **Suggest** catches up recent activity and verifies top candidates (git commits, FTS, session tails) before showing the cards. Each
@@ -263,8 +265,8 @@ Code end with an error instead, and the agent that has started them decides what
   Active autonomous research sessions with live timers are never interrupted. Configure auto-updates and your consistent Claude models
   (Haiku/Sonnet for History, Sonnet/Opus for Suggestions, picked from Claude 1 or Claude 2 by soonest expiry) under *Settings › Tools › History &
   Suggestions*. All agents in Baton can also search this log efficiently through the read-only `history` tool.
-- **More suggestions:** *Refresh* adds others on top and leaves the ones you have, so you can press it until you have enough. New ideas come from
-  areas that your list does not cover yet. Each one says what backs it: the separate pieces of work in which it came up, or your own words. When
+- **More suggestions:** *Refresh* adds others on top and leaves the ones you have, so you can press it until you have enough. New ideas come first
+  from areas that your list does not cover yet. If there are fewer than three and three, Baton asks for the rest before it shows them. Each one says what backs it: the separate pieces of work in which it came up, or your own words. When
   nothing passes, it adds nothing and says so. **×** deletes a suggestion for good, with an *Undo* for a few seconds; it does not come again, in
   other words either. A session comes again only after it has gone on, and its new card then takes the place of the old one.
 - **Names of sessions:** a new session gets a short name from your first message, by Haiku, a few seconds after it has begun. The better one comes
@@ -635,6 +637,31 @@ to have it as a file in the project, you are asked for that picture. An account 
 | FLUX 3 | new pictures, fast, text in the picture | 6 s |
 | Fibo 2 | changing a picture. Not for commercial use | 7 s |
 | Krea 2 Edit | changing a picture. Not for commercial use | 28 s |
+
+## Videos
+
+**Make a 3b1b video** (the film strip above a conversation, or below a longer answer) turns what was found out into a short animated film in the
+style of 3Blue1Brown: formulas that change step by step, curves from your data, a narrator, captions. The strip above is about the whole
+conversation, the one below an answer only about that answer. ⌘K finds it too.
+
+- **What it should explain** can stay empty. Then the agent chooses the best question in the conversation and proposes it to you. For whom, how
+  long and which voice are left to it as well, unless you choose.
+- A **new session** makes the video, with any agent except local models; yours stays as it is. The new one can read in the folder of your
+  session, for example the data for a curve, and is told to change nothing there. It treats what was said as claims to check, and before the final
+  film another agent compares every sentence, number and picture with the sources.
+- **The storyboard comes first**: a table of scenes that you can still change with a sentence. It waits for your OK, unless you switch that off.
+- **How far it is** stands above the message field, with *Watch the draft* and then *Watch*. To change something, say it in the session: only the
+  scenes that change are drawn anew. The files are in `~/Movies/Baton`, one folder for each video. `out/SOURCES.md` in it says what is data, what is
+  theory and what is only drawn.
+- **The first time** Baton fetches the tools (Manim, a voice, a speech recognizer): about 3 GB, in one folder of Baton's own, which can be deleted
+  and set up again. LaTeX, ffmpeg and Cairo have to be on the Mac; if one is missing, the sheet has the command for it. If you have the skill
+  `explainer-video` with its tools already, those are used.
+- It is **long work**, and can take most of a 5-hour window of a small plan. The voice speaks English; for another language, record it
+  yourself (the agent tells you how).
+- **In any session** you can also just ask for one: every agent in Baton except local models knows where the skill is.
+- **On the iPhone** you can begin a video and watch it. The tools are set up on the Mac.
+
+The style is modelled on the films of Grant Sanderson. Baton has nothing to do with 3Blue1Brown, and the skill leaves its characters and logo alone.
 
 ## Machines
 

@@ -30,7 +30,7 @@ export const system = (s: Situation): string =>
     ? [
         `You are a private chatbot running locally on the user's own machines (${s.system}). Nothing leaves their machines.`,
         `Your only folder is ${s.cwd}. Only read or write files inside it when asked; everything there is deleted when this session ends. Keep notes minimal.`,
-        `Answer in the user's language, briefly, in Markdown. Today is ${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`,
+        `Answer in the user's language, briefly, in Markdown, with formulas as LaTeX between $ signs. Today is ${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`,
         s.short ? "The beginning of this conversation is left out, because it no longer fits. Ask when something is missing." : "",
       ]
         .filter(Boolean)
@@ -38,7 +38,7 @@ export const system = (s: Situation): string =>
     : [
         `You are an agent that works for the user on their computer (${s.system}).${s.can === "talk" ? "" : ` The working folder is ${s.cwd}. Paths can be relative to it.`}`,
         CAN[s.can],
-        `Answer in the user's language, briefly, in Markdown. Today is ${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`,
+        `Answer in the user's language, briefly, in Markdown, with formulas as LaTeX between $ signs. Today is ${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`,
         s.short ? "The beginning of this conversation is left out, because it no longer fits. Ask when something is missing." : "",
         s.can === "talk" ? "" : rules(s.cwd, s.room),
       ]

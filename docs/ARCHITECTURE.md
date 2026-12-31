@@ -29,6 +29,7 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
               sleep.ts: prepare agents for lid-close/shutdown (wrap up, parallel compact), countdown mode, wake/network detection and auto-resume; sleep-words.ts: what they hear
    bin        deleting sessions, each agent's own way, and putting them back · folders.ts: the owner's folders in the list
    team       agents that work for another agent: starting, waiting, answers
+   film       a conversation becomes an animated film: the skill that comes with Baton, its tools, how far it is, the player's files · filmed.ts
    todo       what waits for the owner, over all sessions, without asking a model · asks.ts: its words, deadlines, and questions at the end of an answer
    lease      who leads the research programme; keeps the others from submitting jobs (commands.ts: what a shell line really runs)
    prompts    requests to use again, one list for all windows and phones · prompt.ts: the gaps in them
@@ -222,7 +223,7 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
     sessions, prepends a zero-token live snapshot (active sessions, autonomous timer-armed sessions marked do-not-interrupt, cold ≥ 200k
     hints, open ideas, recent git HEADs), and runs a cached pass (`onceSteps` in `oneshot.ts`) where the model may request up to 10
     sandboxed read-only core checks (`said`, `fts`, `session_tail`, `git_log`, `path_exists` blocking `sealed-runs`/`embargo` and Baton secrets) before
-    returning up to 3 *Continue* and 3 *Something new* cards, which decision 52 checks and adds to the list. Both sweeps and suggestions always use the owner's consistent Claude model (default
+    returning 3 *Continue* and 3 *Something new* cards, which decision 52 checks and adds to the list. Both sweeps and suggestions always use the owner's consistent Claude model (default
     Sonnet for both) by soonest expiry, on `claude-work` only with the owner's switch (decision 43). Agents browse past
     sessions through the read-only `history` MCP tool (`connections/door.ts`), which hides those of others from an account that is kept apart.
     *Names* (`names.ts`, what is asked and read in `naming.ts`): the same sweep says whether the name still fits, so it costs no question of its
@@ -322,9 +323,14 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
     29 Dec 2026, because new ideas were generic and came again). The list grows from the top until the owner starts or deletes what is on it.
     - *What was suggested before* is kept in `kv` `suggestPast` with what became of it (not wanted, started, kept as an idea, on the to-do list;
       400 at most, what is on the list is never dropped). The model reads it, and the core checks the answer against it, because a model that is
-      told "not again" still words an old idea anew. What is refused is asked for once more, with the reason; then the run ends, also with nothing.
-    - *A new idea* is refused when it is like one from before or like an open idea (`alike()`), and when its area is covered: an idea of the
-      same area is on the list, or left it less than a week ago. The model names the area; a word in common that means something makes two the same.
+      told "not again" still words an old idea anew. What is refused is told with the reason.
+    - *Three and three.* Until 30 Dec 2026 the model was told that fewer is better than weak, and that empty lists are a good answer. It then offered one
+      to three in all, with 150 sessions open, and the rules had refused next to nothing. Now it is told to fill both lists, and `suggest()`
+      asks for what is missing, twice at most (`MORE`), with another round of checks if it wants one. A list stays short only when it has nothing more to say.
+      It sees every session: what does not fit into 160,000 characters has one line each (`max` in `renderHistoryMd()`); before, the older half was cut off.
+    - *A new idea* is refused when it is like one from before or like an open idea (`alike()`). It has to wait when its area is covered (`near`): an idea of the
+      same area is on the list, or left it less than a week ago. The model names the area; a word in common that means something makes two the same. Ideas from other areas are
+      asked for first; one that had to wait takes a place that is still empty at the end.
     - *A session to continue* comes again only when it has gone on since. Then the new card takes the place of the old one.
     - *Proof.* A new idea needs two separate pieces of work (`separate()`: what was handed over, merged or branched is one) or a quote of the
       owner, which `saidByOwner()` looks up word for word. Hand-overs, briefs, pasted text, sessions of helpers and scripts, and prompts that Baton
@@ -354,13 +360,14 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
     cheap enough to be clicked without thinking.
     - *What is read:* with the first click of a day the History entries of seven days, with each later one the last picture and the sessions whose
       `updated` has moved (`seen`). Without news no model is asked. In a trial on the owner's entries one, three and seven days all took 11 to 15 seconds:
-      the length of the answer decides, not that of the question. So the model answers with the *numbers* of findings that stay, word for word.
+      the length of the answer decides, not that of the question. It is one paragraph of prose (the owner found a list of
+      separate findings hard to read, 30 Dec 2026), which the model writes anew from the last one and the news. A deleted source empties it.
     - *Sessions ahead of their entry* (6 of 154 when it was counted) are read from the conversation with `formatTrace()`, 15 at most for a click. The
       others are not taken for read and come with the next one, like what could not be reached and what a failed click has left.
     - *What waits* is the list of `todo.ts`. For the sessions ahead of their entry the same answer names the actions (`asks`), and `lines()` takes
       them as if the History had written them, until it has. So there is one list and not two.
     - *Who reads:* only an account that Baton may choose by itself (`pickAccount(null, …)`), and of each session only what `unreadable()` allows. A
-      finding from a session that it may not read is not sent and stays as it is. Phones get nothing of it.
+      paragraph that draws on a session it may not read is not sent, and is written anew from what it may read. Phones get nothing of it.
 
 57. **Linux is a second system and not a second Baton** (asked for on 30 Dec 2026, for somebody who works with Ubuntu). The Mac version stays the main
     one, as decided by the owner: what is made for Linux changes nothing there, and in doubt the Mac comes first. A friend had written the core
@@ -388,6 +395,31 @@ remote file open, OAuth relay, local fallback         │ https, Tailscale only
       and what only makes sense with several accounts is left out. This holds on a Mac too.
     - *Tests* are the same on both. `tests/webkit.ts` takes `shell/linux/snapshot.py` for `Baton --snapshot`; `tests/native-linux.ts` leads the real window.
 
+58. **Agents are told that formulas are typeset** (asked for on 30 Dec 2026). KaTeX had been in Baton from the start, and hardly anything of it was
+    seen: Claude Code tells its model that it writes for a terminal, so of about 7,000 answers of Claude in a month one had TeX, while Codex wrote it by itself.
+    `MATH_NOTE` in `math.ts` goes to Claude with `--append-system-prompt`, on every machine, and to ACP agents with the instructions of the door. It holds
+    for answers only, not for files. Its words are always the same, because they stand in front of the conversation in the cache: whoever changes them
+    makes every conversation be read anew once.
+    - *What is typeset:* `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, bare `equation`, `align`, `alignat`, `gather` and `multline`, and blocks of code called `math`. One called
+      `latex` stays source. Money and shell variables are told apart by `DOLLARS` and `mathy()`.
+    - *Numbers of equations* are left out unless there is a `\tag`: KaTeX counts them through the whole page, over all messages.
+    - *While it is written* a display equation is not shown until it is complete. What KaTeX does not know stands there in grey, not in red.
+    - The owner's own words stay as they were typed. Only in quotes the formulas are set, because *Quote* brings them along as TeX.
+59. **A conversation becomes a video** (`film.ts`, `ui/Film.tsx`; asked for on 31 Dec 2026). How such a film is made stands in a skill,
+    `skills/explainer-video`, and not in the core: it is text and scripts, so every agent can follow it, and it gets better without a change here. The build
+    puts it beside the interface (`skillsBeside()`); at its start the core lays it into `film/explainer-video`, where it has the same path after every update,
+    and writes the folder of its tools into `scripts/env.path`. This copy is the one that agents are told of (`FILM_NOTE`, with the instructions of the door),
+    also those that have a skill of the same name.
+    - *The tools* are 3 GB and not in the app. `setup.sh` fetches them into `film/tools` after a click, with fixed versions and checksums, and tests them. A
+      skill of that name that is there already, with its tools, is found by its link and used (`others()`). `needs.sh` says what the system lacks.
+    - *A session of its own* in `~/Movies/Baton/<name>`: the film is no part of the project, and the brief (`digest()` at 0.6, or one answer) is much
+      shorter than the conversation. The project is given to it as a further folder, so that it can read data there. With Codex further folders are
+      `writable_roots`, as they are with `--add-dir` in Claude Code. That it changes nothing in the project is an instruction and not a wall.
+    - *How far it is* is read from the files of the film (`film()`): nobody has to report it. The link `film` holds the folder, and whoever goes on with the
+      session goes on with the film (`filmed()`).
+    - *Playing* needs parts of a file (`part()`), or WebKit plays nothing. `/film/<session>/<name>` gives out films and captions of that session only,
+      also to a paired phone.
+
 ## Data
 On Linux `~/.local/share/baton/`, on a Mac `~/Library/Application Support/Baton/` (0700): `baton.db`, `core.json` (port and token of this start), `core.lock` (Linux: held by the core that works), `installer.json` (who waits to install a new Baton) and `builds.json` (where finished builds lie), `client.json` (the Mac that leads, if it is another one), `accounts.json`, `prefs.json`,
 `machines.json` (added machines), `push-key.json` (signs notifications), `worktrees/` (separate copies), `copies.json` (which project each
@@ -395,7 +427,7 @@ copy came from and what became of it, also after it is gone), `handoffs/` (full 
 `deleted/` (sessions that can still be put back, for 30 days), `attachments/`, `downloads/` (files from connected accounts, for
 two weeks), `models.json` (model servers) and `local/` (conversations with local models, the only ones that exist nowhere else), `remote/` (copies
 of the conversations that other machines store), `files/` (what the owner has attached, by session), `overleaf/` (Git copies of the projects),
-`ideas/` (folders of the conversations about ideas), `pictures/` (those of each session, with their list), `private/` (ephemeral folders,
+`ideas/` (folders of the conversations about ideas), `film/` (the skill for videos and its tools; the videos themselves are in `~/Movies/Baton`, on Linux `~/Videos/Baton`), `pictures/` (those of each session, with their list), `private/` (ephemeral folders,
 uploads and pictures of open private sessions, wiped on close and on startup), `quiet/` (the empty folder of single
 questions), `backups/`, `signing/` (the key that signs the app), `logs/`. SSH connections are shared through sockets in `/tmp/baton-<uid>/`
 (0700). Logins of connected accounts are Keychain items named "Baton connection", on Linux entries of that name in the keyring. Overleaf projects are folders in `~/Overleaf`.
@@ -408,7 +440,7 @@ archiving and compressing move it. Newer versions write one record per answer, w
 carry a copy of their origin with new times, so files are read in the order in which they were made and every answer counts once (`seen`).
 
 ## Where it can grow
-- **Video.** ComfyUI lists it like a picture. It needs `media-src` in the content policy, a player, and most of the PC's memory.
+- **Generated video.** ComfyUI lists it like a picture. There is a player now (decision 59); it needs most of the PC's memory.
 - **More services**: an entry in `connections/catalog.ts`, or nothing at all if the service has an MCP server and a sign-in page.
 - **Other agents on other machines.** Claude works there already. Local models need an `Exec` over SSH, Codex and ACP agents what
   `machines/agents.ts` does for Claude: the start over SSH, the copy of the transcript, and the check of the account.

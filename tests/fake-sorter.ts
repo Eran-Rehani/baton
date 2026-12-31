@@ -54,20 +54,19 @@ function answer(message: string): string {
   // Every session with news has a finding of its own; an earlier one that cites it is brought up to date, all others stay. "settled" ends one.
   if (message.startsWith("OVERVIEW REQUEST")) {
     const [before, now] = message.split(/^SESSIONS.*:$/m),
-      old = [...before.matchAll(/^(\d+)\. .*\[(.*)\]$/gm)].map((m) => ({ n: +m[1], ids: m[2].split(", ") })),
+      old = /^PREVIOUS SUMMARY .*\[(.*)\]:\n(.*)$/m.exec(before),
       blocks = [...now.matchAll(/^(S\d+) \| [^|]+ \| ([^|]+) \|[^]*?(?=^S\d+ \| |$(?![^]))/gm)].map((m) => ({
         id: m[1],
         title: m[2],
         all: m[0],
       })),
-      news = blocks.map((b) => ({
-        was: old.find((o) => o.ids.includes(b.id))?.n,
-        text: `Found in ${b.title}${b.all.includes("| FRESH") ? " (fresh)" : ""}`,
-        sessions: [b.id],
-      }));
+      news = blocks.map((b) => `Found in ${b.title.trim()}${b.all.includes("| FRESH") ? " (fresh)" : ""}.`),
+      // A sentence about a session with news makes way for the new one.
+      stays = (old?.[2].match(/Found in .*?\.(?= |$)/g) ?? []).filter((x) => !blocks.some((b) => x.startsWith(`Found in ${b.title.trim()}`)));
     if (now.includes("overview-garbage")) return "Here is your overview!";
     return JSON.stringify({
-      findings: [...news, ...old.filter((o) => !news.some((x) => x.was === o.n)).map((o) => o.n)],
+      summary: [...news, ...stays].join(" "),
+      sessions: [...new Set([...blocks.map((b) => b.id), ...(old?.[1].split(", ") ?? [])])],
       waiting: blocks
         .filter((b) => b.all.includes("| FRESH"))
         .map((b) => ({
@@ -126,6 +125,15 @@ function answer(message: string): string {
   if (message.startsWith("VERIFICATION RESULTS:")) {
     return buildSuggestReply(suggestContext, message);
   }
+  // A model that has more to say, but only when it is asked: first one from a new area, then one of an area that is covered.
+  if (/^(NOT TAKEN|MORE):/.test(message) && suggestContext.includes("HAS_MORE")) {
+    const uids = [...suggestContext.matchAll(/- \*\*ID\*\*: `([^`]+)`/g)].map((m) => m[1]),
+      o = message.includes('- "Weigh the parcels"')
+        ? ["Plot the residuals by step", "solver", "They were read from a table twice."]
+        : ["Weigh the parcels", "post", "The weight was guessed twice."];
+    return JSON.stringify({ continue: [], fresh: [fresh(o[0], o[1], o[2], [uids[0], uids[1]])] });
+  }
+  if (message.startsWith("MORE:")) return JSON.stringify({ continue: [], fresh: [] });
   // It has said the same again, as a real one does, and is told so. The next one of these that it has not said yet.
   if (message.startsWith("NOT TAKEN:")) {
     const uids = [...suggestContext.matchAll(/- \*\*ID\*\*: `([^`]+)`/g)].map((m) => m[1]),

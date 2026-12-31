@@ -1,6 +1,8 @@
 // What a row or a preview shows of an answer: words, without the signs that only make sense on a whole page.
 import { expect, test } from "bun:test";
-import { formula, strip } from "../ui/plain.ts";
+import { formula, mathy } from "../core/math.ts";
+import { plain } from "../core/wording.ts";
+import { strip } from "../ui/plain.ts";
 
 test("tables and code are left out, also when the text was cut in the middle of them", () => {
   expect(strip("It only acts when it has to:\n\n| Case | Limited |\n|---|---|\n| weak | 0 of 400 |\n| stro")).toBe(
@@ -36,6 +38,15 @@ test("formulas read as in a message, and amounts of money stay", () => {
   expect(formula("x^2 + y^n \\leq 1")).toBe("x² + y^n ≤ 1");
   expect(strip("It costs $5 or $10, was $3.50 (now $4).")).toBe("It costs $5 or $10, was $3.50 (now $4).");
   expect(strip("$$E = mc^2$$")).toBe("E = mc²");
+});
+test("formulas in every notation that agents use, also in a notice", () => {
+  expect(strip("so \\(v_0\\) is\n\n\\[ E = mc^2 \\]\n\nand `$x_1$` stays")).toBe("so v₀ is E = mc² and $x_1$ stays");
+  expect(plain("**Done.** It is $\\omega_p^2 \\approx 10^{-3}$, for $5.\n\n$$\nE = mc^2\n$$")).toBe(
+    "Done. It is ω_p² ≈ 10⁻³, for $5.\nE = mc²",
+  );
+  for (const t of ["n", "f(x)", "f(x, y)", "10", "x'", "a = b", "2 \\times 3"]) expect(mathy(t)).toBe(true);
+  for (const t of ["see ${a_b}/${c_d} now", "$HOME/$USER and $HOME:$PATH", "from $5 to x = $10", "paid $5, got 3$."])
+    expect(strip(t)).toBe(t);
 });
 test("it is quick, also for texts that look like marks and are none", () => {
   const t = performance.now();

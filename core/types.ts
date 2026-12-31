@@ -244,11 +244,25 @@ export interface Quota {
 
 export interface Link {
   id: string;
-  kind: "handoff" | "check" | "branch" | "ensemble" | "synthesis" | "move" | "team" | "goOn" | "merge";
+  kind: "handoff" | "check" | "branch" | "ensemble" | "synthesis" | "move" | "team" | "goOn" | "merge" | "film";
   from: string;
   to: string;
   at: number;
   data?: any;
+}
+/** What films are made with (film.ts): a folder of 3 GB that is set up once. */
+export interface FilmTools {
+  ready: boolean;
+  /** Programs of the system that have to be there first, and the command that installs each. */ missing: { what: string; how: string }[];
+  /** It is being set up: which of the steps, and what happens in it. */ busy?: { step: number; of: number; text: string };
+  error?: string;
+  /** Where the tools are, or will be. */ at: string;
+}
+/** The film of a session, as far as it has come. */
+export interface Film {
+  dir: string;
+  /** Which of FILM_STEPS it has reached; one more than there are when it is finished. */ step: number;
+  /** The newest film that can be watched. */ film?: { name: string; draft: boolean; at: number; size: number; captions: boolean };
 }
 export interface Ensemble {
   id: string;
@@ -507,17 +521,12 @@ export interface HistoryAsk {
   do: string;
   /** "2026-12-30" or "2026-12-30T09:00" (asks.ts). */ due?: string;
 }
-/** One finding of the picture of all recent sessions (overview.ts). */
-export interface Finding {
-  text: string;
-  /** The sessions it comes from. */ uids: string[];
-  /** When it was last written. */ at: number;
-  /** New or changed with the last look. */ fresh?: true;
-}
+/** The picture of all recent sessions (overview.ts). */
 export interface Overview {
   state: "idle" | "busy" | "err";
-  findings: Finding[];
-  /** When the findings were last written. */ at?: number;
+  /** One paragraph. */ text: string;
+  /** The sessions it draws on. */ uids: string[];
+  /** When the text was last written. */ at?: number;
   /** When somebody last looked whether there is something new. */ checked?: number;
   by?: string;
   error?: string;

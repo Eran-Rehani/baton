@@ -14,7 +14,7 @@ import { DATA, clock, ensureDir, sleep, tilde } from "../core/util.ts";
 
 /** What goes into the app. */
 const PARTS =
-  "core ui shell docs/USER_GUIDE.md docs/SECURITY.md package.json bun.lock scripts/build.sh scripts/build-ui.sh scripts/sign.sh";
+  "core ui shell skills docs/USER_GUIDE.md docs/SECURITY.md package.json bun.lock scripts/build.sh scripts/build-ui.sh scripts/sign.sh";
 const [what, a = "", b = "", ...rest] = process.argv.slice(2);
 const git = (...x: string[]) => {
   const r = spawnSync("/usr/bin/git", x, { encoding: "utf8" });

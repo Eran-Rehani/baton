@@ -13,7 +13,8 @@ import { described, event, run as runFor } from "./remote.ts";
 import { forget } from "./relay.ts";
 import { GATE } from "./os.ts";
 import { leader, macName, standby } from "./standby.ts";
-import { CSP, PLAIN, UI, asset, keepWhile, openFile, picture, upload } from "./server.ts";
+import { serveFilm } from "./film.ts";
+import { CSP, PLAIN, SAFE, UI, asset, keepWhile, openFile, picture, upload } from "./server.ts";
 import { expose, serving, tailnet, unexpose, type Tailnet } from "./tailnet.ts";
 import { log, now, rid, sleep } from "./util.ts";
 
@@ -312,7 +313,7 @@ function listen() {
       if (
         get &&
         !["/ws", "/file", "/open-file", "/app.html", "/index.html"].includes(u.pathname) &&
-        !/^\/(blob|picture|private-file|fetch-file)\//.test(u.pathname)
+        !/^\/(blob|picture|film|private-file|fetch-file)\//.test(u.pathname)
       )
         return shell(u.pathname === "/" ? "/phone.html" : u.pathname, req);
 
@@ -384,7 +385,7 @@ function listen() {
         if (!isMac) return text("This works on the Mac only", 403);
         return openFile(u) || text("Not found", 404);
       }
-      return (get && picture(u)) || text("Not found", 404);
+      return (get && (picture(u) || serveFilm(u, req, SAFE))) || text("Not found", 404);
     },
     websocket: {
       maxPayloadLength: 8 << 20,

@@ -130,6 +130,12 @@ await till(() => $(".dys"));
 await look("Send later");
 B("Cancel", $(".sheet > footer")).click();
 await till(() => !$(".sheet"));
+$('.bar [title="More"]').click();
+(await till(() => $$(".pop button").find((b) => b.textContent.includes("3b1b video")))).click();
+await till(() => $(".sheet .ag.on") && $(".vid-t"));
+await look("A video");
+B("Cancel", $(".sheet > footer")).click();
+await till(() => !$(".sheet"));
 $$(".sub button").find((b) => /Lead|Review/.test(b.textContent)).click();
 await till(() => $(".sheet .pick"));
 await look("Who leads");
@@ -167,7 +173,7 @@ await back();
 `;
 const seen = {
   off: [],
-  main: ["Start", "Start private", expect.stringMatching(/^Start \d/), "Make it", "Schedule", expect.any(String)],
+  main: ["Start", "Start private", expect.stringMatching(/^Start \d/), "Make it", "Schedule", "Make it", expect.any(String)],
   under: false,
   chatReadable: true,
 };

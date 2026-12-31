@@ -58,15 +58,15 @@ you change the interface.
 state), `private` (ephemeral sessions, self-cleaning workspace, crash sweep), `*-driver`/`codex`/`acp` (agents), `signin` (who is signed out), `claude-index`/`opencode-db` (history), `codex-usage` (tokens of
 Codex), `insights`, `stretches` + `day` + `lanes` (when each agent worked or waited for the owner, and the line of time), `activity` (running commands, timers), `files` (what the owner attaches), `folders` (of the list), `bin` (deleting),
 `relay`, `merge` + `digest` (several sessions become one; what a conversation holds), `team` (agents of agents), `lease` +
-`commands` (who leads the research, what a shell line really runs), `notices` + `notify-cli` + `wording` (messages, and how they read),
+`commands` (who leads the research, what a shell line really runs), `notices` + `notify-cli` + `wording` (messages, and how they read), `math` (formulas: what agents are told of them, and how they read as plain text),
 `repeat` + `calendar` (schedules that come again), `prompts` + `prompt` (saved ones), `copies` + `copy-notes` (separate copies), `ideas` +
 `sorting` + `oneshot` (ideas, and single/multi-step questions to a model), `takes` + `guide/` (which class of model and effort a piece of work takes), `sites` (what conversations about ideas look up without asking), `recap` + `findings` (fast session summary since the last prompt, and what its agents have found so far), `overview` (one picture of all recent sessions, kept up to date), `history` + `suggest` + `duplicate` (unified `HISTORY.md` log with quiet auto-updates, agent `history` MCP tool, verified 3+3 session suggestions, and local duplicate-task warning on New Session), `todo` + `asks` (what waits for the owner, over all sessions, without a model), `names` + `naming` (what sessions are called), `quota`, `advice` (which subscription first), `flagged` (what a safety check of a model stops), `cache` (what a long
 conversation costs), `spare` (summaries in time, helpers), `anew` (goes on in a new session), `updates` (which build is installed, ready, or waited for; the rules of `install.sh`), `sleep` + `sleep-words` (prepare for lid-close, countdown, wake and recovery, and what agents hear of it), `policy`, `systems`, `machines/` (`probe`
 looks, `use` keeps the last hour of load and memory, `ssh` leads there, `tunnels` keeps ports open, `agents` lets Claude work there), `local/` (Baton's own agent for local models: `servers`,
-`wire`, `driver`, `tools`, `exec` + `sandbox`, `context`, `store`), `pictures/` (`index` store and line, `comfy` + `recipes`, `card` + `pc` the
+`wire`, `driver`, `tools`, `exec` + `sandbox`, `context`, `store`), `film` + `filmed` (a conversation becomes a video: the skill in `skills/explainer-video`, its tools, how far it is), `pictures/` (`index` store and line, `comfy` + `recipes`, `card` + `pc` the
 graphics card, `clean`, `tool` for agents), `connections/` (other accounts: `catalog` services, `connect` sign-in, `index` rules and requests,
 `door` the tools agents get, `client` + `mcp` the protocol, `overleaf` over Git) · `ui/` Preact, the same bundle for Mac and phone
-(`isPhone`) · `shell/` Swift: `main` the window, `panel` the menu bar and the quick entry, `inview` what is kept above other apps, `icon` · `shell/linux/` Python: `baton` the window, `snapshot` for tests · `tests/` · `scripts/`, `scripts/linux/`:
+(`isPhone`) · `shell/` Swift: `main` the window, `panel` the menu bar and the quick entry, `inview` what is kept above other apps, `icon` · `shell/linux/` Python: `baton` the window, `snapshot` for tests · `skills/` what comes with the app for agents · `tests/` · `scripts/`, `scripts/linux/`:
 `build` (the package), `words`, `icon`, `install`
 
 ## Work on it
@@ -89,6 +89,10 @@ device of Clutter) and closes windows, and `org.gnome.Shell.Screenshot` takes pi
 `tests/real-claude.ts` (run it with Bun) puts the installed Claude Code into Baton, in a synthetic home and against a pretend API
 (`tests/fake-api.ts`): no login, no quota, a few seconds. Do that after an update of Claude Code and whenever its driver, the hook or the door
 has changed. The scripted agents only do what somebody believed that Claude Code does.
+
+`skills/explainer-video` is the skill for videos, and this copy is the one that is shipped: improve it here. It speaks of bells and pendulums and never of the
+owner's field, because it is public. After a change: `scripts/video test`, `scripts/video preview` of a new example (`EXPLAINER_ENV` names the tools), then the tests `film` and
+`film-ui` (`BATON_FILM=<file.mp4>` plays a real film in it).
 
 ## Lessons that cost time
 - `homeDirectoryForCurrentUser` and `NSHomeDirectory()` ignore `HOME`: a test of the app wrote into the owner's Downloads. Use `homeFolder`. And

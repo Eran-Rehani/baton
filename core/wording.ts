@@ -1,4 +1,5 @@
 // How a notice reads. One place for the Mac, the phone and the list on the Now page, so that they never say different things.
+import { spoken } from "./math.ts";
 import type { Item, Pending } from "./types.ts";
 
 /** The first line of what Baton or another agent writes into a session. The interface shows such messages apart from the owner's own. */
@@ -36,8 +37,7 @@ export interface Telling {
 }
 /** Markdown as plain lines, for places that show no formatting. */
 export function plain(s: string, max = 500): string {
-  const t = s
-    .replace(/```[\s\S]*?(```|$)/g, " ")
+  const t = spoken(s.replace(/```[\s\S]*?(```|$)/g, " "))
     .replace(/^\s*\|.*\|\s*$/gm, "") // tables are unreadable there
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")

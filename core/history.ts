@@ -257,7 +257,9 @@ const fmtDate = (ms: number) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
-export function renderHistoryMd(entries = allEntries(), scopeDays?: number): string {
+const SETTLED = new Set<HistoryStatus>(["done", "superseded", "one-off"]);
+/** "max": about how many characters it may have. The oldest entries get one line each then, so that none is missing. */
+export function renderHistoryMd(entries = allEntries(), scopeDays?: number, max = Infinity): string {
   const cutoff = scopeDays ? now() - scopeDays * 86400_000 : 0;
   const shown = cutoff ? entries.filter((e) => e.updated >= cutoff) : entries;
   const resolvedBy = new Map<string, string[]>();
@@ -279,10 +281,10 @@ export function renderHistoryMd(entries = allEntries(), scopeDays?: number): str
     "",
   ];
 
-  const referenced = new Set<string>();
   const included = new Set(shown.map((e) => e.uid));
 
-  for (const e of shown) {
+  const full = (e: HistoryEntry): string => {
+    const lines: string[] = [];
     lines.push(`### ${fmtDate(e.created)} – ${fmtDate(e.updated)} | ${e.title}`);
     const ctx = e.ctxUsed ? ` · ~${Math.round(e.ctxUsed / 1000)}k ctx` : "";
     const resTag = resolvedBy.has(e.uid) ? ` *(resolved by ${resolvedBy.get(e.uid)!.join(", ")})*` : "";
@@ -291,13 +293,7 @@ export function renderHistoryMd(entries = allEntries(), scopeDays?: number): str
     );
     const metaParts: string[] = [];
     if (e.flags?.length) metaParts.push(...e.flags);
-    if (e.links?.length) {
-      metaParts.push(...e.links);
-      for (const lk of e.links) {
-        const m = /→\s*([a-z0-9-]+:[a-zA-Z0-9_-]+)/.exec(lk);
-        if (m) referenced.add(m[1]);
-      }
-    }
+    if (e.links?.length) metaParts.push(...e.links);
     if (e.helpers?.length) metaParts.push(`helpers: ${e.helpers.join("; ")}`);
     if (e.commits?.length) metaParts.push(`commits: ${e.commits.join(", ")}`);
     if (e.resolves?.length) metaParts.push(`resolves: ${e.resolves.join(", ")}`);
@@ -305,18 +301,40 @@ export function renderHistoryMd(entries = allEntries(), scopeDays?: number): str
     lines.push(`- **What was done**: ${e.done}`);
     lines.push(`- **Where it left off / Open threads**: ${e.open}`);
     lines.push("");
+    return lines.join("\n");
+  };
+  const short = (e: HistoryEntry) => {
+    const by = resolvedBy.get(e.uid);
+    return `- \`${e.uid}\` | ${fmtDate(e.updated).slice(0, 10)} | \`${tilde(e.project || e.cwd)}\` | ${e.status}${by ? ` (resolved by ${by.join(", ")})` : ""} | ${oneLine(e.title, 80)}${by || SETTLED.has(e.status) ? "" : ` | open: ${oneLine(e.open, 200)}`}`;
+  };
+  // 1-line stubs for any referenced sessions that were filtered out (e.g., 0-turn branches) so no dangling links exist. Each one belongs to the
+  // newest entry that names it, and goes with it.
+  const named = new Set<string>();
+  const stubsOf = (e: HistoryEntry) =>
+    (e.links || []).flatMap((lk) => {
+      const uid = /→\s*([a-z0-9-]+:[a-zA-Z0-9_-]+)/.exec(lk)?.[1];
+      if (!uid || included.has(uid) || named.has(uid)) return [];
+      named.add(uid);
+      const s = hub.view(uid);
+      if (!s || s.private) return [];
+      return `- \`${uid}\` (${s.title}, ${fmtDate(s.updated)}): ${s.turns === 0 ? "0-turn empty stub/branch" : s.lead ? `team helper for ${s.lead}` : "outside scope"}`;
+    });
+  const size = (l: string[]) => l.reduce((n, x) => n + x.length + 1, 0);
+  const blocks = shown.map((e) => ({ text: full(e), stubs: stubsOf(e) }));
+  let left = max - size(lines) - blocks.reduce((n, b) => n + size([b.text, ...b.stubs]), 0),
+    cut = shown.length;
+  const brief: string[] = [];
+  while (left < 0 && cut > 0) {
+    const line = short(shown[--cut]);
+    left += size([blocks[cut].text, ...blocks[cut].stubs]) - line.length - 1;
+    brief.unshift(line);
   }
+  // Only what is far too much even so loses its oldest lines.
+  while (left < 0 && brief.length) left += brief.pop()!.length + 1;
+  const stubs = blocks.slice(0, cut).flatMap((b) => b.stubs);
+  lines.push(...blocks.slice(0, cut).map((b) => b.text));
+  if (brief.length) lines.push("## Older sessions, in short", ...brief, "");
 
-  // Emit 1-line stubs for any referenced sessions that were filtered out (e.g., 0-turn branches) so no dangling links exist.
-  const stubs: string[] = [];
-  for (const uid of referenced) {
-    if (included.has(uid)) continue;
-    const s = hub.view(uid);
-    if (!s || s.private) continue;
-    stubs.push(
-      `- \`${uid}\` (${s.title}, ${fmtDate(s.updated)}): ${s.turns === 0 ? "0-turn empty stub/branch" : s.lead ? `team helper for ${s.lead}` : "outside scope"}`,
-    );
-  }
   if (stubs.length) {
     lines.push("---", "", "## Referenced Stubs / Outside Scope", ...stubs, "");
   }

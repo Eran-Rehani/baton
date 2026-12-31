@@ -6,6 +6,7 @@ export interface Seen {
   model: string;
   /** Every text of the conversation that was sent along, without what Claude Code itself adds. */ texts: string[];
   tools: string[];
+  /** What stands in front of the conversation. */ system: string;
 }
 const own = (s: string) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
 const blocks = (m: any): any[] => (typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content);
@@ -100,7 +101,12 @@ export function startApi(port = 0) {
         );
       }
       if (/opus-5-6/.test(b.model) && b.messages.some((m: any) => /flagme/.test(textOf(m) + result(m)))) return refusal(b.model);
-      seen.push({ model: b.model, texts: b.messages.map(textOf).filter(Boolean), tools: b.tools.map((t: any) => t.name) });
+      seen.push({
+        model: b.model,
+        texts: b.messages.map(textOf).filter(Boolean),
+        tools: b.tools.map((t: any) => t.name),
+        system: JSON.stringify(b.system ?? ""),
+      });
       // The last message with words of its own; everything after it are the steps that it has led to.
       // When a step was taken out, the next message stands beside the results of the step before it.
       const at = b.messages.findLastIndex((m: any) => m.role === "user" && textOf(m) && (!result(m) || /^Go on, but/m.test(textOf(m)))),

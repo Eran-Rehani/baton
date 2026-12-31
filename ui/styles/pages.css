@@ -545,14 +545,10 @@ button.td-due:hover { background: var(--hover); color: var(--ink); }
 .ovw { margin-bottom: 30px; }
 .ovw h2 { display: flex; align-items: baseline; gap: 10px; }
 .ovw-m { display: inline-flex; align-items: center; gap: 6px; color: var(--ink3); font-size: 0.86em; font-weight: 450; letter-spacing: 0; }
-.ovw ul { margin: 0; padding: 0; list-style: none; transition: opacity 0.16s; }
-.ovw-busy ul { opacity: 0.6; }
-.ovw li { position: relative; padding: 10px 0 11px; -webkit-user-select: text; user-select: text; }
-.ovw li + li { border-top: 0.5px solid var(--line); }
-.ovw li .md > :first-child { margin-top: 0; }
-.ovw li .md > :last-child { margin-bottom: 0; }
-.ovw-dot { position: absolute; left: -13px; top: 18px; width: 6px; height: 6px; border-radius: 50%; background: var(--mark); }
-.ovw-s { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin-top: 4px; color: var(--ink3); font-size: 0.93em; -webkit-user-select: none; user-select: none; }
+.ovw-p { line-height: 1.6; transition: opacity 0.16s; -webkit-user-select: text; user-select: text; }
+.ovw-busy .ovw-p { opacity: 0.6; }
+.ovw-p .md > :first-child { margin-top: 0; }
+.ovw-s { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; margin-top: 2px; color: var(--ink3); font-size: 0.93em; -webkit-user-select: none; user-select: none; }
 .ovw-s button { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; color: inherit; }
 .ovw-s button:hover { color: var(--ink); }
 .ovw-s button > span:last-child { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

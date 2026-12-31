@@ -3,6 +3,7 @@
 // Usage: bun run tests/real-claude.ts [part of a name …]
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { MATH_NOTE } from "../core/math.ts";
 import { startApi } from "./fake-api.ts";
 import { S, call, data, down, events, extra, home, items, th, until, up } from "./harness.ts";
 
@@ -63,6 +64,15 @@ const step = (tool: string, input: unknown) => `CALL ${tool} ${JSON.stringify(in
   tools = async (u: string) => (await items(u)).filter((i) => i.k === "tool");
 
 const parts: Record<string, () => Promise<void>> = {
+  "it knows that its formulas are typeset": async () => {
+    const told = () => api.seen.at(-1)!.system.includes(JSON.stringify(MATH_NOTE).slice(1, -1));
+    await answer(await start("claude-work", "Look at the grid."));
+    ok("in a session", told(), api.seen.at(-1)!.system.slice(-600));
+    const u = (await call("start", { account: "claude-1", cwd: "", prompt: "Look at the grid.", private: true })) as string;
+    await answer(u);
+    ok("in a private one", told(), api.seen.at(-1)!.system.slice(-600));
+    await call("privateEnd", { uid: u });
+  },
   "a single question gets the model that was asked for": async () => {
     const u = await start("claude-1", "Look at the grid.", { model: "sonnet" });
     await answer(u);

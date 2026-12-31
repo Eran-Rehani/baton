@@ -1,0 +1,4 @@
+# Optional add-on of the pronunciation step (misaki). Not used here, and broken with torch >= 2.16 (no torch.jit.script).
+spacy-curated-transformers
+curated-transformers
+curated-tokenizers

@@ -16,6 +16,7 @@ import { connections, lately } from "./connections/index.ts";
 import { completeExternal } from "./connections/oauth.ts";
 import * as backups from "./backup.ts";
 import * as bin from "./bin.ts";
+import * as films from "./film.ts";
 import * as folders from "./folders.ts";
 import { diskAccess } from "./host-cli.ts";
 import * as research from "./lease.ts";
@@ -465,6 +466,12 @@ export const rpc: Record<string, H> = {
   handoff: (p) => (noPriv(p.uid), relay.handoff(p.uid, p)),
   handoffSeat: (p) => (noPriv(p.uid), relay.seat(p.uid)),
   crosscheck: (p) => (noPriv(p.uid), relay.crosscheck(p.uid, p)),
+  /** A conversation becomes a short animated film, in a new session (film.ts). */
+  film: (p) => films.film(p.uid),
+  filmMake: (p) => (noPriv(p.uid), films.make(p.uid, p)),
+  filmTools: () => films.look(),
+  filmSetup: () => films.setup(),
+  filmSetupStop: () => films.stopSetup(),
   sendBack: (p) => (noPriv(p.uid), relay.sendBack(p.uid, p.confirm)),
   /** Several sessions become one: what the new one would get to read, and then that it begins. */
   mergeLook: (p) => {

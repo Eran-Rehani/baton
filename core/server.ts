@@ -21,6 +21,7 @@ import * as hub from "./hub.ts";
 import { deliver } from "./away.ts";
 import { door, openDoor } from "./connections/door.ts";
 import { say } from "./desktop.ts";
+import { serveFilm } from "./film.ts";
 import { watched } from "./machines/index.ts";
 import { keep } from "./notices.ts";
 import { LINUX, uiBeside } from "./os.ts";
@@ -45,7 +46,7 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 export const CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const SAFE = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store" };
 export const eq = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -246,7 +247,7 @@ export function serve() {
         return Response.json({ phones: await deliver(keep(m)) });
       }
       if (req.method !== "GET") return new Response("Not found", { status: 404 });
-      const pic = picture(u);
+      const pic = picture(u) || serveFilm(u, req, SAFE);
       if (pic) return pic;
       const dl = openFile(u);
       if (dl) return dl;

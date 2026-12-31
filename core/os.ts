@@ -88,8 +88,11 @@ export function askPath(): string[] {
     say = `printf '__BATON__%s\\n' "$PATH"`;
   return ["/usr/bin/setsid", "-w", s, /\/(sh|dash)$/.test(s) ? "-lc" : "-ilc", say];
 }
-/** Where the files of the interface lie next to the finished program. */
-export const uiBeside = (program: string) => join(program, LINUX ? "../ui" : "../../Resources/ui");
+/** Where the files of the interface lie next to the finished program, and where the skills lie that come with it. */
+export const uiBeside = (program: string) => join(program, LINUX ? "../ui" : "../../Resources/ui"),
+  skillsBeside = (program: string) => join(program, LINUX ? "../skills" : "../../Resources/skills");
+/** Where people look for films. Without blanks in it, because LaTeX and many scripts still stumble over them. */
+export const filmFolder = (home: string) => join(home, LINUX ? "Videos/Baton" : "Movies/Baton");
 
 type Flock = (fd: number, how: number) => number;
 /** `flock` of the C library. Where that has another name nobody is kept out. */

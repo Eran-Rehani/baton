@@ -37,6 +37,7 @@ import type { Access, Account, AccountCaps, Img, Item, Pending, Queued, Session,
 import {
   DATA,
   HOME,
+  FILMS,
   IDEAS,
   PRIVATE,
   QUIET,
@@ -334,6 +335,7 @@ export function projectOf(cwd: string): string {
   else if (within(cwd, PRIVATE)) r = "private";
   else if (/^(\/private)?\/(tmp|var\/folders)\//.test(cwd) && !within(cwd, HOME)) r = "scratch";
   else if (within(cwd, IDEAS)) r = IDEAS;
+  else if (within(cwd, FILMS)) r = FILMS;
   else {
     let d = cwd,
       inst = "";
@@ -1750,7 +1752,7 @@ export async function release(uid: string) {
 }
 /** Headless agents skip their own trust dialog, so Baton asks once per folder. Earlier work by the owner in the folder counts as trust. */
 function trusted(cwd: string) {
-  if (within(cwd, join(DATA, "worktrees")) || within(cwd, IDEAS) || within(cwd, PRIVATE)) return true;
+  if (within(cwd, join(DATA, "worktrees")) || within(cwd, IDEAS) || within(cwd, FILMS) || within(cwd, PRIVATE)) return true;
   for (let d = cwd; d.length > 1 && d !== HOME; d = dirname(d)) {
     if (prefs.policyOk["trust:" + d]) return true;
     for (const r of rows.values()) if (!AUTOMATED.has(r.origin) && !conf(r.uid).place && (r.cwd === d || real(r.cwd) === d)) return true;

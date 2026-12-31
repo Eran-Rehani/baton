@@ -26,7 +26,7 @@ beforeAll(async () => {
   for (const account of ["claude-1", "claude-2"]) await call("caps", { account, force: true });
   const asks = await start("claude-2", "question about the sails");
   await until(() => S.get(asks)?.pending.length);
-  const long = "Decide whether the figure with the long caption about collision rates goes into chapter 6 or into the appendix",
+  const long = "Decide whether the figure with the long caption about rainfall totals goes into chapter 6 or into the appendix",
     u = await start("claude-1", `Due ${day(0)} WAITS(${long}|${day(0)}|${day(0)}) WAITS(Send the draft to Dana)`);
   await idle(u);
   await call("historyRefreshOne", { uid: u });

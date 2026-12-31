@@ -1,0 +1,6 @@
+#!/bin/bash
+# The one command of this skill:  video doctor | voices | new | voice | preview | final | frame     (video --help)
+set -euo pipefail
+source "$(cd "$(dirname "$(readlink -f "$0")")" && pwd -P)/env.sh"
+[ -x "$X_ENV/venv/bin/python" ] || { echo "Not set up yet. Run: $_H/setup.sh" >&2; exit 1; }
+exec "$X_ENV/venv/bin/python" "$_H/../lib/cli.py" "$@"

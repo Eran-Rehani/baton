@@ -6,7 +6,7 @@ import { ATTACHED, RULES_AT, TAG, TAG_IDEA } from "../core/wording.ts";
 import { Beat, Btn, Skel, State, Steps, openLink } from "./bits.tsx";
 import { model, plural, span, summary, tally, tilde, time } from "./format.ts";
 import { Icon } from "./icons.tsx";
-import { highlight, markdown } from "./markdown.ts";
+import { formulasOnly, highlight, markdown } from "./markdown.ts";
 import { PictureCard, picsOf, type Pic } from "./Pictures.tsx";
 import {
   acc,
@@ -434,9 +434,7 @@ const Own = memo(function Own({ i, uid }: { i: Extract<Item, { k: "user" }>; uid
           </div>
         )}
         {cited.map((q) => (
-          <blockquote class="cited" dir="auto" title={q}>
-            {q}
-          </blockquote>
+          <blockquote class="cited" dir="auto" title={q} dangerouslySetInnerHTML={{ __html: formulasOnly(q) }} />
         ))}
         {rest && <div class={`ut ${long && !open ? "cut" : ""}`}>{rest}</div>}
         {long && (
@@ -571,6 +569,15 @@ const Turn = memo(
               <button type="button" title="Copy" onClick={() => copy(final.i.text)}>
                 <Icon n="copy" s={14} />
               </button>
+              {mayAct.value && !s.private && final.i.text.length > 600 && (
+                <button
+                  type="button"
+                  title="Make this answer into a 3b1b video"
+                  onClick={() => (modal.value = { m: "film", uid: s.uid, item: final.i.id })}
+                >
+                  <Icon n="film" s={14} />
+                </button>
+              )}
               {last && s.status !== "working" && (
                 <>
                   <button type="button" title="Cross-check with another agent" onClick={() => (modal.value = { m: "check", uid: s.uid })}>

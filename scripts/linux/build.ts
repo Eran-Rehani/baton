@@ -57,7 +57,8 @@ const git = async (...a: string[]) => {
     return r.exitCode ? "" : r.stdout.toString().trim();
   },
   commit = await git("rev-parse", "HEAD"),
-  dirty = !!commit && !!(await git("status", "--porcelain", "--", "core", "ui", "shell", "scripts/linux", "package.json", "bun.lock")),
+  dirty =
+    !!commit && !!(await git("status", "--porcelain", "--", "core", "ui", "shell", "skills", "scripts/linux", "package.json", "bun.lock")),
   built = Date.now(),
   stamp = { built, ...(commit ? { commit, dirty } : {}) },
   // Every later build has a higher number, so that apt takes it for an update: how many commits there are, then the minute. What comes after that is for
@@ -128,6 +129,7 @@ async function lay(dir: string, arch: Arch) {
   );
   chmodSync(join(lib, "baton-core"), 0o755);
   cpSync(join(out, "ui"), join(lib, "ui"), { recursive: true });
+  cpSync("skills", join(lib, "skills"), { recursive: true, filter: (f) => !f.endsWith(".DS_Store") });
   put(join(lib, "baton"), readFileSync("shell/linux/baton.py"), 0o755);
   put(join(lib, "build.json"), JSON.stringify({ version, ...stamp }));
   for (const f of readdirSync("shell/linux/icons")) {

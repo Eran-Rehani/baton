@@ -387,3 +387,6 @@
 .phone .tds section > .ln:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
 .phone .td-more { padding: 10px 15px; }
 .hub .tile.flat > .cnt { position: static; flex: none; box-shadow: none; }
+.phone .vid-o { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.phone .vid-o > .seg { margin-bottom: 7px; max-width: 100%; }
+.phone .vid-o .seg button { padding: 0 10px; }

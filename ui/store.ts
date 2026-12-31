@@ -18,6 +18,7 @@ import type {
   AccountCaps,
   Ensemble,
   HistoryState,
+  FilmTools,
   HostInfo,
   Item,
   Link,
@@ -268,7 +269,7 @@ export const sessions = signal<Map<string, Session>>(new Map()),
     continue: [],
     fresh: [],
   }),
-  /** The picture of all recent sessions (core/overview.ts). */ overview = signal<Overview>({ state: "idle", findings: [] }),
+  /** The picture of all recent sessions (core/overview.ts). */ overview = signal<Overview>({ state: "idle", text: "", uids: [] }),
   /** What waits for the owner, over all sessions (core/todo.ts). */ todo = signal<TodoLine[]>([]),
   /** From scripts and agents, until they are put away. */ messages = signal<Notice[]>([]),
   /** Ideas.tsx asks for them when they are needed first; from then on they follow the events. */ ideas = signal<Map<string, Idea>>(
@@ -518,6 +519,9 @@ function event(d: any) {
     case "todo":
       todo.value = d.list;
       return;
+    case "film":
+      filmTools.value = d.film;
+      return;
     case "overview":
       overview.value = d.overview;
       return;
@@ -614,6 +618,7 @@ function gotRecap(uid: string, r: Recap | null | undefined) {
 export const askOverview = () => act(rpc("overviewRun"));
 export const askRecap = (uid: string) => act(rpc("recap", { uid }));
 export const dropRecap = (uid: string) => act(rpc("recapClear", { uid }));
+/** What videos are made with, once somebody has asked for it. */ export const filmTools = signal<FilmTools | null>(null);
 /** There is a PC that can make pictures. */ export const paints = signal(false);
 /** The pictures of the sessions on the screen, by their number. They are no part of the conversation (core/pictures/). */
 export const pictures = signal<Map<string, (Picture & { ts: number })[]>>(new Map());
@@ -1060,6 +1065,9 @@ export type Modal =
   /** Into a folder of the list. Without sessions: a new folder, or one that gets another name. */
   | { m: "folder"; uids: string[]; id?: string }
   | { m: "check"; uid: string }
+  /** A video of this conversation, or of one answer in it, and the one that a session has made. */
+  | { m: "film"; uid: string; item?: string }
+  | { m: "watch"; uid: string }
   | { m: "details"; uid: string }
   | { m: "schedule"; uid?: string; text?: string; edit?: Trigger }
   | { m: "confirm"; title: string; text: string; ok: string; danger?: boolean; run: () => void }

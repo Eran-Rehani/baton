@@ -374,8 +374,8 @@ export function Ring({
   );
 }
 /** How far an agent has come with its own list of tasks: a piece for each of them, the one it is at in motion. */
-export const Steps = ({ todo: [done, all] }: { todo: [number, number] }) => (
-  <span class="stepb" title={`${done} of ${plural(all, "task")} done`}>
+export const Steps = ({ todo: [done, all], what = "task" }: { todo: [number, number]; what?: string }) => (
+  <span class="stepb" title={`${done} of ${plural(all, what)} done`}>
     {all <= 14 ? (
       Array.from({ length: all }, (_, i) => <i class={i < done ? "done" : i === done ? "cur" : ""} />)
     ) : (

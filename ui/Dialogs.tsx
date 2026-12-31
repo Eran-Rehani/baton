@@ -19,6 +19,7 @@ import { BackTo } from "./Back.tsx";
 import { Login } from "./Login.tsx";
 import { CopySheet } from "./Copies.tsx";
 import { AddMachine } from "./Machines.tsx";
+import { FilmSheet, Watch } from "./Film.tsx";
 import { MergeSheet } from "./Merge.tsx";
 import { DeleteSheet } from "./Bin.tsx";
 import { FolderSheet } from "./Select.tsx";
@@ -1454,6 +1455,8 @@ export function Modals() {
       {m?.m === "delete" && <DeleteSheet uids={m.uids} />}
       {m?.m === "folder" && <FolderSheet key={m.id} uids={m.uids} id={m.id} />}
       {m?.m === "check" && <CrossCheck uid={m.uid} />}
+      {m?.m === "film" && <FilmSheet key={m.uid + (m.item || "")} uid={m.uid} item={m.item} />}
+      {m?.m === "watch" && <Watch key={m.uid} uid={m.uid} />}
       {m?.m === "details" && sessions.value.get(m.uid) && (
         <Sheet title={sessions.value.get(m.uid)!.title}>
           <Inspector s={sessions.value.get(m.uid)!} sheet />

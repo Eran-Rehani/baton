@@ -9,6 +9,7 @@ import { retryLabel } from "./claude-parse.ts";
 import { DIALOG, SWITCH, card, stopped, type Stop } from "./flagged.ts";
 import { CLOSED, holdsReaders, reader, type Reader } from "./local/sandbox.ts";
 import * as away from "./machines/agents.ts";
+import { MATH_NOTE } from "./math.ts";
 import { LINUX } from "./os.ts";
 import { lookups } from "./sites.ts";
 import { describeTool } from "./tools.ts";
@@ -228,8 +229,9 @@ export class ClaudeDriver implements Driver {
         "--tools",
         "Read,Glob,Grep,Write,Edit,WebSearch,WebFetch",
         "--append-system-prompt",
-        PRIVATE_NOTE,
+        `${PRIVATE_NOTE}\n\n${MATH_NOTE}`,
       );
+    else args.push("--append-system-prompt", MATH_NOTE);
     const env = {
         ...accountEnv(a),
         // Without the variable a word like "@notes.txt" in the text would bring the content of that file with it.

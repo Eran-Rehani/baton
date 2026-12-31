@@ -126,6 +126,7 @@ it("every page fits the screen and offers nothing that only works on the Mac", a
     "Details",
     "Cross-check",
     "Hand off",
+    "Make a 3b1b video",
     "Find in this conversation",
     "Rename",
     "Pin",

@@ -24,6 +24,7 @@ that is always on can hold the sessions, if you like.
 | **Watch** | All sessions of all accounts in one list with their live state, also those that run in Terminal, with the commands and timers inside them |
 | **Drive** | Start, continue, steer, stop and branch sessions; approve commands and edits with the diff in view; change model, effort and permission level while an agent runs; go back to an earlier message in a copy |
 | **Coordinate** | Hand work to another agent. Have a result checked by another model family. Send one request to several agents, compare the answers and combine them. Let an agent start others for parts of its task, each in a separate copy if you like |
+| **Explain** | *Make a 3b1b video*: a conversation, or one answer in it, becomes a short animated film in the style of 3Blue1Brown, with formulas, curves from your data and a narrator. You approve the storyboard, another agent checks the facts, and the voice runs on your computer |
 | **Keep order** | Folders you drag sessions into, an archive, a bin, and several sessions merged into one that goes on with all of them |
 | **Schedule** | Send a message at a time, when an account's capacity resets, or after another session ends; once or on the days you choose |
 | **Look back** | The last hours of all agents on one line of time: who worked when, and what stood waiting for you. Full-text search, a summary of a session at a button, a history of what was done, suggestions of what to go on with; tokens and API-equivalent cost by day, project and model |

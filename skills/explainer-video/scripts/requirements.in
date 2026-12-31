@@ -1,0 +1,10 @@
+# Direct requirements. The exact versions of everything are in requirements.lock (made with: uv pip compile).
+manim
+# finds the Cairo library while pycairo is compiled
+pkgconf
+# voice (Kokoro, Apache 2.0) with word timings; English word model for its pronunciation step
+kokoro
+soundfile
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+# checks the spoken words by listening to them (MIT)
+faster-whisper

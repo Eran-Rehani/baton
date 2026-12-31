@@ -133,6 +133,38 @@ describe("history unit", () => {
     expect(md).toContain("claude-2:new");
   });
 
+  test("a History that is too long keeps every session: the oldest get one line each", () => {
+    const l = Array.from({ length: 60 }, (_, i): HistoryEntry => ({
+      uid: `claude-1:s${i}`,
+      title: `Session ${i}`,
+      account: "claude-1",
+      project: join(HOME, "proj"),
+      cwd: join(HOME, "proj"),
+      created: 1700000000000 - i * 1000,
+      updated: 1700000000000 - i * 1000,
+      summarizedAt: 1700000000000,
+      itemsCount: 4,
+      model: "opus",
+      ctxUsed: 0,
+      turns: 2,
+      status: i % 2 ? "done" : "open-next-steps",
+      done: "What was done. ".repeat(50),
+      open: `Left open in ${i}.`,
+      by: "Haiku · Claude 1",
+    }));
+    const all = renderHistoryMd(l),
+      md = renderHistoryMd(l, undefined, 25_000);
+    expect(renderHistoryMd(l, undefined, all.length + 100)).toBe(all);
+    expect(all).not.toContain("in short");
+    expect(md.length).toBeLessThan(25_100);
+    for (const e of l) expect(md).toContain(`\`${e.uid}\``);
+    const [full, short] = md.split("## Older sessions, in short");
+    expect(full).toContain("### ");
+    expect(full).toContain("Session 0\n");
+    expect(short).toMatch(/`claude-1:s58` .* \| open: Left open in 58\./);
+    expect(short).toMatch(/`claude-1:s59` .* \| done \| Session 59\n/);
+  });
+
   test("verification path checks block closed research paths, Baton data secrets, and paths outside HOME", async () => {
     expect(await runCheck({ type: "path_exists", path: "/etc/passwd" })).toContain("not allowed");
     expect(await runCheck({ type: "path_exists", path: join(HOME, "research/sealed-runs/out.h5") })).toContain("not allowed");

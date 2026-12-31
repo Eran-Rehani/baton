@@ -5,10 +5,12 @@ import { account, prefs } from "../config.ts";
 import { deliver } from "../away.ts";
 import type { Pass } from "../driver.ts";
 import * as hub from "../hub.ts";
+import { FILM_NOTE } from "../film.ts";
 import { queryForAgent as queryHistory } from "../history.ts";
 import { partsOf, pour, tick } from "../ideas.ts";
 import { keep } from "../notices.ts";
 import { opening } from "../lease.ts";
+import { MATH_NOTE } from "../math.ts";
 import * as paint from "../pictures/tool.ts";
 import { mayNote, onlyWith } from "../policy.ts";
 import * as team from "../team.ts";
@@ -41,6 +43,8 @@ const names = (acc: string) => doors(account(acc)).map((d) => `${d.slug} (${labe
 const intro = (p: Pass) =>
   [
     ...[opening(p.uid)].filter((x) => !!x),
+    // Claude Code hears it from its driver, also where it gets no door, and Codex writes TeX by itself. ACP has no other place for it.
+    ...(account(p.account)?.provider === "acp" ? [MATH_NOTE] : []),
     ...(team.mayLead(p.uid)
       ? [
           "OTHER AGENTS CAN WORK FOR YOU, at the same time as you: any of the user's accounts and models, the subscription you run on yourself as well as the others, another model family too, each at the effort you choose. " +
@@ -75,6 +79,7 @@ const intro = (p: Pass) =>
             'When one is finished, tick it off with "idea_done": only when all that it asks for is there and the round of tests that covers it has passed, not when its code is written. If it turns out later that it is not right, or the user says so, open it again with "done": false.',
         ]
       : []),
+    ...(team.simple(p.account) || hub.conf(p.uid).lead ? [] : [FILM_NOTE()].filter(Boolean)),
     ...(team.simple(p.account)
       ? []
       : [

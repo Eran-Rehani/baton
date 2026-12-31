@@ -1,11 +1,13 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Link, Session } from "../core/types.ts";
+import { filmed } from "../core/filmed.ts";
 import type { Changes } from "../core/git.ts";
 import { Badge, Btn, Empty, Marks, Menu, Ring, Seg, Skel, State, Steps, useOnce } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { CopyActs, CopyBar, CopyGone, copyTick } from "./Copies.tsx";
 import { base, model, num, project, statusWord, tilde, usd, when } from "./format.ts";
+import { FilmBar } from "./Film.tsx";
 import { FindBar, finding } from "./Find.tsx";
 import { Icon } from "./icons.tsx";
 import { Role } from "./Lease.tsx";
@@ -67,6 +69,7 @@ const KIND: Record<string, [string, string]> = {
   merge: ["Merged into", "Merged from"],
   synthesis: ["Combined in", "Combines"],
   ensemble: ["Compared with", "Compared with"],
+  film: ["Video made in", "A video about"],
   team: ["", "Works for"],
 };
 /** Between two halves of a page. */
@@ -190,6 +193,7 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
       return i ? [{ i, n: k + 1 }] : [];
     }),
     busy = s.status === "working" || s.status === "waiting",
+    isFilm = !!filmed(links.value, uid),
     recap = recapOf(uid);
   const openTerm = () => openCliTerminal({ uid });
   const details = () => (two || narrow.value ? (modal.value = { m: "details", uid }) : (inspector.value = !inspector.value));
@@ -310,6 +314,14 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
                   title="Hand off to another agent or a new session"
                   onClick={() => (modal.value = { m: "handoff", uid })}
                 />
+                {!isFilm && (
+                  <Btn
+                    kind="quiet"
+                    icon="film"
+                    title="Make this conversation into a 3b1b video"
+                    onClick={() => (modal.value = { m: "film", uid })}
+                  />
+                )}
               </>
             )}
             <Menu
@@ -326,6 +338,9 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
                       (isPhone || two) && { label: "Details", icon: "info", run: details },
                       (isPhone || two) && { label: "Cross-check", icon: "shield", run: () => (modal.value = { m: "check", uid }) },
                       (isPhone || two) && { label: "Hand off", icon: "handoff", run: () => (modal.value = { m: "handoff", uid }) },
+                      mayAct.value &&
+                        !isFilm &&
+                        (isPhone || two) && { label: "Make a 3b1b video", icon: "film", run: () => (modal.value = { m: "film", uid }) },
                       (isPhone || two) && "-",
                       !isPhone && !two && { label: "Show another session beside it", icon: "columns", run: () => commands.split() },
                       { label: "Find in this conversation", icon: "search", run: () => (finding.value = uid) },
@@ -499,6 +514,7 @@ export function Pane({ uid, two, head }: { uid: string; two: boolean; head?: Com
       )}
       <TeamStrip s={s} />
       <JobStrip s={s} />
+      <FilmBar key={"film" + uid} s={s} />
       {s.copy && !s.copy.gone && !isPhone && <CopyBar key={"copy" + uid} s={s} />}
       {s.copy?.gone ? <CopyGone s={s} /> : mayAct.value && <Composer key={uid} s={s} quiet={!mine} />}
       {terminal.value && mine && !isPhone && !head && !s.private && (

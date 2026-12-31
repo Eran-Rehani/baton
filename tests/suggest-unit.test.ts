@@ -73,6 +73,9 @@ describe("what was suggested before", () => {
     const a = idea("Measure how fast the window opens", { area: "Baton app" });
     before.remember([a]);
     expect(why(idea("Warn when a subscription runs out", { area: "Baton" }))).toContain('the area "Baton" is covered');
+    // Only that: it may still fill a place that nothing else takes. The same idea may not.
+    expect(refuse(idea("Warn when a subscription runs out", { area: "Baton" }), before.past(), () => 0, []).near).toBe(true);
+    expect(refuse(idea("Measure how fast the window opens"), before.past(), () => 0, []).near).toBeUndefined();
     expect(why(idea("Sort the scanned letters", { area: "genealogy app" }))).toBeUndefined();
     before.mark(a.id, "started");
     expect(why(idea("Warn when a subscription runs out", { area: "Baton" }))).toContain("started");

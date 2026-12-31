@@ -117,6 +117,15 @@ What you ask for in the pink field, and the pictures, go between this Mac and yo
 - **On the PC** Baton starts servers with your own scripts, ends only processes that it has started (known by number and start time), and deletes
   only its own files, in folders named `baton`. A small watch that ends with the server stops it if this Mac disappears.
 
+## Videos
+
+- **What is fetched** for *Make a 3b1b video* comes from GitHub (Python, by uv), PyPI, CTAN and Hugging Face, most of it in fixed versions, and the large models with
+  their checksums. It goes into one folder of Baton's own, after you clicked, and runs nothing outside of it. Nothing is installed in the system.
+- **Making a video sends nothing anywhere** except to the agent that makes it. The voice and the speech recognizer run on this Mac.
+- The session that makes it can read in the folder of the conversation, and is told to change nothing there. Its level of permission is what you
+  choose in the sheet. An account that is kept apart gets the essence of the conversation, as with a hand-off, and never the full record.
+- A paired phone may begin a video and watch those of your sessions. It gets the film and its captions, and no other file of that folder.
+
 ## Agents that start agents
 An agent can let others work for it, on any of your accounts. That gives it no more rights:
 

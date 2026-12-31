@@ -5,6 +5,7 @@ import * as hub from "./hub.ts";
 import { beginQuota, live } from "./quota.ts";
 import { beginRelay } from "./relay.ts";
 import { beginOverview } from "./overview.ts";
+import { beginFilm, settingUp, stopSetup } from "./film.ts";
 import { beginRecap } from "./recap.ts";
 import { beginHistory } from "./history.ts";
 import { beginNames } from "./names.ts";
@@ -127,6 +128,9 @@ beforeEnd(async () => {
   await sweepPrivate();
 });
 beginRelay();
+beginFilm();
+keepWhile(settingUp);
+beforeEnd(stopSetup);
 beginRecap();
 beginOverview();
 beginNames();

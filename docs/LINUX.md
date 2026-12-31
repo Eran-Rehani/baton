@@ -34,6 +34,8 @@ your shell, also those of npm, nvm and Bun. After installing one, open Baton aga
   Code's own sandbox, which Ubuntu does not let start, is not needed for it. Nothing has to be set up.
 - **Local models at *Auto*.** Commands that only read run without a question. One that writes asks, because Linux cannot keep it from places like
   `.git/hooks`. The tools for files work as on a Mac.
+- **Videos** are in `~/Videos/Baton`. What they need from the system: `sudo apt install texlive-latex-extra texlive-fonts-recommended lmodern dvisvgm ffmpeg
+  build-essential pkg-config libcairo2-dev libpango1.0-dev python3-venv curl`. The sheet says which of them are missing. This part is new and was tried on a Mac only.
 - **Not there:** panels above other programs (*Keep in view*), bringing the terminal of a session to the front, and leading a second computer from this window.
 
 In a terminal, `baton core notify --title "Done"` tells you something from a script, on the screen and on your phone.
@@ -47,10 +49,12 @@ orders, once: `sudo tailscale set --operator=$USER`. The rest is in *Settings �
 
 - **The window stays empty**, mostly with NVIDIA: `baton --safe-graphics`.
 - **An agent is "not installed"**: does `which claude` find it in a new terminal? Then open Baton again.
-- **Commands of Codex fail** with `bwrap: … Operation not permitted`, on Ubuntu 24.04. Codex brings a sandbox of its own, and Ubuntu lets only programs
+- **Commands of Codex fail** with `bwrap: … Operation not permitted`, on Ubuntu 24.04 only: 22.04 does not need this, and from 25.10 on Ubuntu brings
+  the file itself, so that the second command ends with "No such file". Codex brings a sandbox of its own, and Ubuntu lets only programs
   start one that it knows. OpenAI's way, once; AppArmor stays switched on. Until then Codex does not review, because nothing would keep it from writing.
 
   ```sh
+  sudo apt update
   sudo apt install bubblewrap apparmor-profiles
   sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
   sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict

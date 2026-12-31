@@ -132,6 +132,6 @@ export function told(l = past()): string {
   return [
     "# Suggested before (do not suggest these again, in no other words either)",
     ...shown.map(line),
-    ...(areas.length ? ["", "## Areas that are covered: every new idea has to come from another one", ...areas.map((a) => `- ${a}`)] : []),
+    ...(areas.length ? ["", "## Areas that are covered: take new ideas from others first", ...areas.map((a) => `- ${a}`)] : []),
   ].join("\n");
 }

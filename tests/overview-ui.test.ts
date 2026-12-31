@@ -11,7 +11,7 @@ beforeAll(async () => {
   await up();
   await call("prefs", { reserve: {} });
   for (const account of ["claude-1", "claude-2"]) await call("caps", { account, force: true });
-  a = await start("claude-1", "Check the solver WAITS(Send the draft of the long chapter about collision rates to Dana)");
+  a = await start("claude-1", "Check the solver WAITS(Send the draft of the long chapter about rainfall totals to Dana)");
   await idle(a);
   const asks = await start("claude-2", "question about the sails");
   await until(() => S.get(asks)?.pending.length);
@@ -25,12 +25,12 @@ it("one click opens the page and fills it, and nothing can be ticked off there",
     (await U(() => $('.side-t button[title="Summary of recent sessions"]'))).click();
     await U(() => $(".ovw"));
     R.waitsAtOnce = $$(".ovw-w .td").length;
-    await U(() => $$(".ovw li").length > 1);
+    await U(() => $(".ovw-p"));
     await U(() => $$(".ovw-w .td").some((x) => x.textContent.includes("Send the draft")));
     R.order = !!($(".ovw").compareDocumentPosition($(".ovw-w")) & Node.DOCUMENT_POSITION_FOLLOWING);
     R.ticks = $$(".ovw-w .td-tick, .ovw-w [title=Dismiss], .ovw-w button.td-due").length;
     R.lines = $$(".ovw-w .td b").map((x) => x.textContent);
-    R.found = $$(".ovw li").map((x) => x.textContent).filter((x) => x.includes("Check the solver")).length;
+    R.found = $(".ovw-p .md").textContent.includes("Check the solver");
     R.fits = document.documentElement.scrollWidth <= innerWidth;
     await W(500);
     `,
@@ -39,38 +39,26 @@ it("one click opens the page and fills it, and nothing can be ticked off there",
   expect(r.waitsAtOnce).toBeGreaterThan(0);
   expect(r.order).toBe(true);
   expect(r.ticks).toBe(0);
-  expect(r.lines).toContain("Send the draft of the long chapter about collision rates to Dana");
+  expect(r.lines).toContain("Send the draft of the long chapter about rainfall totals to Dana");
   expect(r.lines.some((x: string) => x.includes("bank"))).toBe(false);
-  expect(r.found).toBe(1);
+  expect(r.found).toBe(true);
   expect(r.fits).toBe(true);
 }, 25000);
 
-it("the next look marks what has changed", async () => {
+it("a session under the paragraph leads there", async () => {
   await say(a, "And the next step");
   const r = await ui(
     `
     (await U(() => $('.side-t button[title="Summary of recent sessions"]'))).click();
-    const mine = () => $$(".ovw li").find((x) => x.textContent.includes("Check the solver"));
-    await U(() => mine()?.classList.contains("ovw-new"));
-    R.marked = $$(".ovw-new").length;
-    R.all = $$(".ovw li").length;
+    const mine = await U(() => $$(".ovw-s button").find((x) => x.textContent.includes("Check the solver")));
     await W(500);
+    mine.click();
+    await U(() => $$(".turn").length > 0);
+    R.opened = $(".view").textContent.includes("And the next step");
     `,
     "overview-again",
     "dark",
   );
-  expect(r.marked).toBe(1);
-  expect(r.all).toBeGreaterThan(1);
-}, 25000);
-
-it("a finding leads to its session", async () => {
-  const r = await ui(`
-    (await U(() => $('.side-t button[title="Summary of recent sessions"]'))).click();
-    const mine = await U(() => $$(".ovw li").find((x) => x.textContent.includes("Check the solver")));
-    $("button", mine).click();
-    await U(() => $$(".turn").length > 0);
-    R.opened = $(".view").textContent.includes("And the next step");
-  `);
   expect(r.opened).toBe(true);
 }, 25000);
 

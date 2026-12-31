@@ -84,6 +84,19 @@
 .ag.best small { color: var(--accent); font-weight: 550; }
 .ag.no { opacity: 0.42; }
 .cfgs { display: grid; gap: 4px; }
+
+/* a video of a conversation */
+.vid-o { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; align-items: center; justify-items: start; }
+.vid-o > span { color: var(--ink2); }
+.vid-t { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; border-radius: 13px; background: var(--raise); box-shadow: inset 0 0 0 0.5px var(--line2); color: var(--ink2); }
+.vid-t > .ic, .vid-t > .spin { flex: none; margin-top: 3px; }
+.vid-t > div, .vid-t > p { flex: 1; min-width: 0; margin: 0; line-height: 1.5; }
+.vid-t p { margin: 0; }
+.vid-t ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 5px; }
+.vid-t li { display: flex; flex-wrap: wrap; gap: 4px 9px; align-items: center; }
+.vid-t li b { font-weight: 600; }
+.vid-t code { min-width: 0; font: 11.5px/1.5 var(--mono); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.vid { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; background: #14171c; }
 .cfg { gap: 3px; margin-left: -6px; }
 .cfg .badge { margin: 0 4px 0 6px; }
 

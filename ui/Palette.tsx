@@ -143,6 +143,13 @@ export function Palette() {
             () => (modal.value = { m: "handoff", uid: cur.uid }),
             "Another agent, or a new session of the same one, goes on from a hand-over.",
           ],
+          [
+            "Make a 3b1b video",
+            "film",
+            "",
+            () => (modal.value = { m: "film", uid: cur.uid }),
+            "This conversation as a short animated film in the style of 3Blue1Brown, with a narrator.",
+          ],
           ...(accounts.value.find((a) => a.id === cur.account)?.terminal
             ? [
                 [

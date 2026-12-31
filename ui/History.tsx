@@ -408,8 +408,8 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
           )}
           {sg.state === "ok" && sg.added === 0 && (
             <div class="sg-none">
-              Nothing new this time. Baton leaves out what you have seen, areas that your list already covers, and ideas without anything in
-              your sessions to back them.
+              Nothing new this time. Baton has asked for more, and leaves out what you have seen and ideas without anything in your sessions
+              to back them.
             </div>
           )}
           {sg.state === "idle" && !sg.continue.length && !sg.fresh.length && (
