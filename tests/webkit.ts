@@ -4,6 +4,7 @@ import { test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { TOKEN, home, portOf } from "./harness.ts";
+import { SLOW } from "./slow.ts";
 
 const LINUX = process.platform === "linux",
   root = join(import.meta.dir, "..");
@@ -11,14 +12,20 @@ const LINUX = process.platform === "linux",
 export const app = join(root, LINUX ? "shell/linux/snapshot.py" : "dist/Baton.app/Contents/MacOS/Baton");
 export const shows =
   existsSync(app) && (!LINUX || (existsSync(join(root, "dist/ui/app.js")) && !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)));
-export const it = shows ? test : test.skip;
+type Case = (name: string, f: () => Promise<unknown>, ms?: number) => void;
+const longer =
+  (t: (name: string, f: () => Promise<void>, ms: number) => void): Case =>
+  (name, f, ms = 20_000) =>
+    (shows ? t : test.skip)(name, f as () => Promise<void>, ms * SLOW);
+/** `concurrent`: several pages at the same time, but one after the other where drawing one is work enough. */
+export const it = Object.assign(longer(test), { concurrent: longer(SLOW > 1 ? test : test.concurrent) });
 /** Small helpers available to every script below: find, wait, type, press. */
 const LIB = `
 const W = (ms) => new Promise((r) => setTimeout(r, ms));
 // What goes away leaves a copy of itself behind that fades for a quarter of a second (useLeaving in ui/look.ts). Nobody can press anything in it.
 const $$ = (q, r = document) => [...r.querySelectorAll(q)].filter((e) => !e.closest("[inert]"));
 const $ = (q, r = document) => $$(q, r)[0] || null;
-const U = async (f, m = 7000) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(20); } };
+const U = async (f, m = 7000) => { m *= ${SLOW}; const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(20); } };
 const V = (e, v) => { const p = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(p.prototype, "value").set.call(e, v); e.setSelectionRange(v.length, v.length); e.dispatchEvent(new Event("input", { bubbles: true })); };
 const K = (e, key, o = {}) => e.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...o }));
 const B = (t, r = document) => $$("button", r).find((b) => b.textContent.trim().startsWith(t));

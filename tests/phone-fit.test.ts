@@ -13,6 +13,7 @@ import { proxy, type Proxied } from "./phone-proxy.ts";
 import { it, ui } from "./webkit.ts";
 
 let comfy: FakeComfy, px: Proxied;
+extra.BATON_FILM_NEEDS = ""; // whatever this computer has
 beforeAll(async () => {
   comfy = startComfy();
   pcAt(home).set((x) => void (x.real[8188] = comfy.port));

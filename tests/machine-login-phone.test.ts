@@ -8,6 +8,7 @@ import { fakeSsh } from "./fake-ssh.ts";
 import { call, data, down, events, extra, home, until, up } from "./harness.ts";
 import { NAME, OWNER, PORT, network, pair, phone, said } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
+import { SLOW } from "./slow.ts";
 import { app, shows } from "./webkit.ts";
 
 const uiTest = shows ? test : test.skip,
@@ -132,7 +133,7 @@ const LIB = `
 const W = (ms) => new Promise((r) => setTimeout(r, ms));
 const $ = (q, r = document) => r.querySelector(q);
 const $$ = (q, r = document) => [...r.querySelectorAll(q)];
-const U = async (f, m = 8000) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(25); } };
+const U = async (f, m = 8000) => { m *= ${SLOW}; const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(25); } };
 const V = (e, v) => { const p = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(p.prototype, "value").set.call(e, v); e.dispatchEvent(new Event("input", { bubbles: true })); };
 const B = (t, r = document) => $$("button", r).find((b) => b.textContent.trim().includes(t));
 const txt = (q) => $(q)?.textContent || "";

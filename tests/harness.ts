@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeHome } from "./home.ts";
+import { SLOW } from "./slow.ts";
 export const home = realpathSync(mkdtempSync(join(tmpdir(), "baton-live-"))),
   data = join(home, "Library/Application Support/Baton"),
   h = makeHome(home, process.execPath, { fakeClaude: true }),
@@ -22,6 +23,7 @@ export const call = (m: string, p: any = {}) =>
       ws.send(JSON.stringify({ id: n, m, p }));
     }),
   until = async <T>(f: () => T, ms = 6000): Promise<NonNullable<T>> => {
+    ms *= SLOW;
     const t = Date.now();
     for (;;) {
       const r = f();
@@ -38,6 +40,7 @@ export const idle = (u: string) => until(() => S.get(u)?.status === "idle" && S.
     return has(u, answer);
   },
   has = async (u: string, text: string, ms = 6000) => {
+    ms *= SLOW;
     const t = Date.now();
     for (;;) {
       const it = await items(u);

@@ -113,8 +113,9 @@ export function state(): FilmTools {
 const tell = () => hub.emit({ t: "film", film: state() });
 /** The programs of the system that are not there. */
 async function needs() {
-  const r = await run(["/bin/bash", join(lay(tools()), "scripts/needs.sh")], { timeout: 15_000 });
-  missing = r.out
+  // In tests it is said what is missing: whether this computer has LaTeX is nothing that they could rely on.
+  const out = process.env.BATON_FILM_NEEDS ?? (await run(["/bin/bash", join(lay(tools()), "scripts/needs.sh")], { timeout: 15_000 })).out;
+  missing = out
     .split("\n")
     .filter((l) => l.includes("\t"))
     .map((l) => ({ what: l.split("\t")[0], how: l.split("\t")[1] }));

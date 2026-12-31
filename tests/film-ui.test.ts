@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { copyFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MLX, filmFolder } from "../core/os.ts";
-import { S, call, data, down, home, idle, start, up } from "./harness.ts";
+import { S, call, data, down, extra, home, idle, start, up } from "./harness.ts";
 import { it, ui } from "./webkit.ts";
 
 const put = (f: string, s = "x") => {
@@ -13,6 +13,7 @@ const put = (f: string, s = "x") => {
   open = (uid: string) => `baton.command("open", ${JSON.stringify(uid)}); await U(() => $$(".turn").length > 0);`,
   /** A real film, if there is one: BATON_FILM=<file.mp4>. Then it is also played. */ real = process.env.BATON_FILM;
 let uid = "";
+extra.BATON_FILM_NEEDS = ""; // a computer with LaTeX and ffmpeg
 beforeAll(async () => {
   await up();
   await call("prefs", { reserve: {} });

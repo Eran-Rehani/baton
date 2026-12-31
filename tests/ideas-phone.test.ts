@@ -6,6 +6,7 @@ import { sorterOn } from "./fake-sorter.ts";
 import { S, call, data, down, extra, home, th, until, up } from "./harness.ts";
 import { NAME, OWNER, PORT, network, pair, phone, said } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
+import { SLOW } from "./slow.ts";
 import { app, shows } from "./webkit.ts";
 
 const it = shows ? test : test.skip;
@@ -112,7 +113,7 @@ const LIB = `
 const W = (ms) => new Promise((r) => setTimeout(r, ms));
 const $ = (q, r = document) => r.querySelector(q);
 const $$ = (q, r = document) => [...r.querySelectorAll(q)];
-const U = async (f, m = 7000) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(20); } };
+const U = async (f, m = 7000) => { m *= ${SLOW}; const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(20); } };
 const V = (e, v) => { const p = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(p.prototype, "value").set.call(e, v); e.dispatchEvent(new Event("input", { bubbles: true })); };
 const B = (t, r = document) => $$("button", r).find((b) => b.textContent.trim().startsWith(t));
 const txt = (q) => $(q)?.textContent || "";

@@ -82,7 +82,7 @@ it("names the installed commit, and only a build that has more than that as read
 }, 30_000);
 
 it("names the agent for which an installer waits, and cancels it", async () => {
-  const u = await start("claude-1", "steerable");
+  const u = await start("claude-1", "long, long"); // half a minute, or until it is stopped
   await until(() => S.get(u)?.status === "working");
   waits(c);
   await ui(`${READ} await U(() => $(".upd-w")); $(".upd").scrollIntoView();`, "updates-waiting");

@@ -97,6 +97,6 @@ win.add(view)
 win.show_all()
 view.grab_focus()
 view.load_uri(a[2])
-once(40000, late)
+once(int(40000 * max(1.0, float(os.environ.get("SLOW") or 1))), late)  # tests/slow.ts
 Gtk.main()
 sys.exit(state.get("code", 1))

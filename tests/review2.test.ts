@@ -4,6 +4,7 @@ import { appendFileSync, cpSync, mkdirSync, readFileSync, realpathSync, rmSync, 
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { S, TOKEN, call, data, down, h, home, idle, items, portOf, start, th, until, up } from "./harness.ts";
+import { SLOW } from "./slow.ts";
 import { app, shows } from "./webkit.ts";
 
 const slug = (dir: string, cwd: string) => join(home, dir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
@@ -120,7 +121,7 @@ test("an image path from a client is not read from disk", async () => {
     mkdirSync(fresh, { recursive: true });
     const js = `
     const W = (ms) => new Promise((r) => setTimeout(r, ms)), $ = (q) => document.querySelector(q), $$ = (q) => [...document.querySelectorAll(q)], R = {};
-    const U = async (f, m = 7000) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(20); } };
+    const U = async (f, m = 7000) => { m *= ${SLOW}; const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > m) throw new Error("timeout " + f); await W(20); } };
     const V = (e, v) => { const p = e.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(p.prototype, "value").set.call(e, v); e.setSelectionRange(v.length, v.length); e.dispatchEvent(new Event("input", { bubbles: true })); };
     const K = (e, key, o = {}) => e.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...o }));
     baton.command("open", "${u}");

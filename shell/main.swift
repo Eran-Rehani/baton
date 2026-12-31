@@ -1806,7 +1806,8 @@ final class Snap: NSObject, WKNavigationDelegate {
         win.contentView = web
         win.orderFrontRegardless()
         web.load(URLRequest(url: page))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
+        // SLOW: tests/slow.ts
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40 * max(1, Double(ProcessInfo.processInfo.environment["SLOW"] ?? "") ?? 1)) {
             print("snapshot timeout")
             exit(2)
         }

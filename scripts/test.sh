@@ -1,5 +1,5 @@
 #!/bin/bash
-# All tests, each file in its own process, several at a time. No model, no network, no real account. Usage: test.sh [name …], JOBS=8 test.sh, AGAIN=1 test.sh
+# All tests, each file in its own process, several at a time. No model, no network, no real account. Usage: test.sh [name …], JOBS=8 test.sh, AGAIN=1 test.sh, SLOW=3 test.sh (tests/slow.ts)
 # On Linux: apt install xvfb python3-gi-cairo, besides what the window needs. The pages are shown on a screen that nobody sees.
 cd "$(dirname "$0")/.." || exit 1
 . scripts/env.sh
@@ -17,12 +17,14 @@ if [ "$(uname)" = Linux ]; then
   trap '[ -z "$SCREEN" ] || kill "$SCREEN" 2>/dev/null; rm -rf "$TMPDIR"' EXIT
   if command -v Xvfb >/dev/null; then
     # Not with xvfb-run: a function that bash has exported does not get through it.
-    Xvfb -displayfd 8 -screen 0 1600x1200x24 8>"$T/screen" >/dev/null 2>&1 &
+    Xvfb -displayfd 8 -screen 0 1600x1200x24 8>"$T/screen" >"$T/xvfb" 2>&1 &
     SCREEN=$!
-    for _ in $(seq 50); do
-      [ ! -s "$T/screen" ] || break
+    # A computer that has just begun may take its time. Without a screen every page would fail, and nobody would know why (GitHub, 1 Jan 2027).
+    for _ in $(seq 600); do
+      if [ -s "$T/screen" ] || ! kill -0 "$SCREEN" 2>/dev/null; then break; fi
       sleep 0.1
     done
+    [ -s "$T/screen" ] || { echo "Xvfb gave no screen, so nothing was tested:"; tail -5 "$T/xvfb"; exit 1; }
     export DISPLAY=":$(cat "$T/screen")"
     unset WAYLAND_DISPLAY
   else
@@ -37,7 +39,7 @@ FILES=("${FILES[@]##*/}")
 for m in $MAC; do FILES=("${FILES[@]/#$m.test.ts/}"); done
 FILES=($(printf '%s\n' "${FILES[@]}"))
 one() {
-  "$BUN" test --timeout 20000 "tests/$1" >"$T/$1" 2>&1
+  "$BUN" test --timeout $((20000 * ${SLOW:-1})) "tests/$1" >"$T/$1" 2>&1
   echo $? >"$T/$1.rc"
 }
 export -f one
