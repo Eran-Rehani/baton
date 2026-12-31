@@ -389,6 +389,8 @@ export interface Prefs {
     sites: string[];
   };
   /** Session History & Suggestions settings (history.ts, suggest.ts). */ history: HistoryPrefs;
+  /** Background tasks (Recap, Overview, History, Suggestions, session names): allow non-Claude agents, or pin one account/model. */
+  background?: BackgroundPrefs;
   /** Pictures that are made on the owner's PC (pictures/). */ pictures: PicPrefs;
   allowMetered: boolean;
   /** Baton asks GitHub once a day for a newer version. */ newVersions: boolean;
@@ -480,6 +482,12 @@ export interface SleepState {
   items: SleepItem[];
   overdueReminders?: number;
   summary?: string;
+}
+
+export interface BackgroundPrefs {
+  /** Allow non-Claude agents for background tasks (Recap, Overview, History, Suggestions, session names). */ other: boolean;
+  /** Optional pinned account id when `other` is on; unset means automatic (Claude first, then Codex). */ account?: string;
+  /** Optional pinned model id for `account`; unset picks by task tier. */ model?: string;
 }
 
 export interface HistoryPrefs {

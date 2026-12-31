@@ -3,13 +3,16 @@
 // The list grows from the top until the owner starts or deletes what is on it.
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { ContinueSuggestion, FreshSuggestion, HistoryEntry, SuggestScope } from "../core/types.ts";
-import { Badge, Btn, Info, Seg, Toggle } from "./bits.tsx";
+import { Badge, Btn, Info, Menu, Seg, Toggle } from "./bits.tsx";
 import { Sheet } from "./Dialogs.tsx";
 import { ago, plural, project, tilde } from "./format.ts";
 import { Icon } from "./icons.tsx";
 import { TakesLine } from "./Takes.tsx";
 import {
+  acc,
+  accounts,
   act,
+  caps,
   dismissSuggestion,
   go,
   guarded,
@@ -553,10 +556,105 @@ export function SuggestSheet({ tab: initTab = "suggest" }: { tab?: "suggest" | "
   );
 }
 
+/** Settings section allowing non-Claude agents for background tasks (Recap, Overview, History, Suggestions, session names). */
+export function BackgroundSettings() {
+  const p = prefs.value!,
+    bg = p.background || { other: false },
+    set = (x: Partial<typeof bg>) => act(rpc("prefs", { background: x })),
+    eligible = accounts.value.filter(
+      (a) =>
+        a.enabled &&
+        a.installed &&
+        ["claude", "codex", "acp"].includes(a.provider) &&
+        a.group === "personal" &&
+        (!a.seat || !!p.unasked?.[a.id]),
+    ),
+    picked = bg.account ? acc(bg.account) : undefined,
+    modelName =
+      picked && bg.model ? caps.value[picked.id]?.models.find((m) => m.id === bg.model)?.name || bg.model : undefined,
+    label = bg.account
+      ? picked
+        ? `${picked.label}${modelName ? `, ${modelName}` : " (auto model)"}`
+        : bg.account
+      : "Automatic";
+
+  useEffect(() => {
+    if (!bg.other) return;
+    for (const a of eligible) {
+      if (!caps.value[a.id]?.models?.length) rpc("caps", { account: a.id }).catch(() => {});
+    }
+  }, [bg.other]);
+
+  return (
+    <section>
+      <h2>
+        Background tasks
+        <Info>
+          Applies to session summaries (Recap), Overview, History, Suggestions, and automatic session names. Ideas has its own selector
+          above. Off keeps these tasks on Claude only; on allows Codex automatically when no Claude account is available, or lets you pin
+          one account and model.
+        </Info>
+      </h2>
+      <Toggle
+        label="Allow non-Claude agents"
+        sub="Use Codex when no Claude account is available, or choose a specific account below"
+        on={!!bg.other}
+        set={(v) => set({ ...bg, other: v })}
+      />
+      {bg.other && (
+        <div class="toggle">
+          <span>
+            <b>Agent for background tasks</b>
+            <small class={picked?.provider === "acp" ? "need-t" : ""}>
+              {picked?.provider === "acp"
+                ? "ACP agents cannot disable tools in advance. Baton stops the run if one is tried, and deletes the temporary chat only if supported."
+                : "Automatic prefers Claude, then Codex (soonest-expiring quota first). Institutional accounts still need permission under Safety."}
+            </small>
+          </span>
+          <Menu
+            button={
+              <button type="button" class="chip big">
+                {label}
+                <Icon n="down" s={10} />
+              </button>
+            }
+            items={() => [
+              {
+                label: "Automatic",
+                sub: "Claude first, then Codex",
+                on: !bg.account,
+                run: () => set({ other: true }),
+              },
+              ...eligible.flatMap((a) => {
+                const l = (caps.value[a.id]?.models || []).filter((m) => !m.metered && !(a.provider === "claude" && m.id === "default"));
+                return [
+                  { label: a.label, head: true },
+                  {
+                    label: "Auto model",
+                    sub: a.provider === "acp" ? "ACP: cannot disable tools in advance" : "Matches task tier",
+                    on: bg.account === a.id && !bg.model,
+                    run: () => set({ other: true, account: a.id }),
+                  },
+                  ...l.map((m) => ({
+                    label: m.name,
+                    on: bg.account === a.id && bg.model === m.id,
+                    run: () => set({ other: true, account: a.id, model: m.id }),
+                  })),
+                ];
+              }),
+            ]}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Settings section for History auto-updates and consistent Claude model choices. */
 export function HistorySettings() {
   const p = prefs.value!,
     hp = p.history || { auto: true, quietMin: 60, sweepModel: "sonnet", suggestModel: "sonnet", names: true },
+    other = !!p.background?.other,
     hs = historyState.value,
     set = (x: Partial<typeof hp>) => act(rpc("prefs", { history: { ...hp, ...x } }));
 
@@ -566,8 +664,8 @@ export function HistorySettings() {
         History &amp; Suggestions
         <Info>
           Keeps one unified HISTORY.md log of past sessions (used by Suggestions and available to agents through Baton's history tool).
-          Always uses the same Claude model, on whichever subscription's quota expires first. Claude Work takes part only if you allow that
-          under Safety.
+          Uses the same Claude model by default, on whichever subscription's quota expires first. Claude Work takes part only if you allow
+          that under Safety.
         </Info>
       </h2>
       <Toggle
@@ -585,7 +683,11 @@ export function HistorySettings() {
       <div class="toggle">
         <span>
           <b>Model for History sweeps</b>
-          <small>Consistent across Claude 1 &amp; Claude 2 (soonest-expiring quota first)</small>
+          <small>
+            {other
+              ? "Used for Claude accounts; other agents match this tier unless a model is pinned above"
+              : "Consistent across Claude 1 & Claude 2 (soonest-expiring quota first)"}
+          </small>
         </span>
         <Seg
           value={hp.sweepModel}
@@ -599,7 +701,11 @@ export function HistorySettings() {
       <div class="toggle">
         <span>
           <b>Model for Suggestions</b>
-          <small>Reads History and verifies top candidates across Claude 1 &amp; Claude 2</small>
+          <small>
+            {other
+              ? "Used for Claude accounts; other agents match this tier unless a model is pinned above"
+              : "Reads History and verifies top candidates across Claude 1 & Claude 2"}
+          </small>
         </span>
         <Seg
           value={hp.suggestModel}

@@ -381,15 +381,24 @@ if (import.meta.main) {
         }
         case "session/list":
           return ok({ sessions: kept });
-        case "session/prompt":
+        case "session/prompt": {
+          const raw = p.prompt.map((x: any) => x.text || "").join("");
+          const cut = raw.indexOf("\n\n---\n\n");
+          const tail = cut >= 0 ? raw.slice(cut + 7) : raw;
+          const msg = /^(SESSION STATE:|HISTORY ENTRY REQUEST|OVERVIEW REQUEST|SUGGESTION REQUEST|NAME THIS SESSION|NAME PAST SESSIONS)/.test(
+            tail,
+          )
+            ? tail
+            : raw;
           say("session/update", {
             sessionId: p.sessionId,
             update: {
               sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: answer(p.prompt.map((x: any) => x.text || "").join("")) },
+              content: { type: "text", text: answer(msg) },
             },
           });
           return ok({ stopReason: "end_turn" });
+        }
         default:
           return ok(m.method === "session/set_config_option" ? { configOptions: config } : { data: [] });
       }
