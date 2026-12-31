@@ -7,6 +7,7 @@ import { call, down, extra, has, home, start, th, until, up } from "./harness.ts
 import { NAME, OWNER, PORT, network, pair, phone, said } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
 import { it, ui } from "./webkit.ts";
+import { SLOW } from "./slow.ts";
 
 let comfy: FakeComfy, p: Awaited<ReturnType<typeof phone>>, eye: Awaited<ReturnType<typeof phone>>, px: Proxied, only: Proxied;
 let u = "";
@@ -38,7 +39,7 @@ const done = async (n: number) => {
   for (;;) {
     const x = (await call("pictures", { uid: u })).find((y: any) => y.n === n);
     if (x?.state === "ok") return x;
-    if (Date.now() - t > 9000) throw new Error(JSON.stringify(x));
+    if (Date.now() - t > 9000 * SLOW) throw new Error(JSON.stringify(x));
     await Bun.sleep(25);
   }
 };

@@ -10,6 +10,7 @@ import { fakeSsh } from "./fake-ssh.ts";
 import { S, call, down, extra, has, home, start, th, until, up } from "./harness.ts";
 import { NAME, OWNER, PORT, network, pair } from "./phone-client.ts";
 import { proxy, type Proxied } from "./phone-proxy.ts";
+import { SLOW } from "./slow.ts";
 import { it, ui } from "./webkit.ts";
 
 let comfy: FakeComfy, px: Proxied;
@@ -59,7 +60,7 @@ if (IN.some(Boolean)) for (const s of document.styleSheets) fill(s.cssRules);
 Object.assign(R, { off: [], main: [], seen: 0 });
 /** The clock of a hidden page soon ticks once a second only. A message to itself arrives at once. */
 const mail = new MessageChannel(), hop = () => new Promise((r) => { mail.port1.onmessage = r; mail.port2.postMessage(0); });
-const till = async (f) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > 9000) throw new Error("timeout " + f); await hop(); } };
+const till = async (f) => { const t = Date.now(); for (;;) { let v; try { v = f(); } catch {} if (v) return v; if (Date.now() - t > ${9000 * SLOW}) throw new Error("timeout " + f); await hop(); } };
 const nap = (ms) => { const t = Date.now() + ms; return till(() => Date.now() > t); };
 /** On the Mac some things come out under the pointer. Here nobody finds them, and whoever touches them by accident does what they do. */
 const unseen = (e) => { for (let p = e; p && p !== document.body; p = p.parentElement) { const s = getComputedStyle(p); if (s.visibility === "hidden" || s.pointerEvents === "none") return false; if (s.opacity === "0") return true; } return false; };
@@ -179,17 +180,24 @@ const seen = {
   chatReadable: true,
 };
 
+/** All at once, or one after the other where drawing a single one is work enough. */
+async function each<T>(l: (() => Promise<T>)[]): Promise<T[]> {
+  if (SLOW === 1) return Promise.all(l.map((f) => f()));
+  const out: T[] = [];
+  for (const f of l) out.push(await f());
+  return out;
+}
 it("upright, from the narrowest to the widest", async () => {
   const sizes = ["320x568", "375x667", "393x852", "440x956"],
-    all = await Promise.all(sizes.map((size) => ui(LOOK([0, 0, 34, 0]) + WALK, { url: px.url + "/", size, name: `phone-fit-${size}` })));
+    all = await each(sizes.map((size) => () => ui(LOOK([0, 0, 34, 0]) + WALK, { url: px.url + "/", size, name: `phone-fit-${size}` })));
   expect(Object.fromEntries(all.map(({ seen: _, ...r }, i) => [sizes[i], r]))).toEqual(Object.fromEntries(sizes.map((s) => [s, seen])));
   for (const r of all) expect(r.seen).toBeGreaterThan(150); // it has really looked
-}, 60000);
+}, 90000);
 
 it("held sideways, nothing lies under the camera; with the keyboard open, the buttons stay above it", async () => {
-  const [side, keys] = await Promise.all([
-    ui(LOOK([0, 59, 21, 59]) + WALK, { url: px.url + "/", size: "852x393", name: "phone-fit-sideways" }),
-    ui(LOOK([0, 0, 0, 0], 275) + WALK, { url: px.url + "/", size: "320x548", name: "phone-fit-keyboard" }),
+  const [side, keys] = await each([
+    () => ui(LOOK([0, 59, 21, 59]) + WALK, { url: px.url + "/", size: "852x393", name: "phone-fit-sideways" }),
+    () => ui(LOOK([0, 0, 0, 0], 275) + WALK, { url: px.url + "/", size: "320x548", name: "phone-fit-keyboard" }),
   ]);
   expect([side, keys].map(({ seen: _, ...r }) => r)).toEqual([seen, seen]);
-}, 60000);
+}, 90000);

@@ -7,6 +7,7 @@ import { startModels, type FakeModel, type Models } from "./fake-model.ts";
 import { pcAt } from "./fake-pc.ts";
 import { fakeSsh } from "./fake-ssh.ts";
 import { S, call, down, extra, h, has, home, idle, items, start, th, until, up } from "./harness.ts";
+import { SLOW } from "./slow.ts";
 
 let comfy: FakeComfy, llama: Models, tick: Timer;
 const pc = pcAt(home),
@@ -36,7 +37,7 @@ const on = async (agents: boolean) => call("prefs", { pictures: { ...(await call
     for (;;) {
       const l = await steps(u);
       if (l.length > n && l.at(-1)!.status !== "run" && S.get(u)?.status === "idle") return l.at(-1)!;
-      if (Date.now() - t > 12000) throw new Error(JSON.stringify(l.at(-1)));
+      if (Date.now() - t > 12000 * SLOW) throw new Error(JSON.stringify(l.at(-1)));
       await Bun.sleep(25);
     }
   },

@@ -8,6 +8,7 @@ import { startModels, type FakeModel, type Models } from "./fake-model.ts";
 import { pcAt } from "./fake-pc.ts";
 import { fakeSsh } from "./fake-ssh.ts";
 import { S, call, down, extra, h, has, home, start, until, up } from "./harness.ts";
+import { SLOW } from "./slow.ts";
 
 let comfy: FakeComfy, llama: Models, ollama: Models, tick: Timer;
 const pc = pcAt(home),
@@ -51,7 +52,7 @@ const Q = "windows-models/qwen4",
     for (;;) {
       const p = (await call("pictures", { uid })).find((x: any) => x.n === n);
       if (p.state === state) return p;
-      if (Date.now() - t > 9000) throw new Error(`${text}: ${JSON.stringify(p)}`);
+      if (Date.now() - t > 9000 * SLOW) throw new Error(`${text}: ${JSON.stringify(p)}`);
       await Bun.sleep(20);
     }
   };
