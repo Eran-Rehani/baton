@@ -4,7 +4,8 @@ You need this only if you want to change Baton. To use it, take the line in the 
 
 ## On a Mac
 
-macOS 14 on Apple silicon, [Bun](https://bun.sh) and Apple's Command Line Tools (`xcode-select --install`).
+Apple silicon, [Bun](https://bun.sh) and Apple's Command Line Tools 26 or later (`xcode-select --install`), because the window knows the glass of macOS 26. The finished
+app runs on macOS 14 and later.
 
 ```sh
 git clone https://github.com/MuzzyBear54/baton
