@@ -1,23 +1,26 @@
-// Opt-in non-Claude background tasks (Settings › Tools › Background tasks): default off keeps Claude only;
-// enabling allows Codex automatically (never ACP) or pinning a specific account/model (Codex or ACP) while respecting Safety rules.
+// Opt-in Codex background tasks (Settings › Tools › Background tasks): default off keeps Claude only;
+// enabling allows Codex automatically or pinning a Claude/Codex account and model while refusing ACP and respecting Safety rules.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tierModel } from "../core/advice.ts";
 import type { ModelInfo } from "../core/types.ts";
 import { sorterLog, sorterOn } from "./fake-sorter.ts";
-import { call, data, down, extra, home, idle, say, start, th, up } from "./harness.ts";
+import { S, call, data, down, extra, home, idle, start, th, until, up } from "./harness.ts";
 import { claudeSession } from "./home.ts";
 
 const codexStarts = () => sorterLog(home).filter((x) => x.kind === "codex" && x.m === "thread/start");
 const acpStarts = () => sorterLog(home).filter((x) => x.kind === "acp" && x.m === "session/new");
 const claudeCalls = () => sorterLog(home).filter((x) => x.kind === "claude");
+const codexAsked = (prefix: string) => sorterLog(home).filter((x) => x.kind === "codex" && x.text?.startsWith(prefix));
+const LONG = "Please look at the solver in this folder and find out why the second run is so much slower";
 
 let sessionUid = "";
+let roughUid = "";
 
 beforeAll(async () => {
   sorterOn(home, data, ["openai-plus", "gemini-antigravity"]);
-  Object.assign(extra, { BATON_HISTORY_TICK: "600000" });
+  Object.assign(extra, { BATON_NAMES: "1", BATON_HISTORY_TICK: "600000" });
   const t = Date.now();
   writeFileSync(
     join(home, "Library/Application Support/AIQuotaBar/openai-rate-limits.json"),
@@ -39,6 +42,16 @@ beforeAll(async () => {
     ],
   });
   sessionUid = `claude-1:${id}`;
+  roughUid = `claude-1:${claudeSession(home, ".claude", th, {
+    title: "",
+    ago: 45,
+    turns: [
+      {
+        ask: "Compare the two grids of the last run and tell me which one is better for the thin layer",
+        say: "Done.",
+      },
+    ],
+  })}`;
   await up();
   await call("prefs", { reserve: {} });
   for (const a of ["claude-1", "claude-2", "claude-work", "openai-plus", "gemini-antigravity"]) {
@@ -79,9 +92,14 @@ describe("prefs.background", () => {
     expect(ov.state).toBe("err");
     expect(ov.error).toMatch(/No Claude subscription/);
     await expect(call("historyUpdate")).rejects.toThrow(/No personal Claude subscription/);
-    expect(codexStarts().length).toBe(c0);
+    await expect(call("suggestRun")).rejects.toThrow(/No personal Claude subscription/);
+    const namedOff = await start("openai-plus", `Sort this\n${JSON.stringify({ text: LONG, notebook: [] })}`);
+    await idle(namedOff);
+    await Bun.sleep(250);
+    expect(codexAsked("NAME THIS SESSION")).toHaveLength(0);
+    expect(codexStarts().slice(c0).filter((x) => x.ephemeral)).toHaveLength(0);
     expect(acpStarts().length).toBe(a0);
-  });
+  }, 20000);
 
   test("when enabled in Automatic mode, falls back to Codex (ephemeral) and never auto-picks ACP", async () => {
     await call("prefs", { background: { other: true } });
@@ -110,6 +128,37 @@ describe("prefs.background", () => {
     expect(acpStarts().length).toBe(a0);
   }, 20000);
 
+  test("with all Claude accounts off, Suggestions and session names run on Codex", async () => {
+    const c0 = codexStarts().length,
+      a0 = acpStarts().length,
+      k0 = claudeCalls().length;
+
+    const sg = await call("suggestRun");
+    expect(sg.state).toBe("ok");
+    expect(sg.account).toBe("openai-plus");
+    expect(sg.by).toContain("Codex");
+    expect(sg.continue.length).toBeGreaterThan(0);
+
+    const namedOn = await start("openai-plus", `Sort this\n${JSON.stringify({ text: LONG, notebook: [] })}`);
+    await until(() => S.get(namedOn)?.title?.startsWith("Named "));
+    await idle(namedOn);
+    expect(codexAsked("NAME THIS SESSION").length).toBeGreaterThanOrEqual(1);
+
+    await call("historyRefreshOne", { uid: roughUid });
+    await until(() => S.get(roughUid)?.title === "Swept Compare the two");
+
+    const started = codexStarts()
+      .slice(c0)
+      .filter((s) => s.ephemeral);
+    expect(started.length).toBeGreaterThanOrEqual(3);
+    for (const s of started) {
+      expect(s.ephemeral).toBe(true);
+      expect(s.model).toBe("gpt-6-luna");
+    }
+    expect(acpStarts().length).toBe(a0);
+    expect(claudeCalls().length).toBe(k0);
+  }, 25000);
+
   test("pinning Codex uses Codex even while Claude is enabled", async () => {
     await call("account", { id: "claude-1", set: { enabled: true } });
     await call("prefs", { background: { other: true, account: "openai-plus", model: "gpt-6-codex" } });
@@ -125,21 +174,16 @@ describe("prefs.background", () => {
     expect(claudeCalls().length).toBe(k0);
   }, 20000);
 
-  test("pinning an ACP account uses it for Recap and History", async () => {
+  test("pinning an ACP account is refused and never starts ACP", async () => {
     await call("prefs", { background: { other: true, account: "gemini-antigravity", model: "gemini-helium" } });
     const a0 = acpStarts().length;
-    const u = await start("claude-1", "Check pinned ACP recap");
-    await idle(u);
-
-    const r = await call("recap", { uid: u });
-    expect(r).toMatchObject({ state: "ok", account: "gemini-antigravity" });
-    expect(r.by).toContain("Antigravity");
-
-    await say(u, "Second turn for ACP history");
-    await idle(u);
-    const h = await call("historyRefreshOne", { uid: u });
-    expect(h?.by).toContain("Antigravity");
-    expect(acpStarts().length).toBeGreaterThanOrEqual(a0 + 2);
+    await expect(call("recap", { uid: sessionUid })).rejects.toThrow(/cannot be used for background tasks/);
+    const ov = await call("overviewRun");
+    expect(ov.state).toBe("err");
+    expect(ov.error).toMatch(/cannot be used for background tasks/);
+    await expect(call("historyUpdate")).rejects.toThrow(/cannot be used for background tasks/);
+    await expect(call("suggestRun")).rejects.toThrow(/cannot be used for background tasks/);
+    expect(acpStarts().length).toBe(a0);
   }, 20000);
 
   test("pinning an institutional account without Safety permission is refused", async () => {

@@ -485,8 +485,8 @@ export interface SleepState {
 }
 
 export interface BackgroundPrefs {
-  /** Allow non-Claude agents for background tasks (Recap, Overview, History, Suggestions, session names). */ other: boolean;
-  /** Optional pinned account id when `other` is on; unset means automatic (Claude first, then Codex). */ account?: string;
+  /** Allow Codex for background tasks (Recap, Overview, History, Suggestions, session names). Codex then reads your sessions, including Claude ones. */ other: boolean;
+  /** Optional pinned Claude or Codex account id when `other` is on; unset means automatic (Claude first, then Codex). */ account?: string;
   /** Optional pinned model id for `account`; unset picks by task tier. */ model?: string;
 }
 

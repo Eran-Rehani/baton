@@ -366,11 +366,12 @@ if (import.meta.main) {
           return ok({ thread: { id }, model: p.model, cwd: p.cwd });
         }
         case "turn/start": {
-          note({ kind, m: m.method, effort: p.effort });
+          const text = p.input.map((x: any) => x.text || "").join("");
+          note({ kind, m: m.method, effort: p.effort, text });
           ok({ turn: { id: "t1" } });
           say("item/completed", {
             threadId: p.threadId,
-            item: { type: "agentMessage", id: "i" + Math.random(), text: answer(p.input.map((x: any) => x.text || "").join("")) },
+            item: { type: "agentMessage", id: "i" + Math.random(), text: answer(text) },
           });
           return say("turn/completed", { threadId: p.threadId, turn: { id: "t1", status: "completed", error: null } });
         }

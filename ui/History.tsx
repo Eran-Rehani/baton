@@ -565,7 +565,7 @@ export function BackgroundSettings() {
       (a) =>
         a.enabled &&
         a.installed &&
-        ["claude", "codex", "acp"].includes(a.provider) &&
+        ["claude", "codex"].includes(a.provider) &&
         a.group === "personal" &&
         (!a.seat || !!p.unasked?.[a.id]),
     ),
@@ -591,13 +591,13 @@ export function BackgroundSettings() {
         Background tasks
         <Info>
           Applies to session summaries (Recap), Overview, History, Suggestions, and automatic session names. Ideas has its own selector
-          above. Off keeps these tasks on Claude only; on allows Codex automatically when no Claude account is available, or lets you pin
-          one account and model.
+          above. Off keeps these tasks on Claude only; on allows Codex when no Claude account is available, or lets you pin a Claude or
+          Codex account and model. When enabled, Codex gets to read your sessions, including Claude ones.
         </Info>
       </h2>
       <Toggle
-        label="Allow non-Claude agents"
-        sub="Use Codex when no Claude account is available, or choose a specific account below"
+        label="Allow Codex for background tasks"
+        sub="Use Codex when no Claude account is available, or choose one below. Codex then gets to read your sessions, including Claude ones"
         on={!!bg.other}
         set={(v) => set({ ...bg, other: v })}
       />
@@ -605,10 +605,9 @@ export function BackgroundSettings() {
         <div class="toggle">
           <span>
             <b>Agent for background tasks</b>
-            <small class={picked?.provider === "acp" ? "need-t" : ""}>
-              {picked?.provider === "acp"
-                ? "ACP agents cannot disable tools in advance. Baton stops the run if one is tried, and deletes the temporary chat only if supported."
-                : "Automatic prefers Claude, then Codex (soonest-expiring quota first). Institutional accounts still need permission under Safety."}
+            <small>
+              Automatic prefers Claude, then Codex (soonest-expiring quota first). Only Claude and Codex are allowed; institutional accounts
+              still need permission under Safety.
             </small>
           </span>
           <Menu
@@ -631,7 +630,7 @@ export function BackgroundSettings() {
                   { label: a.label, head: true },
                   {
                     label: "Auto model",
-                    sub: a.provider === "acp" ? "ACP: cannot disable tools in advance" : "Matches task tier",
+                    sub: "Matches task tier",
                     on: bg.account === a.id && !bg.model,
                     run: () => set({ other: true, account: a.id }),
                   },

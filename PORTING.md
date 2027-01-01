@@ -72,10 +72,10 @@ Sessions, hand-offs, cross-checks, merging, schedules, and connections work with
 - **History, Suggestions, and session names**: `pickPersonalClaude()` in `core/history.ts` (used by `core/suggest.ts` and `core/names.ts`); the models in `core/types.ts` and `ui/History.tsx`
 - **Agents on other machines**: `core/machines/agents.ts`. That is real work, not a switch
 
-For the first two, **Settings › Tools › Background tasks** (`prefs.background`, off by default) lets you allow non-Claude agents without
-code changes: automatic mode prefers Claude and falls back to Codex (`ephemeral`, no tools), or you can pin a specific account and model
-(including ACP agents). Agents over ACP (Antigravity, OpenCode) cannot have their tools taken away beforehand, and what they read may come
-from anywhere; automatic mode and `choose()` in `core/ideas.ts` leave them out for that reason.
+For the first two, **Settings › Tools › Background tasks** (`prefs.background`, off by default) lets you allow Codex without code changes:
+automatic mode prefers Claude and falls back to Codex (`ephemeral`, no tools), or you can pin a Claude or Codex account and model. When
+enabled, Codex reads your sessions, including Claude ones. Agents over ACP (Antigravity, OpenCode) are left out here and in `choose()` in
+`core/ideas.ts`, because their tools cannot be taken away beforehand and what they read may come from anywhere.
 
 ## Paying per token
 

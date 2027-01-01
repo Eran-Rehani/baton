@@ -262,8 +262,7 @@ export function eligible(
   o = outlookOf(to, m.id),
 ): string | undefined {
   const bg = prefs.background;
-  const okProvider =
-    to.provider === "claude" || (!!bg?.other && (to.provider === "codex" || (bg.account === to.id && to.provider === "acp")));
+  const okProvider = to.provider === "claude" || (!!bg?.other && to.provider === "codex");
   if (!okProvider || !to.enabled || !to.installed) return `${to.label} is not available`;
   const why = s ? unreadable(s, to) : unasked(to) ? undefined : `${to.label} is not chosen by itself (Settings › Safety)`;
   if (why) return why;
@@ -275,7 +274,7 @@ export function eligible(
   if ((resting.get(to.id) || 0) > now()) return `${to.label} is cooling down after a limit`;
 }
 
-/** Picks the best eligible subscription (Claude only by default; Codex or a pinned account when enabled under Settings › Tools). */
+/** Picks the best eligible subscription (Claude only by default; Codex when enabled under Settings › Tools). */
 export function pickAccount(
   s: Pick<Session, "account" | "cwd" | "place"> | null,
   tried = new Set<string>(),
@@ -303,7 +302,7 @@ export function pickAccount(
     const a = account(bg.account);
     if (!a) return { why: "The agent chosen for background tasks no longer exists" };
     if (tried.has(a.id)) return { why: `${a.label} could not answer` };
-    if (!["claude", "codex", "acp"].includes(a.provider)) return { why: `${a.label} cannot be used for background tasks` };
+    if (!["claude", "codex"].includes(a.provider)) return { why: `${a.label} cannot be used for background tasks` };
     const res = resolveModel(a);
     if (!res.model) return { why: res.why || `${a.label} has not said which models it has` };
     const o = outlookOf(

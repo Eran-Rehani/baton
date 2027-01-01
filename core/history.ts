@@ -137,7 +137,7 @@ export function pickPersonalClaude(
     const a = account(bg.account);
     if (!a) return { why: "The agent chosen for background tasks no longer exists" };
     if (tried.has(a.id)) return { why: `${a.label} could not answer` };
-    if (!["claude", "codex", "acp"].includes(a.provider)) return { why: `${a.label} cannot be used for background tasks` };
+    if (!["claude", "codex"].includes(a.provider)) return { why: `${a.label} cannot be used for background tasks` };
     if (!a.enabled || !a.installed) return { why: `${a.label} is not available` };
     if (a.group !== "personal" || !unasked(a)) return { why: `${a.label} is not chosen by itself (Settings › Safety)` };
     const res = resolveModel(a);
